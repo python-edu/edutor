@@ -90,7 +90,8 @@ edutor/
 │   ├── languages/
 │   ├── themes/
 │   ├── queries/
-│   └── dictionaries/
+│   ├── dictionaries/
+│   └── tutorial/
 ├── examples/
 ├── tests/
 ├── benches/
@@ -231,6 +232,14 @@ Do not expose a required full-document `String` to other modules. Avoid
 requiring a read of all text for rendering one screen or running a search over a
 small selection. Never implement a fixed-width line index that assumes lines
 are short. Use sufficiently wide offsets and check arithmetic overflow.
+
+### Initial experiment
+
+See [Storage experiment 1](experiments/storage/RESULTS.md). The measured
+process RAM difference favors further investigation of file-backed chunks for
+large files. The sparse row-overlay prototype is not a general-purpose buffer.
+The next experiment must validate arbitrary range edits, newline/index updates,
+stable backing data, and snapshots. No final backend choice has been made.
 
 ## 4.3 Coordinates
 
@@ -461,6 +470,22 @@ of a complete formatted document.
 
 ---
 
+## 9.1 Tutorial presentation
+
+Bundle original, shared lesson templates and identify editable exercise spans in
+their resource metadata. Resolve operation identifiers to active-profile
+bindings through the existing command registry when creating a fresh tutorial
+scratch document. Reuse normal documents, ranges, transactions and editing
+commands. No separate tutorial execution engine is required.
+
+Keep target-line markers in view/document metadata, not the actual practice
+text. Route them through the common gutter and position mapping; use theme
+roles and a portable symbol fallback. Remap exercise ranges upon edits as
+appropriate. The tutorial is opened on demand through Help or the command
+palette. Restart creates a new copy rather than modifying the bundled resource
+or unexpectedly resetting a currently edited tutorial. Test lesson commands
+against the implemented command catalog.
+
 # 10. Files and document lifecycle
 
 Use shared file service for open/save, picker index and external change
@@ -570,7 +595,7 @@ Continue only when the previous core invariants and regression tests pass.
 | 8. Syntax/languages | Grammar audit, syntax, indentation, LSP routing, diagnostics; test no-server behavior |
 | 9. Data and writing | CSV visualization/coordinate mapping, Markdown transforms, dictionary and spelling |
 | 10. Tools | Real integrated terminal, four read-only Git commands |
-| 11. Distribution | Final bindings audit, packaged resources, tested installer/uninstaller, updates and multiplatform CI |
+| 11. Distribution | Final bindings audit, tested built-in tutorial, packaged resources, tested installer/uninstaller, updates and multiplatform CI |
 
 Early verify CSV virtual-padding mapping before finalizing view coordinates and
 large-file indexing; it need not be a full early feature. Sink significant

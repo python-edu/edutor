@@ -379,6 +379,57 @@ canonical entry.
 - Generate help, menus and keymap documentation from the actual command
   catalog and configuration. Implement once.
 
+### 5.3.1 Built-in interactive tutorial
+
+Edutor must include an original, high-quality, self-contained practical tutorial
+in English, inspired by the idea of learning an editor by editing a practice
+document, not copied from another editor. It is an essential teaching feature,
+not supplementary external documentation.
+
+- Open with `:tutorial` (via the command palette in every profile) or a
+  Tutorial entry in F1 Help. No network connection, external program or
+  manually downloaded file is required.
+- Provide the same carefully structured learning objectives for Classic,
+  Helix2 and Vim. Instructions and shown shortcuts must match the selected
+  profile and effective keymap; reuse the command catalog rather than
+  maintaining three independent descriptions of commands. Respect customized
+  bindings using a clear menu instruction if no binding exists.
+- Progress from the most important operations to efficient workflows, in
+  short lessons: movement and selection, editing and undo, words and lines,
+  clipboard, multiple selections, search/replacement, documents/views,
+  completion and practical text, code and CSV examples. Teach the actual
+  behavior of Edutor, using its conventions rather than those of another
+  editor. Include relevant mouse interaction for beginners.
+- Each lesson contains a concise explanation, a precise task, editable
+  practice text and a clearly stated expected result where applicable.
+  The user performs real editing operations with the normal editing engine;
+  no simulated key handling, separate training editor or mandatory scoring
+  system. Give exercises whose outcomes users can inspect themselves.
+- Distinguish the lines/ranges intended for editing from explanation and
+  expected-result text. Use a visually clear, theme-controlled gutter marker
+  (for example a small arrow for the target start and a continuation marker
+  for further lines), with optional subtle background contrast. Use an ASCII
+  fallback on terminals where a symbol cannot be displayed. Markers must
+  be presentation metadata, not extra characters in the editable exercise
+  content, and must remain usable with color-independent cues.
+- Exercise markers follow the relevant ranges through normal edit position
+  mapping. They do not interfere with ordinary cursor/selection colors.
+  Use the common layout and gutter rendering mechanisms; avoid a separate
+  tutorial-specific renderer.
+- Open a fresh, editable scratch document containing the tutorial, protected
+  from accidental overwriting of bundled tutorial resources. Users can
+  restart the tutorial or open a fresh copy for another profile or changed
+  keymap. Do not automatically rewrite a tutorial document the user is
+  editing. Do not require tracking progress across sessions.
+- Bundle tutorial content with the editor; maintain and test it against
+  implemented commands and current bindings. A release must not teach
+  unavailable or incorrect behavior.
+
+The precise gutter appearance and lesson content will be refined with visual
+and hands-on tests. The initial implementation should reuse the existing
+document, command, metadata and view infrastructure instead of introducing
+an elaborate lesson engine.
+
 ## 5.4 Helix2 semantics (normative)
 
 NORMAL supports both pure movement and movement combined with selection.
@@ -1445,7 +1496,7 @@ UNINSTALL.ps1
 
 Use executable with embedded or otherwise safely installed resources sufficient
 for normal operation offline: embedded defaults, three keymaps, six themes,
-verified base grammars and initial dictionaries. Verify feasible bundling and
+verified base grammars, initial dictionaries and the interactive tutorial. Verify feasible bundling and
 required license/notice delivery before claiming exact three-file packaging.
 Prefer embedding notices/resources in executable or installation script rather
 than requiring additional archive entries. The binary can run directly without
@@ -1533,6 +1584,8 @@ Important acceptance cases:
   one undo for multi-edit and search/c/replace;
 - numpad counts, Ctrl+prefix choices, Kitty detection, legacy fallback and
   actual terminal/key layouts (particularly Windows and AltGr);
+- tutorial opens offline, uses active-profile bindings, exercise markers map
+  correctly and exercises work through normal editing commands;
 - common command catalog and full feature availability in three profiles;
   one canonical binding, no conflicts, accurate generated help, hints off/on;
 - completion with no LSP, with multiple LSPs, stale responses, source rank,

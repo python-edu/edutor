@@ -10,8 +10,9 @@
 - [x] Minimal Cargo package containing a library and thin executable.
 - [x] Native Linux x86_64 debug/release builds verified.
 - [x] All three CLI integration tests passed.
-- [ ] User integrates and commits the source changes.
-- [ ] Text storage prototype and large-file benchmarks.
+- [x] User integrated and pushed version 0.0.1 (commit 2fb1e7b).
+- [x] Initial storage experiment: Ropey versus sparse-indexed file rows.
+- [ ] General-purpose piece-oriented buffer experiment and multi-gigabyte tests.
 
 ## Verification
 
@@ -27,9 +28,33 @@ On Linux x86_64, Rust 1.100.1:
 
 No editor features or other OS runtime behavior have been tested yet.
 
+## Storage experiment 1
+
+The two experimental backends produced identical full output after 1,000
+edits on 100k, 1M and 10M physical rows (three runs per backend per size).
+At 10M rows (798,141,430 bytes), median peak process RSS was 1.69 MiB
+for the file-row prototype and 879.93 MiB for Ropey.
+
+See [experiment results](experiments/storage/RESULTS.md), reproducible source,
+runner and raw results. Ropey is a dependency of the separate experimental
+package only. The production editor remains dependency-free. The root
+Cargo formatting, check, Clippy and three existing tests still pass.
+
+The file-row prototype is not a general editing buffer. Do not select or
+integrate it as the final engine solely on these measurements.
+
+## Additional accepted requirement
+
+The built-in interactive tutorial is required for all three profiles, with
+original exercises and visual, non-textual exercise markers. It is specified
+in REQUIREMENTS.md and ARCHITECTURE.md; implementation is pending until the
+shared command and presentation systems are available.
+
 ## Next checkpoint
 
-Benchmark a text storage prototype on representative small files and large
-measurement datasets. Choose the storage representation based on measured
-behavior, not a speculative design. No external dependencies have been selected.
+Implement and test a general-purpose piece-oriented buffer experiment.
+Measure arbitrary byte-range replacement, line index updates, snapshot
+safety and multi-gigabyte input. Assess complexity and performance before
+selecting the production text backend.
+
 Resource licensing and the final project license remain open decisions.
