@@ -4,7 +4,8 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles will share one editing engine: Classic, Helix2 and Vim.
 
-The initial Cargo project is available. The editing engine is not implemented yet.
+The persistent text core is implemented and tested. The editor interface and
+document lifecycle are still in development; this is not yet a usable editor.
 
 ## Documentation
 

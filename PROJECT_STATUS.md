@@ -1,6 +1,6 @@
 # Project status
 
-## Version 0.0.1 — development skeleton
+## Version 0.0.2 — persistent text core
 
 - [x] Project named Edutor.
 - [x] Consolidated requirements and proposed modular architecture.
@@ -15,21 +15,28 @@
 - [x] General-purpose piece-oriented buffer experiment and multi-gigabyte tests.
 - [x] Viewport-first opening and scrolling with background copy/index experiment.
 - [x] Early local edits, stable-backing handoff and conflict recovery experiment.
-- [ ] Production text storage and backing lifecycle.
+- [x] Production immutable piece-tree text storage, checked byte/line coordinates,
+  atomic batched edits, one-pass snapshot preparation and private backing lifetime.
+- [ ] Production progressive opening, early-edit handoff, document lifecycle
+  and integrated edit history.
 
 ## Verification
 
-Base commit: 76cab35.
+Base commit for 0.0.2: 26142f0.
 
 On Linux x86_64, Rust 1.100.1:
 - `cargo fmt --check`: passed.
 - `cargo check --offline`: passed.
 - `cargo clippy --offline --all-targets -- -D warnings`: passed.
-- `cargo test --offline`: passed (3 CLI tests).
+- `cargo test --offline`: passed (15 text unit tests and 3 CLI tests).
 - `cargo build --offline --release`: passed.
 - Release binary executed with no arguments, --version and --help: passed.
 
-No editor features or other OS runtime behavior have been tested yet.
+The production text core is tested on Linux. The 20 dependency-free tests
+in experiments 2–4 were also rerun and passed. Experiment 1 was not rerun
+because Ropey is not available in the offline Cargo cache; its previous
+recorded results are unchanged. No interactive editor UI or other OS runtime
+behavior has been tested yet.
 
 ## Storage experiment 1
 
@@ -92,15 +99,44 @@ See [experiment results](experiments/early-edit/RESULTS.md).
 These are bounded local editing and preparation proofs, not a fully rendered
 or production-safe document lifecycle.
 
+## Production text core (0.0.2)
+
+The shared `src/text/` module now contains the dependency-free immutable
+piece tree, checked byte ranges and byte/line coordinates, local and batched
+edits, chunk streaming, one-pass private disk snapshot/copy with cancellation,
+and automatic backing cleanup after the last revision. Fifteen production
+text unit tests cover Unicode, CRLF, 3,000 randomized edits, balanced insertion,
+large single and multi-line ranges, cross-thread snapshots, cancellation,
+source changes, invalid input and snapshot lifetime. The three CLI tests
+still pass. The executable remains a development status/help/version tool.
+
+Production-buffer results (Linux x86_64, Rust 1.100.1, release profile,
+one trial per generated 79-byte-row fixture):
+
+| Rows | Input bytes | Complete snapshot + index (ms) | 1,000 reads (ms) | 1,000 batched edits (ms) | Stream save (ms) | Peak process RSS (MiB) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 100,000 | 7,900,000 | 37 | 53 | 72 | 42 | 3.48 |
+| 1,000,000 | 79,000,000 | 357 | 54 | 114 | 352 | 3.93 |
+| 10,000,000 | 790,000,000 | 1,081 | 49 | 123 | 656 | 5.74 |
+| 30,000,000 | 2,370,000,000 | 3,343 | 50 | 124 | 4,568 | 9.88 |
+
+Every byte of all four outputs matched an independent row oracle; the
+private snapshot was released only when the last revision was dropped.
+The raw results and reproducible benchmark are in `examples/`. Cache state
+was uncontrolled, input was generated just before each trial, and peak RSS
+excludes the OS page cache. Stream save is not atomic save or fsync.
+These are full-buffer preparation times, not first-render latency.
+Progressive UI opening and safe early-edit integration are still pending.
+
 ## Next checkpoint
 
-Begin the production text module: one persistent piece-tree representation
-with interchangeable immutable backing, checked text/range/line types,
-stable revision ownership, and a shared transaction boundary. Use the
-progressive opening and local-edit experiments as tested design evidence.
-Integrate pending edits with production coordinates, history and lifecycle
-in small verified increments. Keep UI, keymaps, syntax and other services
-independent of backing details. No final snapshot/save/watch implementation
-or cross-platform runtime validation yet.
+Implement the document-level editing model on top of the production
+`TextBuffer`: stable document/revision identity, transaction history,
+undo/redo, checked cursor/selection sets and coordinate remapping. Continue
+with the tested progressive opening and early-edit handoff in small verified
+increments. Keep UI, keymaps, language services and file lifecycle independent
+of piece backing details. Grapheme movement, cache/coalescing, robust
+save/watch/conflict handling, progress UI and cross-platform validation
+remain pending.
 
 Resource licensing and the final project license remain open decisions.

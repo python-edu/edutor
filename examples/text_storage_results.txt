@@ -1,0 +1,4 @@
+rows=100000 input_bytes=7900000 output_bytes=7871600 open_index_ms=37 reads_1000_ms=53 batch_1000_ms=72 save_ms=42 verify_ms=8 peak_rss_kib=3564 full_output_match=true snapshot_cleanup=true
+rows=1000000 input_bytes=79000000 output_bytes=78971600 open_index_ms=357 reads_1000_ms=54 batch_1000_ms=114 save_ms=352 verify_ms=78 peak_rss_kib=4024 full_output_match=true snapshot_cleanup=true
+rows=10000000 input_bytes=790000000 output_bytes=789971600 open_index_ms=1081 reads_1000_ms=49 batch_1000_ms=123 save_ms=656 verify_ms=806 peak_rss_kib=5880 full_output_match=true snapshot_cleanup=true
+rows=30000000 input_bytes=2370000000 output_bytes=2369971600 open_index_ms=3343 reads_1000_ms=50 batch_1000_ms=124 save_ms=4568 verify_ms=2800 peak_rss_kib=10116 full_output_match=true snapshot_cleanup=true

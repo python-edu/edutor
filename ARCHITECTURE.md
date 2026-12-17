@@ -314,6 +314,47 @@ fast paths, one-pass tree index construction, resource limits and lifetime
 management remain implementation work, rather than a new editor mode.
 
 
+### Production core (0.0.2)
+
+The tested text representation now lives in `src/text/`. Its public boundary
+is deliberately small:
+
+| File | Responsibility |
+|---|---|
+| `mod.rs` | Immutable `TextBuffer` revisions; checked range/line operations; streamed access; batched edits; one-pass snapshot preparation with progress/cancellation |
+| `types.rs` | Explicit byte offsets/ranges/positions and logical line indices, edits, typed failures |
+| `tree.rs` | Private persistent AVL piece tree, cached byte/LF counts, balanced split/join and chunk visitation |
+| `backing.rs` | Private memory/disk backing and ownership of temporary snapshot files |
+
+No other module may depend on the private tree or backing representation.
+A cloned revision holds the same immutable backing as long as needed;
+deleting or editing the original source after successful capture cannot
+change a retained revision. The final reference releases the private disk
+file and its directory. On cancellation or ordinary errors the partial
+snapshot is also released. The caller must supply a trusted cache directory;
+cleanup after process termination and platform-private permissions still need
+the document lifecycle. Detect ordinary source changes at capture boundaries
+without claiming an atomic filesystem snapshot against arbitrary external
+writers.
+
+Offsets are u64 and checked before traversal; ranges are half-open UTF-8 byte
+boundaries. Logical lines are LF-delimited, retain actual CRLF bytes, and
+include the empty final line after a trailing LF. Byte positions are not
+graphemes or terminal cells. Streaming consumers visit valid UTF-8 chunks
+without materializing a document. Batched edits use one original coordinate
+space, reject overlap/ambiguous starts and return a new revision; normalized
+multi-selection and document transaction history remain higher-level work.
+
+The production snapshot function is synchronous by contract and must run on
+a preparation worker. It builds the tree during the copy, without a second
+full-file read or copy. The progressive viewport and early-edit prototypes
+are not yet integrated. Do not equate complete snapshot preparation latency
+with first-screen latency. Production opening must reuse the tested
+viewport-first and early-edit model and integrate with document revisions.
+The [production benchmark](examples/text_storage_results.txt) verifies
+complete output after 1,000 batched edits on 100k through 30M rows.
+
+
 ## 4.3 Coordinates
 
 Use distinct types (or explicitly checked boundaries) for:

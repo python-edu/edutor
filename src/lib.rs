@@ -1,4 +1,6 @@
-//! Shared Edutor library. Editing modules will be added here.
+//! Shared Edutor library. Core text operations are independent of the UI.
+
+pub mod text;
 
 /// The version declared in Cargo.toml.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

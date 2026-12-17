@@ -5,7 +5,7 @@ fn main() -> ExitCode {
 
     match (args.next(), args.next()) {
         (None, None) => {
-            println!("Edutor {} — development skeleton", edutor::VERSION);
+            println!("Edutor {} — text core development", edutor::VERSION);
             ExitCode::SUCCESS
         }
         (Some(argument), None) if argument == "--version" => {
@@ -14,7 +14,7 @@ fn main() -> ExitCode {
         }
         (Some(argument), None) if argument == "--help" => {
             println!("Usage: edutor [--version | --help]");
-            println!("The editing engine is not implemented yet.");
+            println!("The text core is available; the editor interface is not implemented yet.");
             ExitCode::SUCCESS
         }
         _ => {
