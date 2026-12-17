@@ -102,6 +102,10 @@ pub enum SelectionAfter {
     /// Exactly one replacement per normalized selection; collapse to the
     /// corresponding replacement end, not the end of an adjacent edit.
     ReplacementEnds,
+    /// Collapse to the end of each sorted edit range while retaining the
+    /// initiating view's original selection state for Undo. The primary
+    /// index is in sorted edit order, not original view-selection order.
+    EditEnds { primary: usize },
     /// A command may intentionally produce selected text in post-edit coordinates.
     Explicit(SelectionSet),
 }
@@ -314,6 +318,27 @@ impl Document {
             return Err(DocumentError::InvalidSelectionOutcome);
         }
 
+        let edit_ends = match &transaction.after {
+            SelectionAfter::ReplacementEnds => Some((
+                transaction
+                    .edits
+                    .iter()
+                    .map(|edit| edit.range)
+                    .collect::<Vec<_>>(),
+                transaction.selections.primary_index(),
+            )),
+            SelectionAfter::EditEnds { primary } => {
+                if *primary >= transaction.edits.len() {
+                    return Err(DocumentError::InvalidSelectionOutcome);
+                }
+                Some((
+                    transaction.edits.iter().map(|edit| edit.range).collect(),
+                    *primary,
+                ))
+            }
+            _ => None,
+        };
+
         // Omit unchanged replacements without changing the original selection
         // plan. This prevents phantom dirty state, maps or undo entries.
         let mut effective = Vec::new();
@@ -335,25 +360,21 @@ impl Document {
                 next.validate(&updated)?;
                 next
             }
-            SelectionAfter::ReplacementEnds => {
-                let carets = transaction
-                    .selections
-                    .as_slice()
-                    .iter()
-                    .map(|selection| {
-                        let range = selection.range();
-                        // At a touching edit's boundary, Before refers to this
-                        // selection's endpoint, not the next replacement's end.
-                        let end = map.map(range.end(), Affinity::Before)?;
+            SelectionAfter::ReplacementEnds | SelectionAfter::EditEnds { .. } => {
+                let (ranges, primary) = edit_ends.expect("validated edit-end plan");
+                let carets = ranges
+                    .into_iter()
+                    .map(|range| {
                         let end = if range.is_empty() {
                             map.map(range.start(), Affinity::After)?
                         } else {
-                            end
+                            // Before excludes a separate edit starting at this end.
+                            map.map(range.end(), Affinity::Before)?
                         };
                         Ok(Selection::caret(end))
                     })
                     .collect::<Result<Vec<_>>>()?;
-                SelectionSet::new(&updated, carets, transaction.selections.primary_index())?
+                SelectionSet::new(&updated, carets, primary)?
             }
         };
         let mut history_evicted = 0;

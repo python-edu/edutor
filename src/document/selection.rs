@@ -135,7 +135,7 @@ impl SelectionSet {
         self.selections[self.primary]
     }
 
-    pub(super) fn validate(&self, text: &TextBuffer) -> Result<()> {
+    pub fn validate(&self, text: &TextBuffer) -> Result<()> {
         for selection in &self.selections {
             selection.validate(text)?;
         }

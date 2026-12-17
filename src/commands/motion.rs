@@ -1,0 +1,323 @@
+//! Shared logical motions. Visual lines/cells and wrapped navigation are
+//! intentionally separate from byte and grapheme coordinates.
+use super::{Direction, Motion, Result, WordKind, grapheme::Graphemes};
+use crate::{
+    document::Selection,
+    text::{ByteOffset, ByteRange, LineIndex, TextBuffer},
+};
+
+fn offset(n: u64) -> ByteOffset {
+    ByteOffset::new(n)
+}
+
+/// Exclude the real LF/CRLF from a physical line without splitting UTF-8.
+pub(super) fn line_content_end(text: &TextBuffer, line: LineIndex) -> Result<ByteOffset> {
+    let range = text.line_range(line)?;
+    let end = range.end().get();
+    if range.is_empty()
+        || !text.is_boundary(offset(end - 1))?
+        || text.read(ByteRange::from_bytes(end - 1, end)?)? != "\n"
+    {
+        return Ok(range.end());
+    }
+    let mut at = end - 1;
+    if at > range.start().get()
+        && text.is_boundary(offset(at - 1))?
+        && text.read(ByteRange::from_bytes(at - 1, at)?)? == "\r"
+    {
+        at -= 1;
+    }
+    Ok(offset(at))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Space,
+    Word,
+    Punctuation,
+}
+
+fn class(g: &mut Graphemes<'_>, at: ByteOffset, kind: WordKind) -> Result<Option<Class>> {
+    Ok(g.first_char(at)?.map(|c| {
+        if c.is_whitespace() {
+            Class::Space
+        } else if kind == WordKind::Broad || c.is_alphanumeric() || c == '_' {
+            Class::Word
+        } else {
+            Class::Punctuation
+        }
+    }))
+}
+
+/// First grapheme of the next run. Whitespace belongs to the range between
+/// word starts, but the next word's first grapheme is never selected by w.
+fn next_word(g: &mut Graphemes<'_>, mut at: ByteOffset, kind: WordKind) -> Result<ByteOffset> {
+    if let Some(initial) = class(g, at, kind)? {
+        if initial != Class::Space {
+            while class(g, at, kind)? == Some(initial) {
+                at = g.next(at)?;
+            }
+        }
+        while class(g, at, kind)? == Some(Class::Space) {
+            at = g.next(at)?;
+        }
+    }
+    Ok(at)
+}
+
+fn previous_word(g: &mut Graphemes<'_>, mut at: ByteOffset, kind: WordKind) -> Result<ByteOffset> {
+    if at.get() == 0 {
+        return Ok(at);
+    }
+    at = g.prev(at)?;
+    while class(g, at, kind)? == Some(Class::Space) && at.get() > 0 {
+        at = g.prev(at)?;
+    }
+    let initial = class(g, at, kind)?;
+    while at.get() > 0 {
+        let before = g.prev(at)?;
+        if class(g, before, kind)? != initial {
+            break;
+        }
+        at = before;
+    }
+    Ok(at)
+}
+
+/// Exclusive end of a word run; a subsequent invocation starts with the
+/// next run, not the last character of the previous word.
+fn word_end(g: &mut Graphemes<'_>, mut at: ByteOffset, kind: WordKind) -> Result<ByteOffset> {
+    while class(g, at, kind)? == Some(Class::Space) {
+        at = g.next(at)?;
+    }
+    let Some(initial) = class(g, at, kind)? else {
+        return Ok(at);
+    };
+    while class(g, at, kind)? == Some(initial) {
+        at = g.next(at)?;
+    }
+    Ok(at)
+}
+
+fn find(
+    text: &TextBuffer,
+    g: &mut Graphemes<'_>,
+    head: ByteOffset,
+    target: char,
+    direction: Direction,
+    through: bool,
+    count: u32,
+) -> Result<Option<ByteOffset>> {
+    let line = text.line_of(head)?;
+    let start = text.line_start(line)?;
+    let end = line_content_end(text, line)?;
+    let mut at = head.min(end);
+    let mut remaining = count;
+    match direction {
+        Direction::Forward => {
+            // Search after the current grapheme; never cross the physical line.
+            at = g.next(at)?;
+            while at < end {
+                let after = g.next(at)?;
+                // Match a scalar anywhere in the grapheme, without cutting it.
+                if g.contains_scalar(at, after, target)? {
+                    remaining -= 1;
+                    if remaining == 0 {
+                        return Ok(Some(if through { after } else { at }));
+                    }
+                }
+                at = after;
+            }
+        }
+        Direction::Backward => {
+            if !g.is_boundary(at)? {
+                at = g.prev(at)?;
+            }
+            while at > start {
+                let before = g.prev(at)?;
+                if g.contains_scalar(before, at, target)? {
+                    remaining -= 1;
+                    if remaining == 0 {
+                        return Ok(Some(if through { before } else { at }));
+                    }
+                }
+                at = before;
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Target and optional preferred logical grapheme column. None for a failed
+/// character search, so the caller can retain its original selection.
+pub(super) fn target(
+    text: &TextBuffer,
+    g: &mut Graphemes<'_>,
+    head: ByteOffset,
+    motion: Motion,
+    count: u32,
+    preferred: Option<u64>,
+) -> Result<Option<(ByteOffset, Option<u64>)>> {
+    let line = || text.line_of(head);
+    let result = match motion {
+        Motion::Character(direction) => g.advance(head, direction, count)?,
+        Motion::Line(direction) => {
+            let line = line()?;
+            let start = text.line_start(line)?;
+            let end = line_content_end(text, line)?;
+            let column = match preferred {
+                Some(value) => value,
+                None => g.column(start, head.min(end))?,
+            };
+            let next = match direction {
+                Direction::Forward => line
+                    .get()
+                    .saturating_add(u64::from(count))
+                    .min(text.line_count() - 1),
+                Direction::Backward => line.get().saturating_sub(u64::from(count)),
+            };
+            let next = LineIndex::new(next);
+            return Ok(Some((
+                g.at_column(
+                    text.line_start(next)?,
+                    line_content_end(text, next)?,
+                    column,
+                )?,
+                Some(column),
+            )));
+        }
+        Motion::LineStart => text.line_start(line()?)?,
+        Motion::LineEnd => line_content_end(text, line()?)?,
+        Motion::FirstNonWhitespace => {
+            let line = line()?;
+            let end = line_content_end(text, line)?;
+            let mut at = text.line_start(line)?;
+            while at < end && g.first_char(at)?.is_some_and(char::is_whitespace) {
+                at = g.next(at)?;
+            }
+            at
+        }
+        Motion::DocumentStart => offset(0),
+        Motion::DocumentEnd => offset(text.byte_len()),
+        Motion::GoToLine(number) => {
+            text.line_start(LineIndex::new(number.min(text.line_count() - 1)))?
+        }
+        Motion::Word { kind, direction } => {
+            let mut at = head;
+            for _ in 0..count {
+                let next = match direction {
+                    Direction::Forward => next_word(g, at, kind)?,
+                    Direction::Backward => previous_word(g, at, kind)?,
+                };
+                if next == at {
+                    break;
+                }
+                at = next;
+            }
+            at
+        }
+        Motion::WordEnd(kind) => {
+            let mut at = head;
+            for _ in 0..count {
+                let next = word_end(g, at, kind)?;
+                if next == at {
+                    break;
+                }
+                at = next;
+            }
+            at
+        }
+        Motion::Find {
+            target,
+            direction,
+            through,
+        } => {
+            return Ok(find(text, g, head, target, direction, through, count)?.map(|at| (at, None)));
+        }
+    };
+    Ok(Some((result, None)))
+}
+
+/// Inclusive physical line indices represented by a selection. An end exactly
+/// at the next line start belongs to the previous covered line.
+fn covered_lines(text: &TextBuffer, selection: Selection) -> Result<(u64, u64)> {
+    let range = selection.range();
+    let first = text.line_of(range.start())?.get();
+    let mut last = text.line_of(range.end())?.get();
+    if !range.is_empty() && range.end() == text.line_start(LineIndex::new(last))? {
+        last -= 1;
+    }
+    Ok((first, last))
+}
+
+/// Repeating whole-line selection extends an existing block by count lines
+/// in the requested direction. A partial selection first rounds outward.
+pub(super) fn select_lines(
+    text: &TextBuffer,
+    selection: Selection,
+    direction: Direction,
+    count: u32,
+    extend: bool,
+) -> Result<Selection> {
+    let (mut first, mut last) = covered_lines(text, selection)?;
+    let range = selection.range();
+    let whole = !range.is_empty()
+        && range.start() == text.line_start(LineIndex::new(first))?
+        && range.end() == text.line_range(LineIndex::new(last))?.end();
+    let extra = u64::from(if extend && whole { count } else { count - 1 });
+    match direction {
+        Direction::Forward => last = last.saturating_add(extra).min(text.line_count() - 1),
+        Direction::Backward => first = first.saturating_sub(extra),
+    }
+    let start = text.line_start(LineIndex::new(first))?;
+    let end = text.line_range(LineIndex::new(last))?.end();
+    Ok(match direction {
+        Direction::Forward => Selection::new(start, end),
+        Direction::Backward => Selection::new(end, start),
+    })
+}
+
+/// Remove the selected physical lines. If the last logical line has no LF,
+/// consume its preceding line ending too, instead of leaving a phantom row.
+pub(super) fn delete_lines(
+    text: &TextBuffer,
+    selection: Selection,
+    count: u32,
+) -> Result<Selection> {
+    let selected = select_lines(text, selection, Direction::Forward, count, false)?;
+    let range = selected.range();
+    let (_, last) = covered_lines(text, selected)?;
+    if last == text.line_count() - 1
+        && range.start().get() > 0
+        && range.end().get() == text.byte_len()
+    {
+        let first = text.line_of(range.start())?.get();
+        let start = line_content_end(text, LineIndex::new(first - 1))?;
+        Ok(Selection::new(start, range.end()))
+    } else {
+        Ok(selected)
+    }
+}
+
+/// Expand a caret deletion to whole graphemes even if an externally supplied
+/// caret is positioned between code points of a single grapheme.
+pub(super) fn delete_chars(
+    g: &mut Graphemes<'_>,
+    selection: Selection,
+    direction: Direction,
+    count: u32,
+) -> Result<Selection> {
+    if !selection.is_caret() {
+        return Ok(selection);
+    }
+    let head = selection.head;
+    if g.is_boundary(head)? {
+        return Ok(Selection::new(head, g.advance(head, direction, count)?));
+    }
+    let left = g.prev(head)?;
+    let right = g.next(head)?;
+    Ok(match direction {
+        Direction::Forward => Selection::new(left, g.advance(right, direction, count - 1)?),
+        Direction::Backward => Selection::new(right, g.advance(left, direction, count - 1)?),
+    })
+}

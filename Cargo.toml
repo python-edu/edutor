@@ -1,5 +1,8 @@
 [package]
 name = "edutor"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 description = "An independent terminal text editor"
+
+[dependencies]
+unicode-segmentation = "1.14"

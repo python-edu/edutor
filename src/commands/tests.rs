@@ -1,0 +1,541 @@
+use super::*;
+use crate::{
+    document::{DocumentId, HistoryLimits},
+    text::{ByteRange, TextBuffer},
+};
+use unicode_segmentation::UnicodeSegmentation;
+
+const VIEW: ViewId = ViewId(4);
+fn offset(n: u64) -> ByteOffset {
+    ByteOffset::new(n)
+}
+fn caret(n: u64) -> Selection {
+    Selection::caret(offset(n))
+}
+fn sel(a: u64, b: u64) -> Selection {
+    Selection::new(offset(a), offset(b))
+}
+fn setup(text: &str, selections: Vec<Selection>, primary: usize) -> (Document, CursorState) {
+    let doc = Document::new(
+        DocumentId(1),
+        TextBuffer::from(text),
+        HistoryLimits::default(),
+    );
+    let cursors = CursorState::new(SelectionSet::new(doc.text(), selections, primary).unwrap());
+    (doc, cursors)
+}
+fn run(doc: &mut Document, cursors: &mut CursorState, command: Command) -> CommandOutcome {
+    execute(doc, doc.version(), VIEW, cursors, command).unwrap()
+}
+fn movement(motion: Motion, behavior: SelectionBehavior, count: u32) -> Command {
+    Command::Move {
+        motion,
+        behavior,
+        count,
+    }
+}
+fn contents(doc: &Document) -> String {
+    doc.text()
+        .read(ByteRange::from_bytes(0, doc.text().byte_len()).unwrap())
+        .unwrap()
+}
+fn selected(doc: &Document, cursors: &CursorState) -> String {
+    doc.text()
+        .read(cursors.selections().primary().range())
+        .unwrap()
+}
+fn select_lines(direction: Direction, count: u32) -> Command {
+    Command::SelectLines { direction, count }
+}
+fn delete(direction: Direction, count: u32) -> Command {
+    Command::Delete {
+        direction,
+        count,
+        group: None,
+    }
+}
+
+#[test]
+fn grapheme_movement_does_not_split_combining_emoji_flags_or_crlf() {
+    let source = "e\u{301}👨‍👩‍👧‍👦🇵🇱\r\nż";
+    let (mut doc, mut cursors) = setup(source, vec![caret(0)], 0);
+    let boundaries: Vec<_> = source
+        .grapheme_indices(true)
+        .map(|(i, _)| i as u64)
+        .chain(std::iter::once(source.len() as u64))
+        .collect();
+    for &expected in &boundaries[1..] {
+        run(
+            &mut doc,
+            &mut cursors,
+            movement(
+                Motion::Character(Direction::Forward),
+                SelectionBehavior::Move,
+                1,
+            ),
+        );
+        assert_eq!(cursors.selections().primary(), caret(expected));
+    }
+    for &expected in boundaries[..boundaries.len() - 1].iter().rev() {
+        run(
+            &mut doc,
+            &mut cursors,
+            movement(
+                Motion::Character(Direction::Backward),
+                SelectionBehavior::Move,
+                1,
+            ),
+        );
+        assert_eq!(cursors.selections().primary(), caret(expected));
+    }
+    assert_eq!(doc.undo_depth(), 0);
+    assert_eq!(doc.version().revision.get(), 0);
+}
+
+#[test]
+fn chunked_grapheme_adapter_matches_contiguous_unicode_segmentation() {
+    // Includes code points crossing the adapter window boundary, a very long
+    // grapheme, regional indicator parity and ZWJ sequences spanning windows.
+    let source = format!(
+        "{}{}{}{}{}\r\n",
+        "a".repeat(8190),
+        "👨‍👩‍👧‍👦",
+        "🇵🇱".repeat(3000),
+        format_args!("a{}", "\u{301}".repeat(6000)),
+        "e\u{301}".repeat(4000)
+    );
+    let text = TextBuffer::from(source.as_str());
+    let mut g = Graphemes::new(&text).unwrap();
+    let boundaries: Vec<_> = source
+        .grapheme_indices(true)
+        .map(|(i, _)| i as u64)
+        .chain(std::iter::once(source.len() as u64))
+        .collect();
+    for i in (0..boundaries.len() - 1).step_by(113) {
+        assert_eq!(
+            g.next(offset(boundaries[i])).unwrap(),
+            offset(boundaries[i + 1]),
+            "next at {i}"
+        );
+        assert_eq!(
+            g.prev(offset(boundaries[i + 1])).unwrap(),
+            offset(boundaries[i]),
+            "prev at {i}"
+        );
+        assert!(g.is_boundary(offset(boundaries[i])).unwrap());
+    }
+    // A count crosses multiple chunks with one GraphemeCursor.
+    assert_eq!(
+        g.advance(offset(0), Direction::Forward, (boundaries.len() - 1) as u32)
+            .unwrap(),
+        offset(source.len() as u64)
+    );
+    assert_eq!(
+        g.advance(
+            offset(source.len() as u64),
+            Direction::Backward,
+            (boundaries.len() - 1) as u32
+        )
+        .unwrap(),
+        offset(0)
+    );
+    let long_start = source.find(&format!("a{}", "\u{301}".repeat(20))).unwrap() as u64;
+    assert!(!g.is_boundary(offset(long_start + 1)).unwrap());
+}
+
+#[test]
+fn plain_motion_fresh_selection_and_extension_have_one_identifier() {
+    let (mut doc, mut cursors) = setup("abcd", vec![caret(1)], 0);
+    let fresh = movement(
+        Motion::Character(Direction::Forward),
+        SelectionBehavior::FromHead,
+        2,
+    );
+    let extend = movement(
+        Motion::Character(Direction::Backward),
+        SelectionBehavior::Extend,
+        3,
+    );
+    let plain = movement(
+        Motion::Character(Direction::Forward),
+        SelectionBehavior::Move,
+        1,
+    );
+    assert_eq!(fresh.id(), plain.id());
+    run(&mut doc, &mut cursors, fresh);
+    assert_eq!(cursors.selections().primary(), sel(1, 3));
+    run(&mut doc, &mut cursors, extend);
+    assert_eq!(cursors.selections().primary(), sel(1, 0));
+    run(&mut doc, &mut cursors, plain);
+    assert_eq!(cursors.selections().primary(), caret(1));
+}
+
+#[test]
+fn cancel_and_before_after_respect_backwards_selection() {
+    let (mut doc, mut cursors) = setup("abcdef", vec![sel(5, 2)], 0);
+    run(&mut doc, &mut cursors, Command::CancelSelection);
+    assert_eq!(cursors.selections().primary(), caret(2));
+    cursors.set_selections(SelectionSet::single(doc.text(), sel(5, 2)).unwrap());
+    run(&mut doc, &mut cursors, Command::BeforeSelection);
+    assert_eq!(cursors.selections().primary(), caret(2));
+    cursors.set_selections(SelectionSet::single(doc.text(), sel(5, 2)).unwrap());
+    run(&mut doc, &mut cursors, Command::AfterSelection);
+    assert_eq!(cursors.selections().primary(), caret(5));
+    assert_eq!(doc.undo_depth(), 0);
+}
+
+#[test]
+fn counted_word_selection_never_includes_first_character_of_next_word() {
+    let (mut doc, mut cursors) = setup("alpha  beta_gamma!  delta", vec![caret(0)], 0);
+    let next = Motion::Word {
+        kind: WordKind::Word,
+        direction: Direction::Forward,
+    };
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(next, SelectionBehavior::FromHead, 1),
+    );
+    assert_eq!(selected(&doc, &cursors), "alpha  ");
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(next, SelectionBehavior::FromHead, 1),
+    );
+    assert_eq!(selected(&doc, &cursors), "beta_gamma");
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(next, SelectionBehavior::FromHead, 1),
+    );
+    assert_eq!(selected(&doc, &cursors), "!  ");
+    let previous = Motion::Word {
+        kind: WordKind::Word,
+        direction: Direction::Backward,
+    };
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(previous, SelectionBehavior::FromHead, 2),
+    );
+    assert_eq!(selected(&doc, &cursors), "beta_gamma!  ");
+    assert!(cursors.selections().primary().is_backward());
+}
+
+#[test]
+fn broad_word_and_word_end_semantics() {
+    let (mut doc, mut cursors) = setup("one.two  three!  four", vec![caret(0)], 0);
+    let next = Motion::Word {
+        kind: WordKind::Broad,
+        direction: Direction::Forward,
+    };
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(next, SelectionBehavior::FromHead, 1),
+    );
+    assert_eq!(selected(&doc, &cursors), "one.two  ");
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(
+            Motion::WordEnd(WordKind::Broad),
+            SelectionBehavior::FromHead,
+            1,
+        ),
+    );
+    assert_eq!(selected(&doc, &cursors), "three!");
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(
+            Motion::WordEnd(WordKind::Broad),
+            SelectionBehavior::FromHead,
+            1,
+        ),
+    );
+    assert_eq!(selected(&doc, &cursors), "  four");
+    assert_eq!(
+        cursors.selections().primary().head.get(),
+        doc.text().byte_len()
+    );
+}
+
+#[test]
+fn line_edges_first_nonwhitespace_and_go_to_line() {
+    let (mut doc, mut cursors) = setup("  ż\r\n\nend", vec![caret(2)], 0);
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::LineStart, SelectionBehavior::FromHead, 1),
+    );
+    assert_eq!(selected(&doc, &cursors), "  ");
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::LineEnd, SelectionBehavior::FromHead, 1),
+    );
+    assert_eq!(selected(&doc, &cursors), "  ż");
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::FirstNonWhitespace, SelectionBehavior::Move, 1),
+    );
+    assert_eq!(cursors.selections().primary(), caret(2));
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::GoToLine(1), SelectionBehavior::Move, 1),
+    );
+    assert_eq!(cursors.selections().primary(), caret(6));
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::LineEnd, SelectionBehavior::Move, 1),
+    );
+    assert_eq!(cursors.selections().primary(), caret(6));
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::GoToLine(500), SelectionBehavior::Move, 1),
+    );
+    assert_eq!(cursors.selections().primary(), caret(7));
+}
+
+#[test]
+fn vertical_logical_preferred_grapheme_column_survives_short_line() {
+    let source = "a🙂cde\nβ\n123456\n";
+    let (mut doc, mut cursors) = setup(source, vec![caret(7)], 0);
+    // byte offset 7 = four logical graphemes from the start.
+    let down = movement(Motion::Line(Direction::Forward), SelectionBehavior::Move, 1);
+    run(&mut doc, &mut cursors, down.clone());
+    assert_eq!(cursors.selections().primary(), caret(11)); // end of β
+    run(&mut doc, &mut cursors, down);
+    assert_eq!(cursors.selections().primary(), caret(16)); // column four
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(
+            Motion::Line(Direction::Backward),
+            SelectionBehavior::Move,
+            2,
+        ),
+    );
+    assert_eq!(cursors.selections().primary(), caret(7));
+}
+
+#[test]
+fn whole_line_repeat_count_direction_empty_line_and_eof() {
+    let (mut doc, mut cursors) = setup("a\r\n\nb\nlast", vec![caret(1)], 0);
+    run(&mut doc, &mut cursors, select_lines(Direction::Forward, 1));
+    assert_eq!(selected(&doc, &cursors), "a\r\n");
+    run(&mut doc, &mut cursors, select_lines(Direction::Forward, 1));
+    assert_eq!(selected(&doc, &cursors), "a\r\n\n");
+    run(&mut doc, &mut cursors, select_lines(Direction::Forward, 2));
+    assert_eq!(selected(&doc, &cursors), "a\r\n\nb\nlast");
+    run(&mut doc, &mut cursors, select_lines(Direction::Forward, 1));
+    assert_eq!(selected(&doc, &cursors), "a\r\n\nb\nlast");
+    cursors.set_selections(SelectionSet::single(doc.text(), caret(5)).unwrap());
+    run(&mut doc, &mut cursors, select_lines(Direction::Backward, 2));
+    assert_eq!(selected(&doc, &cursors), "\nb\n");
+    assert!(cursors.selections().primary().is_backward());
+    run(&mut doc, &mut cursors, select_lines(Direction::Backward, 1));
+    assert_eq!(selected(&doc, &cursors), "a\r\n\nb\n");
+}
+
+#[test]
+fn find_through_until_count_direction_and_no_cross_line() {
+    let (mut doc, mut cursors) = setup("ax🙂x!\nx", vec![caret(0)], 0);
+    let find = |target, direction, through, count| {
+        movement(
+            Motion::Find {
+                target,
+                direction,
+                through,
+            },
+            SelectionBehavior::FromHead,
+            count,
+        )
+    };
+    run(
+        &mut doc,
+        &mut cursors,
+        find('x', Direction::Forward, true, 2),
+    );
+    assert_eq!(selected(&doc, &cursors), "ax🙂x");
+    run(
+        &mut doc,
+        &mut cursors,
+        find('x', Direction::Backward, false, 2),
+    );
+    assert_eq!(selected(&doc, &cursors), "🙂x");
+    assert!(cursors.selections().primary().is_backward());
+    let previous = cursors.selections().clone();
+    let result = run(
+        &mut doc,
+        &mut cursors,
+        find('z', Direction::Forward, true, 1),
+    );
+    assert_eq!(result.unmatched, 1);
+    assert_eq!(cursors.selections(), &previous);
+    cursors.set_selections(SelectionSet::single(doc.text(), caret(7)).unwrap());
+    let result = run(
+        &mut doc,
+        &mut cursors,
+        find('x', Direction::Forward, true, 1),
+    );
+    assert_eq!(result.unmatched, 1);
+}
+
+#[test]
+fn delete_backspace_count_preserve_graphemes_and_original_selection_for_undo() {
+    let (mut doc, mut cursors) = setup("e\u{301}🙂z", vec![caret(0)], 0);
+    run(&mut doc, &mut cursors, delete(Direction::Forward, 2));
+    assert_eq!(contents(&doc), "z");
+    assert_eq!(cursors.selections().primary(), caret(0));
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    assert_eq!(contents(&doc), "e\u{301}🙂z");
+    assert_eq!(cursors.selections().primary(), caret(0));
+    cursors.set_selections(SelectionSet::single(doc.text(), caret(1)).unwrap());
+    run(&mut doc, &mut cursors, delete(Direction::Backward, 1));
+    assert_eq!(contents(&doc), "🙂z"); // entire combining grapheme, not just base
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    assert_eq!(cursors.selections().primary(), caret(1));
+}
+
+#[test]
+fn multiple_deletions_merge_derived_ranges_without_losing_original_carets() {
+    let (mut doc, mut cursors) = setup("abcdef", vec![caret(1), caret(2), caret(5)], 1);
+    let before = cursors.selections().clone();
+    run(&mut doc, &mut cursors, delete(Direction::Forward, 2));
+    assert_eq!(contents(&doc), "ae");
+    assert_eq!(cursors.selections().as_slice(), &[caret(1), caret(2)]);
+    assert_eq!(doc.undo_depth(), 1);
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    assert_eq!(cursors.selections(), &before);
+    assert_eq!(contents(&doc), "abcdef");
+}
+
+#[test]
+fn delete_to_line_end_uses_active_endpoint_not_selected_range() {
+    let (mut doc, mut cursors) = setup("abcde\r\nnext", vec![sel(0, 2)], 0);
+    run(&mut doc, &mut cursors, Command::DeleteToLineEnd);
+    assert_eq!(contents(&doc), "ab\r\nnext");
+    assert_eq!(cursors.selections().primary(), caret(2));
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    assert_eq!(contents(&doc), "abcde\r\nnext");
+    assert_eq!(cursors.selections().primary(), sel(0, 2));
+}
+
+#[test]
+fn delete_line_including_last_unterminated_line_or_final_empty_line() {
+    for source in ["a\r\nb", "a\r\n"] {
+        let (mut doc, mut cursors) = setup(source, vec![caret(source.len() as u64)], 0);
+        run(&mut doc, &mut cursors, Command::DeleteLines { count: 1 });
+        assert_eq!(contents(&doc), "a");
+        run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+        assert_eq!(contents(&doc), source);
+        assert_eq!(cursors.selections().primary(), caret(source.len() as u64));
+    }
+}
+
+#[test]
+fn counted_undo_redo_and_group_boundaries() {
+    let (mut doc, mut cursors) = setup("", vec![caret(0)], 0);
+    for text in ["a", "b"] {
+        run(
+            &mut doc,
+            &mut cursors,
+            Command::InsertText {
+                text: text.to_string(),
+                group: Some(UndoGroup(1)),
+            },
+        );
+    }
+    assert_eq!(doc.undo_depth(), 1);
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::DocumentEnd, SelectionBehavior::Move, 1),
+    );
+    run(
+        &mut doc,
+        &mut cursors,
+        Command::InsertText {
+            text: "c".into(),
+            group: Some(UndoGroup(1)),
+        },
+    );
+    assert_eq!(doc.undo_depth(), 2);
+    let undo = run(&mut doc, &mut cursors, Command::Undo { count: 2 })
+        .document_change
+        .unwrap();
+    assert_eq!(undo.changes.maps().len(), 3);
+    assert_eq!(contents(&doc), "");
+    let redo = run(&mut doc, &mut cursors, Command::Redo { count: 20 })
+        .document_change
+        .unwrap();
+    assert_eq!(redo.changes.maps().len(), 3);
+    assert_eq!(contents(&doc), "abc");
+}
+
+#[test]
+fn navigation_is_allowed_read_only_but_stale_zero_count_or_edit_is_rejected() {
+    let (mut doc, mut cursors) = setup("abc", vec![caret(0)], 0);
+    doc.set_read_only(true);
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(
+            Motion::Character(Direction::Forward),
+            SelectionBehavior::Move,
+            1,
+        ),
+    );
+    assert_eq!(cursors.selections().primary(), caret(1));
+    let version = doc.version();
+    assert!(matches!(
+        execute(
+            &mut doc,
+            version,
+            VIEW,
+            &mut cursors,
+            delete(Direction::Forward, 1)
+        ),
+        Err(CommandError::Document(DocumentError::ReadOnly))
+    ));
+    assert!(matches!(
+        execute(
+            &mut doc,
+            version,
+            VIEW,
+            &mut cursors,
+            movement(Motion::DocumentEnd, SelectionBehavior::Move, 0)
+        ),
+        Err(CommandError::ZeroCount)
+    ));
+    assert_eq!(contents(&doc), "abc");
+    doc.set_read_only(false);
+    run(
+        &mut doc,
+        &mut cursors,
+        Command::InsertText {
+            text: "x".into(),
+            group: None,
+        },
+    );
+    assert!(matches!(
+        execute(&mut doc, version, VIEW, &mut cursors, Command::SelectAll),
+        Err(CommandError::Document(DocumentError::StaleRevision))
+    ));
+}
+
+#[test]
+fn select_all_replaces_multiple_selections_without_mutating_text() {
+    let (mut doc, mut cursors) = setup("a\nβ", vec![caret(0), caret(2)], 1);
+    run(&mut doc, &mut cursors, Command::SelectAll);
+    assert_eq!(selected(&doc, &cursors), "a\nβ");
+    assert_eq!(cursors.selections().as_slice().len(), 1);
+    assert_eq!(doc.undo_depth(), 0);
+    assert!(!doc.is_modified());
+}

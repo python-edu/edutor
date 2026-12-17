@@ -64,7 +64,7 @@ edutor/
 │   ├── lib.rs           # module roots
 │   ├── app/             # application state and coordination
 │   ├── text/            # storage, text access, position and line indexing
-│   ├── edit/            # documents, ranges, transactions, commands, history
+│   ├── document/        # documents, ranges, transactions, history
 │   ├── view/            # view state, layouts, display-coordinate mapping
 │   ├── commands/       # command catalog, dispatch and metadata
 │   ├── input/           # normalized events, key sequences, profiles
@@ -555,6 +555,37 @@ only through menus (no dedicated shortcut). One canonical binding per command
 per profile/context. Normalize equivalent numeric keys and accepted chord event
 forms without inventing separate operations.
 
+### Production shared command core (0.0.4)
+
+`src/commands/` defines typed operations, stable operation IDs, and a single
+execution boundary independent of keyboard events, modal state and rendering.
+A movement has an explicit behavior: move without selecting, form a new
+directional range starting at the active endpoint, or extend an existing
+range. Counts reuse the same operations. A later input interpreter chooses
+these behaviors; no operation is duplicated for the three profiles.
+
+Logical motions use checked half-open byte ranges, extended Unicode grapheme
+boundaries, physical line ranges, and two word classifications (word runs,
+punctuation runs and whitespace; broad words separated by whitespace).
+Whole-line selection rounds out and grows in the requested direction;
+character search is bounded to the physical line. Failed search leaves the
+original selection intact. Insertions and deletions use the existing document
+transaction path; for derived deletion ranges, Undo restores the initiating
+view's original selections. Counted history operations compose change maps
+in execution order for other views.
+
+The private grapheme adapter uses unicode-segmentation with bounded UTF-8
+windows and contextual boundary queries rather than allocating the whole
+document or inventing a Unicode algorithm. The persistent text backing is
+unchanged. Preferred logical grapheme columns are owned by the view's cursor
+state and preserved through short physical lines. They are **not** screen
+columns: tab expansion, Unicode cell width, CSV padding, wrapped lines and
+mouse coordinates belong to the future display mapping system.
+
+The operation IDs are the foundation for the catalog. Full metadata,
+key sequence dispatch, mode transitions, clipboard history and generated help
+are later steps; no new keyboard shortcuts have been fixed by this increment.
+
 ## 7.2 Prefix handling
 
 Use a small explicit key-sequence interpreter, probably a trie or equivalent
@@ -747,6 +778,13 @@ maintenance, portability, licenses, dependency footprint and practical tests
 before selection. Prefer safe Rust. Pin chosen versions in Cargo.lock and
 record resource notices. Avoid two libraries doing substantially the same work.
 Do not introduce a GPU, a plugin engine or a full UI framework prematurely.
+
+Selected for 0.0.4: unicode-segmentation 1.14.0 (MIT OR Apache-2.0),
+locked in Cargo.lock and used only through the private grapheme adapter.
+Its package contains both license texts and a copyright notice, and declares
+no normal dependencies. Extended-grapheme tests include combining marks,
+emoji, regional indicators and chunk boundaries; see BUILD.md for notices.
+The remaining libraries in the table are still candidates.
 
 ---
 

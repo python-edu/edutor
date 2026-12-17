@@ -1,0 +1,465 @@
+//! Shared logical operations used by all future keymaps and command menus.
+//! No terminal, modal profile, key codes, clipboard or rendering dependencies.
+mod grapheme;
+mod motion;
+
+use crate::{
+    document::{
+        Document, DocumentError, DocumentVersion, Outcome, Selection, SelectionAfter, SelectionSet,
+        Transaction, UndoGroup, ViewId,
+    },
+    text::{ByteOffset, Edit, TextError},
+};
+use grapheme::Graphemes;
+use std::{collections::BTreeMap, fmt};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Forward,
+    Backward,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WordKind {
+    Word,
+    Broad,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionBehavior {
+    /// Move from the active endpoint without selecting.
+    Move,
+    /// Start a fresh selection at the old active endpoint.
+    FromHead,
+    /// Retain the old anchor and move the active endpoint.
+    Extend,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+    Character(Direction),
+    Line(Direction),
+    LineStart,
+    LineEnd,
+    FirstNonWhitespace,
+    DocumentStart,
+    DocumentEnd,
+    GoToLine(u64),
+    Word {
+        kind: WordKind,
+        direction: Direction,
+    },
+    WordEnd(WordKind),
+    Find {
+        target: char,
+        direction: Direction,
+        through: bool,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub enum Command {
+    Move {
+        motion: Motion,
+        behavior: SelectionBehavior,
+        count: u32,
+    },
+    SelectLines {
+        direction: Direction,
+        count: u32,
+    },
+    SelectAll,
+    CancelSelection,
+    BeforeSelection,
+    AfterSelection,
+    InsertText {
+        text: String,
+        group: Option<UndoGroup>,
+    },
+    Delete {
+        direction: Direction,
+        count: u32,
+        group: Option<UndoGroup>,
+    },
+    DeleteToLineEnd,
+    DeleteLines {
+        count: u32,
+    },
+    Undo {
+        count: u32,
+    },
+    Redo {
+        count: u32,
+    },
+}
+
+impl Command {
+    /// Canonical operation identifiers. Selection behavior, count and text
+    /// parameters are not separate implementations or profile-specific IDs.
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::Move { motion, .. } => match motion {
+                Motion::Character(Direction::Forward) => "navigate.character.right",
+                Motion::Character(Direction::Backward) => "navigate.character.left",
+                Motion::Line(Direction::Forward) => "navigate.line.down",
+                Motion::Line(Direction::Backward) => "navigate.line.up",
+                Motion::LineStart => "navigate.line.start",
+                Motion::LineEnd => "navigate.line.end",
+                Motion::FirstNonWhitespace => "navigate.line.first_non_whitespace",
+                Motion::DocumentStart => "navigate.document.start",
+                Motion::DocumentEnd => "navigate.document.end",
+                Motion::GoToLine(_) => "navigate.line.goto",
+                Motion::Word {
+                    direction: Direction::Forward,
+                    kind: WordKind::Word,
+                } => "navigate.word.next",
+                Motion::Word {
+                    direction: Direction::Backward,
+                    kind: WordKind::Word,
+                } => "navigate.word.previous",
+                Motion::Word {
+                    direction: Direction::Forward,
+                    kind: WordKind::Broad,
+                } => "navigate.broad_word.next",
+                Motion::Word {
+                    direction: Direction::Backward,
+                    kind: WordKind::Broad,
+                } => "navigate.broad_word.previous",
+                Motion::WordEnd(WordKind::Word) => "navigate.word.end",
+                Motion::WordEnd(WordKind::Broad) => "navigate.broad_word.end",
+                Motion::Find {
+                    direction: Direction::Forward,
+                    through: true,
+                    ..
+                } => "navigate.find.forward",
+                Motion::Find {
+                    direction: Direction::Backward,
+                    through: true,
+                    ..
+                } => "navigate.find.backward",
+                Motion::Find {
+                    direction: Direction::Forward,
+                    through: false,
+                    ..
+                } => "navigate.find.until_forward",
+                Motion::Find {
+                    direction: Direction::Backward,
+                    through: false,
+                    ..
+                } => "navigate.find.until_backward",
+            },
+            Self::SelectLines {
+                direction: Direction::Forward,
+                ..
+            } => "navigate.selection.line_forward",
+            Self::SelectLines {
+                direction: Direction::Backward,
+                ..
+            } => "navigate.selection.line_backward",
+            Self::SelectAll => "navigate.selection.all",
+            Self::CancelSelection => "navigate.selection.cancel",
+            Self::BeforeSelection => "navigate.selection.before",
+            Self::AfterSelection => "navigate.selection.after",
+            Self::InsertText { .. } => "edit.text.insert",
+            Self::Delete {
+                direction: Direction::Forward,
+                ..
+            } => "edit.text.delete_forward",
+            Self::Delete {
+                direction: Direction::Backward,
+                ..
+            } => "edit.text.delete_backward",
+            Self::DeleteToLineEnd => "edit.text.delete_to_line_end",
+            Self::DeleteLines { .. } => "edit.lines.delete",
+            Self::Undo { .. } => "edit.history.undo",
+            Self::Redo { .. } => "edit.history.redo",
+        }
+    }
+
+    fn validate_count(&self) -> Result<()> {
+        match self {
+            Self::Move { count: 0, .. }
+            | Self::SelectLines { count: 0, .. }
+            | Self::Delete { count: 0, .. }
+            | Self::DeleteLines { count: 0 }
+            | Self::Undo { count: 0 }
+            | Self::Redo { count: 0 } => Err(CommandError::ZeroCount),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum CommandError {
+    Document(DocumentError),
+    ZeroCount,
+    GraphemeContext,
+}
+pub type Result<T> = std::result::Result<T, CommandError>;
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Document(error) => write!(out, "{error}"),
+            Self::ZeroCount => write!(out, "command count must be positive"),
+            Self::GraphemeContext => write!(out, "unable to resolve Unicode grapheme context"),
+        }
+    }
+}
+impl std::error::Error for CommandError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Document(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+impl From<DocumentError> for CommandError {
+    fn from(value: DocumentError) -> Self {
+        Self::Document(value)
+    }
+}
+impl From<TextError> for CommandError {
+    fn from(value: TextError) -> Self {
+        DocumentError::Text(value).into()
+    }
+}
+
+/// View-owned cursor state; preferred columns are logical grapheme columns,
+/// not display columns. The later visual-layout layer will supply cell mapping.
+#[derive(Clone, Debug, Default)]
+pub struct CursorState {
+    selections: SelectionSet,
+    preferred: Vec<Option<u64>>,
+}
+
+impl CursorState {
+    pub fn new(selections: SelectionSet) -> Self {
+        let preferred = vec![None; selections.as_slice().len()];
+        Self {
+            selections,
+            preferred,
+        }
+    }
+    pub fn selections(&self) -> &SelectionSet {
+        &self.selections
+    }
+    pub fn set_selections(&mut self, selections: SelectionSet) {
+        *self = Self::new(selections);
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct CommandOutcome {
+    /// None for navigation, selection or an unavailable Undo/Redo.
+    pub document_change: Option<Outcome>,
+    /// Failed character searches keep their original selection.
+    pub unmatched: usize,
+}
+
+/// All commands use checked original document coordinates and the shared
+/// transaction boundary. Navigation is permitted in read-only documents.
+/// The UI owns view state and remaps other views through document_change.
+pub fn execute(
+    doc: &mut Document,
+    expected: DocumentVersion,
+    view: ViewId,
+    cursors: &mut CursorState,
+    command: Command,
+) -> Result<CommandOutcome> {
+    if expected.document != doc.version().document {
+        return Err(DocumentError::WrongDocument.into());
+    }
+    if expected.revision != doc.version().revision {
+        return Err(DocumentError::StaleRevision.into());
+    }
+    command.validate_count()?;
+    cursors.selections.validate(doc.text())?;
+
+    let outcome = match command {
+        Command::InsertText { text, group } => {
+            Some(doc.commit(Transaction::replace_selections(
+                expected,
+                view,
+                cursors.selections.clone(),
+                &text,
+                group,
+            ))?)
+        }
+        Command::Undo { count } | Command::Redo { count } => {
+            let undo = matches!(command, Command::Undo { .. });
+            let available = if undo {
+                doc.undo_depth()
+            } else {
+                doc.redo_depth()
+            };
+            let steps = available.min(count as usize);
+            doc.version()
+                .revision
+                .get()
+                .checked_add(steps as u64)
+                .ok_or(DocumentError::RevisionExhausted)?;
+            // Each history step is one logical command. Combine its maps in
+            // execution order so other views can remap once through all steps.
+            let mut combined: Option<Outcome> = None;
+            for _ in 0..steps {
+                let next = if undo {
+                    doc.undo(doc.version(), view)?
+                } else {
+                    doc.redo(doc.version(), view)?
+                }
+                .expect("available history entry");
+                if let Some(previous) = &mut combined {
+                    previous.version = next.version;
+                    previous.selections = next.selections;
+                    previous.changes.append(next.changes);
+                } else {
+                    combined = Some(next);
+                }
+            }
+            combined
+        }
+        Command::Delete { .. } | Command::DeleteToLineEnd | Command::DeleteLines { .. } => {
+            let text = doc.text();
+            let mut g = Graphemes::new(text)?;
+            let mut ranges = Vec::new();
+            for &selection in cursors.selections.as_slice() {
+                let next = match command {
+                    Command::Delete {
+                        direction, count, ..
+                    } => motion::delete_chars(&mut g, selection, direction, count)?,
+                    Command::DeleteToLineEnd => {
+                        let end = motion::line_content_end(text, text.line_of(selection.head)?)?;
+                        // D starts at active endpoint, not the old selection's start.
+                        let start = if selection.head < end && !g.is_boundary(selection.head)? {
+                            g.prev(selection.head)?
+                        } else {
+                            selection.head
+                        };
+                        Selection::new(start, start.max(end))
+                    }
+                    Command::DeleteLines { count } => motion::delete_lines(text, selection, count)?,
+                    _ => unreachable!(),
+                };
+                ranges.push(next);
+            }
+            let normalized = SelectionSet::new(text, ranges, cursors.selections.primary_index())?;
+            let group = match command {
+                Command::Delete { group, .. } => group,
+                _ => None,
+            };
+            Some(
+                doc.commit(Transaction {
+                    expected,
+                    view,
+                    selections: cursors.selections.clone(),
+                    edits: normalized
+                        .as_slice()
+                        .iter()
+                        .map(|selection| Edit::new(selection.range(), ""))
+                        .collect(),
+                    after: SelectionAfter::EditEnds {
+                        primary: normalized.primary_index(),
+                    },
+                    group,
+                })?,
+            )
+        }
+        Command::Move {
+            motion,
+            behavior,
+            count,
+        } => {
+            let mut g = Graphemes::new(doc.text())?;
+            let mut selections = Vec::new();
+            let mut columns = BTreeMap::new();
+            let mut unmatched = 0;
+            let primary = cursors.selections.primary_index();
+            for (index, &selection) in cursors.selections.as_slice().iter().enumerate() {
+                let preferred = cursors.preferred.get(index).copied().flatten();
+                let (next, column) = match motion::target(
+                    doc.text(),
+                    &mut g,
+                    selection.head,
+                    motion,
+                    count,
+                    preferred,
+                )? {
+                    Some((target, column)) => {
+                        let next = match behavior {
+                            SelectionBehavior::Move => Selection::caret(target),
+                            SelectionBehavior::FromHead => Selection::new(selection.head, target),
+                            SelectionBehavior::Extend => Selection::new(selection.anchor, target),
+                        };
+                        (next, column)
+                    }
+                    None => {
+                        unmatched += 1;
+                        (selection, None)
+                    }
+                };
+                if index == primary {
+                    columns.insert((next.anchor, next.head), column);
+                } else {
+                    columns.entry((next.anchor, next.head)).or_insert(column);
+                }
+                selections.push(next);
+            }
+            let normalized = SelectionSet::new(doc.text(), selections, primary)?;
+            let preferred = normalized
+                .as_slice()
+                .iter()
+                .map(|s| columns.get(&(s.anchor, s.head)).copied().flatten())
+                .collect();
+            *cursors = CursorState {
+                selections: normalized,
+                preferred,
+            };
+            doc.break_group();
+            return Ok(CommandOutcome {
+                document_change: None,
+                unmatched,
+            });
+        }
+        Command::SelectAll
+        | Command::SelectLines { .. }
+        | Command::CancelSelection
+        | Command::BeforeSelection
+        | Command::AfterSelection => {
+            let mut selections = Vec::new();
+            let mut primary = cursors.selections.primary_index();
+            if matches!(command, Command::SelectAll) {
+                selections.push(Selection::new(
+                    ByteOffset::new(0),
+                    ByteOffset::new(doc.text().byte_len()),
+                ));
+                primary = 0;
+            } else {
+                for &selection in cursors.selections.as_slice() {
+                    selections.push(match command {
+                        Command::SelectLines { direction, count } => {
+                            motion::select_lines(doc.text(), selection, direction, count, true)?
+                        }
+                        Command::CancelSelection => Selection::caret(selection.head),
+                        Command::BeforeSelection => Selection::caret(selection.range().start()),
+                        Command::AfterSelection => Selection::caret(selection.range().end()),
+                        _ => unreachable!(),
+                    });
+                }
+            }
+            let selections = SelectionSet::new(doc.text(), selections, primary)?;
+            cursors.set_selections(selections);
+            doc.break_group();
+            None
+        }
+    };
+    if let Some(change) = &outcome {
+        cursors.set_selections(change.selections.clone());
+    }
+    Ok(CommandOutcome {
+        document_change: outcome,
+        unmatched: 0,
+    })
+}
+#[cfg(test)]
+mod tests;

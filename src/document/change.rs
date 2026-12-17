@@ -110,6 +110,10 @@ impl ChangeMap {
 pub struct ChangeSequence(pub(super) Vec<ChangeMap>);
 
 impl ChangeSequence {
+    pub(crate) fn append(&mut self, next: Self) {
+        self.0.extend(next.0);
+    }
+
     pub fn maps(&self) -> &[ChangeMap] {
         &self.0
     }

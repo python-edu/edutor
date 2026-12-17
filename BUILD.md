@@ -2,7 +2,15 @@
 
 ## Requirements
 
-Rust and Cargo. The production package has no third-party dependencies.
+Rust and Cargo. The production text and document modules remain independent of
+third-party libraries. The shared command layer uses the single locked dependency
+`unicode-segmentation` 1.14.0 (MIT OR Apache-2.0, no normal dependencies of its own).
+It performs Unicode grapheme segmentation only; no external editor or runtime
+service is required. Its source includes LICENSE-MIT, LICENSE-APACHE and COPYRIGHT.
+Include applicable notices/licenses when distributing Edutor binaries.
+
+Download locked build dependencies once using `cargo fetch --locked`; cached
+dependencies permit all subsequent checks and builds with `--offline`.
 
 ## Development checks
 
@@ -21,12 +29,12 @@ cargo build --release
 ```
 
 The executable still provides a development status message, version and help.
-The library has the persistent text and document cores; interactive editing
+The library has the persistent text, document and command cores; interactive editing
 is not yet wired to the executable.
 
 The checks and native Linux x86_64 release build were verified with Rust 1.100.1.
-Other platforms have not been tested. Cargo's offline flag also works for
-this dependency-free version.
+Other platforms have not been tested. All checks for 0.0.4 were run offline
+after fetching the locked Unicode dependency.
 
 
 ## Production text storage benchmark
@@ -67,3 +75,20 @@ edits as one action, checks the complete original after Undo, and checks the
 complete edited output after Redo. Reported Undo/Redo latency measures the
 history operation only, not subsequent full-byte verification or rendering.
 See [examples/document_results.txt](examples/document_results.txt).
+
+
+## Shared command benchmark
+
+```bash
+cargo run --release --example text_storage_benchmark -- --commands 100000
+cargo run --release --example text_storage_benchmark -- --commands 1000000
+cargo run --release --example text_storage_benchmark -- --commands 30000000
+```
+
+This mode needs space for the source and private snapshot (at least 4.8 GB
+for 30 million rows). After the snapshot is complete, it invokes 4,000 commands:
+1,000 distributed line jumps, word selections, vertical motions and counted
+horizontal motions of each kind; every resulting anchor and head is checked.
+The benchmark does not include UI rendering or full-file edits. The measured
+process RSS excludes the OS page cache. See
+[examples/command_results.txt](examples/command_results.txt).

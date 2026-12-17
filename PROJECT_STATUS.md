@@ -1,6 +1,6 @@
 # Project status
 
-## Version 0.0.3 — document and transaction core
+## Version 0.0.4 — shared command core
 
 - [x] Project named Edutor.
 - [x] Consolidated requirements and proposed modular architecture.
@@ -19,23 +19,25 @@
   atomic batched edits, one-pass snapshot preparation and private backing lifetime.
 - [x] Document identity, checked directional multiple selections, atomic
   transactions, saved-state tracking, position maps and grouped Undo/Redo.
+- [x] Shared logical movement, directional selection and basic editing commands,
+  stable operation IDs, Unicode extended-grapheme boundaries and counted history.
 - [ ] Production progressive opening, early-edit handoff, file lifecycle,
-  command dispatch, grapheme movement and rendered view coordination.
+  key sequence dispatch, display-coordinate mapping and rendered view coordination.
 
 ## Verification
 
-Base commit for 0.0.3: 0b4d439.
+Base commit for 0.0.4: e229eff.
 
 On Linux x86_64, Rust 1.100.1:
 - `cargo fmt --check`: passed.
 - `cargo check --offline`: passed.
 - `cargo clippy --offline --all-targets -- -D warnings`: passed.
-- `cargo test --offline`: passed (15 text unit tests, 20 document unit tests
-  and 3 CLI tests).
+- `cargo test --offline`: passed (15 text unit tests, 20 document unit tests,
+  17 command unit tests and 3 CLI tests; 55 total).
 - `cargo build --offline --release`: passed.
 - Release binary executed with no arguments, --version and --help: passed.
 
-The production text and document cores are tested on Linux. The dependency-free
+The production text, document and command cores are tested on Linux. The dependency-free
 experiments 2–4 retain their preceding verified results. Experiment 1 was not
 rerun because Ropey is not available in the offline Cargo cache; its recorded
 results are unchanged. No interactive editor UI or other OS runtime behavior
@@ -50,7 +52,7 @@ for the file-row prototype and 879.93 MiB for Ropey.
 
 See [experiment results](experiments/storage/RESULTS.md), reproducible source,
 runner and raw results. Ropey is a dependency of the separate experimental
-package only. The production editor remains dependency-free. The root
+package only. At that checkpoint the production editor was dependency-free. The root
 Cargo formatting, check, Clippy and three existing tests still pass.
 
 The file-row prototype is not a general editing buffer. Do not select or
@@ -157,13 +159,40 @@ See [raw results](examples/document_results.txt), and BUILD.md for reproduction.
 The future config will expose history limits; the current defaults are
 provisional and not a strict byte budget.
 
+## Production shared command core (0.0.4)
+
+The shared operations work on the existing document API, with Unicode grapheme
+movement, logical line and word motion, directional and repeated line selection,
+character searches, insertion, deletion, and counted Undo/Redo. Tests verify
+combining marks, emoji, CRLF, Unicode chunk context, preferred logical column,
+word/WORD boundaries, multiple cursors, derived edit ranges and history.
+There is one narrow build dependency: unicode-segmentation 1.14.0
+(MIT OR Apache-2.0). It has no normal transitive dependencies.
+
+After preparation of the real production disk-backed buffer, the command
+benchmark executes 4,000 operations with independently expected anchor/head
+positions, including 1,000 line jumps distributed across the document.
+
+| Rows | Input bytes | Total for 4,000 (ms) | P95 (µs) | Maximum (µs) | Peak process RSS (MiB) |
+|---:|---:|---:|---:|---:|---:|
+| 100,000 | 7,900,000 | 203 | 213 | 1,844 | 2.06 |
+| 1,000,000 | 79,000,000 | 177 | 185 | 1,517 | 2.05 |
+| 30,000,000 | 2,370,000,000 | 213 | 200 | 1,881 | 7.11 |
+
+All 12,000 results matched; no measured command exceeded 16 ms. Linux x86_64,
+Rust 1.100.1, release profile, one generated fixture per size, uncontrolled
+cache state, no rendered output. The benchmark excludes file preparation from
+command latency; full snapshot preparation at 30M rows took 2.992 s.
+See [raw results](examples/command_results.txt). This is not a guarantee of
+interactive latency on all inputs, exceptionally long physical lines, or
+other platforms.
+
 ## Next checkpoint
 
-Implement shared logical movement and selection/edit commands on top of
-the document transaction API, including grapheme-safe horizontal movement,
-line/word operations and common operation identifiers. Connect the tested
-progressive opening and early-edit handoff with production document lifecycle
-before the first usable TUI. Keep visual mapping, profiles, keymaps and
+Connect the tested progressive opening and early-edit handoff with the
+production text and document cores, then build a minimal terminal interface
+with real viewport updates. Continue extending the shared command catalog
+and add profile input handling without changing the persistent text backing. Keep visual mapping, profiles, keymaps and
 language services independent of the piece backing. File save/watch/conflict
 handling, real rendering, cache/coalescing and cross-platform validation
 remain pending.

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.4
+
+- Added profile-independent logical movement, word/character/line selection,
+  character search, insertion, deletion and counted Undo/Redo.
+- Added Unicode extended-grapheme navigation through bounded text windows;
+  first narrow dependency: unicode-segmentation (MIT OR Apache-2.0).
+- Verified repeated navigation and correct selections on a 30-million-row
+  production buffer; added reproducible command benchmark mode.
+- No changes to the persistent text backing. Keymaps, display-cell mapping
+  and the interactive editor remain pending.
+
 ## 0.0.3
 
 - Added document and revision identities, saved-state tracking and stale-edit

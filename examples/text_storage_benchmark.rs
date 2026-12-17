@@ -1,11 +1,12 @@
-//! Reproducible, dependency-free verification of the actual production buffer.
-//! Usage: cargo run --release --example text_storage_benchmark -- [--document] ROWS [WORK_DIR]
+//! Reproducible verification of the actual production editor core.
+//! Usage: cargo run --release --example text_storage_benchmark -- [--document | --commands] ROWS [WORK_DIR]
 use edutor::{
+    commands::{Command, CursorState, Direction, Motion, SelectionBehavior, WordKind, execute},
     document::{
         Document, DocumentId, HistoryLimits, Selection, SelectionAfter, SelectionSet, Transaction,
         ViewId,
     },
-    text::{ByteRange, Edit, LineIndex, TextBuffer},
+    text::{ByteOffset, ByteRange, Edit, LineIndex, TextBuffer},
 };
 use std::{
     collections::BTreeMap,
@@ -94,11 +95,100 @@ fn verify(source: &Path, output: &Path, rows: u64, plan: &BTreeMap<u64, u64>) ->
     Ok(())
 }
 
+fn benchmark_commands(
+    base: &TextBuffer,
+    rows: u64,
+    open_ms: u128,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut document = Document::new(DocumentId(1), base.clone(), HistoryLimits::default());
+    let mut cursors = CursorState::default();
+    let mut latency = Vec::with_capacity(4000);
+    let elapsed = Instant::now();
+    for i in 0..1000 {
+        let row = (i * 104729) % (rows - 1);
+        let start = row * 79;
+        let next = start + 79;
+        for (motion, behavior, count, anchor, head) in [
+            (
+                Motion::GoToLine(row),
+                SelectionBehavior::Move,
+                1,
+                start,
+                start,
+            ),
+            (
+                Motion::Word {
+                    kind: WordKind::Word,
+                    direction: Direction::Forward,
+                },
+                SelectionBehavior::FromHead,
+                1,
+                start,
+                start + 8,
+            ),
+            (
+                Motion::Line(Direction::Forward),
+                SelectionBehavior::Move,
+                1,
+                next + 8,
+                next + 8,
+            ),
+            (
+                Motion::Character(Direction::Forward),
+                SelectionBehavior::Move,
+                2,
+                next + 10,
+                next + 10,
+            ),
+        ] {
+            let time = Instant::now();
+            let version = document.version();
+            let result = execute(
+                &mut document,
+                version,
+                ViewId(1),
+                &mut cursors,
+                Command::Move {
+                    motion,
+                    behavior,
+                    count,
+                },
+            )?;
+            latency.push(time.elapsed().as_micros());
+            assert!(result.document_change.is_none());
+            assert_eq!(result.unmatched, 0);
+            assert_eq!(
+                cursors.selections().as_slice(),
+                &[Selection::new(
+                    ByteOffset::new(anchor),
+                    ByteOffset::new(head)
+                )]
+            );
+        }
+    }
+    let total_ms = elapsed.elapsed().as_millis();
+    latency.sort_unstable();
+    assert_eq!(document.version().revision.get(), 0);
+    assert_eq!(document.undo_depth(), 0);
+    assert!(!document.is_modified());
+    let p95 = latency[latency.len() * 95 / 100 - 1];
+    let max = latency.last().unwrap();
+    let over_16ms = latency.iter().filter(|&&us| us > 16_000).count();
+    println!(
+        "rows={rows} input_bytes={} open_index_ms={open_ms} commands={} total_ms={total_ms} p95_us={p95} max_us={max} over_16ms={over_16ms} peak_rss_kib={} all_positions_match=true",
+        base.byte_len(),
+        latency.len(),
+        peak_rss_kib().map_or_else(|| "unavailable".to_owned(), |n| n.to_string()),
+    );
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
     let first = args.next().ok_or("expected row count")?;
     let document_mode = first == "--document";
-    let rows: u64 = if document_mode {
+    let commands_mode = first == "--commands";
+    let rows: u64 = if document_mode || commands_mode {
         args.next().ok_or("expected row count")?
     } else {
         first
@@ -132,6 +222,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let open_ms = t.elapsed().as_millis();
     assert_eq!(base.byte_len(), input_bytes);
     assert_eq!(base.line_count(), rows + 1);
+
+    if commands_mode {
+        benchmark_commands(&base, rows, open_ms)?;
+        drop(base);
+        assert_eq!(fs::read_dir(&cache)?.count(), 0);
+        println!("snapshot_cleanup=true");
+        return Ok(());
+    }
 
     let t = Instant::now();
     for i in 0..1000 {
