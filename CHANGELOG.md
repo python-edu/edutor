@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.5
+
+- Integrated progressive opening into the production text and document cores.
+  Independent viewport and preparation workers share a verified source identity.
+- Added bounded, coalesced provisional browsing and exact byte progress.
+- Added early local editing using the shared commands, chronological Undo/Redo,
+  verified handoff of edits and selections, and explicit non-destructive recovery.
+- Verified first viewport, rapid scroll, distant jumps/edits and complete
+  Undo/Redo on a 30-million-row file. No new dependencies.
+- Interactive terminal rendering, ordinary file save/watch and the remaining
+  opening UX are still pending.
+
 ## 0.0.4
 
 - Added profile-independent logical movement, word/character/line selection,

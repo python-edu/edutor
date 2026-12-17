@@ -132,3 +132,50 @@ pub(super) fn verify_source(file: &File, path: &Path, initial: &Metadata) -> Res
     }
     Ok(())
 }
+
+/// Shared source identity for independently opened handles. The preview and
+/// preparation worker must see the same source, not two versions of a path.
+pub(crate) struct SourceStamp {
+    path: PathBuf,
+    initial: Metadata,
+}
+
+impl SourceStamp {
+    pub(crate) fn open(path: &Path) -> Result<(Self, File)> {
+        let path = path.to_owned();
+        let regular_file =
+            || io::Error::new(io::ErrorKind::InvalidInput, "source is not a regular file");
+        if !fs::metadata(&path)?.is_file() {
+            return Err(regular_file().into());
+        }
+        let file = File::open(&path)?;
+        let initial = file.metadata()?;
+        if !initial.is_file() {
+            return Err(regular_file().into());
+        }
+        let stamp = Self { path, initial };
+        stamp.verify(&file)?;
+        Ok((stamp, file))
+    }
+
+    pub(crate) fn len(&self) -> u64 {
+        self.initial.len()
+    }
+
+    /// Independent seek position; cloning a File may share its offset.
+    pub(crate) fn reopen(&self) -> Result<File> {
+        let file = File::open(&self.path).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                TextError::SourceChanged
+            } else {
+                error.into()
+            }
+        })?;
+        self.verify(&file)?;
+        Ok(file)
+    }
+
+    pub(crate) fn verify(&self, file: &File) -> Result<()> {
+        verify_source(file, &self.path, &self.initial)
+    }
+}

@@ -348,9 +348,9 @@ multi-selection and document transaction history remain higher-level work.
 The production snapshot function is synchronous by contract and must run on
 a preparation worker. It builds the tree during the copy, without a second
 full-file read or copy. The progressive viewport and early-edit prototypes
-are not yet integrated. Do not equate complete snapshot preparation latency
-with first-screen latency. Production opening must reuse the tested
-viewport-first and early-edit model and integrate with document revisions.
+were subsequently integrated into the production file layer in 0.0.5. Do not equate complete snapshot preparation latency
+with first-screen latency. Production opening reuses the tested viewport-first and early-edit model
+and integrates with document revisions (see section 10).
 The [production benchmark](examples/text_storage_results.txt) verifies
 complete output after 1,000 batched edits on 100k through 30M rows.
 
@@ -712,6 +712,64 @@ filesystems and Save As to an already-open target.
   overwrite of distinct existing target.
 - Closing a view never destroys its document. Closing document checks changes,
   closes its views and releases resources safely.
+
+## 10.1 Production progressive opening (0.0.5)
+
+The new `src/files/` layer uses the existing persistent text, document,
+transaction and command APIs. It does not import the private text tree.
+Its responsibilities are split into three small modules:
+
+- `mod.rs`: asynchronous opening, bounded request queue, coalescing, latest
+  frame mailbox, exact copy progress and prepared snapshot result.
+- `viewport.rs`: bounded raw file read-ahead/behind and physical line motions,
+  independent of rendering and copy/index logic.
+- `pending.rs`: frozen early regions, shared command execution, chronological
+  local history, verified handoff and explicit recovery export.
+
+Opening returns without disk I/O or joining workers on the UI-side owner.
+The viewport worker opens the source and publishes the first verified frame
+before spawning the copy/index worker. Both handles use one checked source
+stamp; copying uses the existing one-pass `TextBuffer::snapshot_verified`
+path, not another storage implementation. Copy work yields between chunks
+when viewport requests are pending. Accepted same-direction relative requests
+coalesce, direction reversals remain ordered and a newer jump supersedes
+previous motions. A full input queue returns WouldBlock so the caller may
+retain/retry rather than drop a movement. Results carry request IDs; an
+obsolete frame is never returned as the latest position. Cancellation/Drop
+signals the workers and returns immediately. Cleanup happens when workers
+finish; system calls already in progress are not forcibly cancelled.
+
+Provisional rows carry original source byte offsets and exact raw bytes;
+an absolute jump need not know the logical row index before full indexing.
+The current preview uses at most 40 rows, 512 bytes per row, a 256 KiB local
+read cache and a 2 MiB scan budget per motion/frame. Very long lines can
+produce clipped previews or a reported bounded-scan failure. No Unicode-cell
+layout or terminal drawing occurs here.
+
+Early editing freezes contiguous complete rows from a verified frame
+belonging to this opening, never clipped previews. Multiple disjoint regions
+retain original bytes, immutable local revisions and effective transactions.
+Supported local commands use the actual shared `commands::execute` function.
+Operations requiring unavailable context or the complete document, including
+removing the LF at a non-final region boundary, are rejected explicitly; the eventual UI must retain or defer such input.
+Limits are provisional: 64 regions, 64 KiB per original capture, 1 MiB per
+edited region, 1,000 individual history actions and 8 MiB of stored inserted
+payload (not a strict process-memory cap). One accepted command is one early
+Undo step; normal typing-time group policy is not yet applied to early edits.
+
+Handoff validates source identity and all captured original ranges, then
+replays the chronological transactions into a normal `Document` using
+translated offsets and directional selections. Restore the original redo
+position so both Undo and Redo remain available. Map completed raw viewport
+anchors and active local cursors through accepted early edits. The owner
+must complete/take the newest viewport request, run handoff on a worker and
+coordinate queued input while changing state. On failure, the journal remains
+intact; recovery writes a length-prefixed explicit file using create-new
+rather than overwriting any existing file. Recovery stores originals and
+current local text, not all history, and automatic recovery import/review
+UI is still pending. The two workers and final handoff perform best-effort
+source checks, not transactional OS snapshots; post-opening watch/conflict
+handling remains necessary. The source is never modified by opening/editing.
 
 Picker index starts with shallow entries and traverses progressively. Reuse
 index rather than rerunning filesystem scan for every character. Limit work

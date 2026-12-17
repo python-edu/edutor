@@ -6,8 +6,9 @@ Three interaction profiles will share one editing engine: Classic, Helix2 and Vi
 
 The persistent text, document and shared command cores are implemented and
 tested, including Unicode-aware movement, multiple selections, atomic
-transactions and Undo/Redo. The interactive editor
-and file lifecycle are still in development; this is not yet a usable editor.
+transactions, Undo/Redo, progressive file opening and early edit handoff.
+The interactive editor and remaining file lifecycle are still in development;
+this is not yet a usable editor.
 
 ## Documentation
 

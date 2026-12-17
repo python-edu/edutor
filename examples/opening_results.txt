@@ -1,0 +1,6 @@
+rustc 1.100.1 (20ddd0171 2026-11-25)
+Linux x86_64
+# Release profile; generated 79-byte rows; one trial per size; OS cache uncontrolled.
+rows=100000 input_bytes=7900000 first_view_us=841 first_edit_us=15 copied_at_first_edit=0 requests=240 while_copying=6 jumps_beyond_frontier=0 viewport_p95_us=1047 viewport_max_us=47621 over_16ms=1 burst_1000_us=280 distant_edit_us=7 copied_at_distant_edit=0 ready_observed_ms=3146 adopt_us=985 peak_rss_kib=2988 full_undo_redo_match=true snapshot_cleanup=true
+rows=1000000 input_bytes=79000000 first_view_us=1197 first_edit_us=18 copied_at_first_edit=0 requests=240 while_copying=45 jumps_beyond_frontier=0 viewport_p95_us=1130 viewport_max_us=9524 over_16ms=0 burst_1000_us=498 distant_edit_us=8 copied_at_distant_edit=65536 ready_observed_ms=3050 adopt_us=1307 peak_rss_kib=3112 full_undo_redo_match=true snapshot_cleanup=true
+rows=30000000 input_bytes=2370000000 first_view_us=1382 first_edit_us=23 copied_at_first_edit=0 requests=240 while_copying=237 jumps_beyond_frontier=68 viewport_p95_us=537 viewport_max_us=11244 over_16ms=0 burst_1000_us=533 distant_edit_us=8 copied_at_distant_edit=0 ready_observed_ms=3039 adopt_us=277 peak_rss_kib=8852 full_undo_redo_match=true snapshot_cleanup=true

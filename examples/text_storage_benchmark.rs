@@ -1,20 +1,22 @@
 //! Reproducible verification of the actual production editor core.
-//! Usage: cargo run --release --example text_storage_benchmark -- [--document | --commands] ROWS [WORK_DIR]
+//! Usage: cargo run --release --example text_storage_benchmark -- [--document | --commands | --opening] ROWS [WORK_DIR]
 use edutor::{
     commands::{Command, CursorState, Direction, Motion, SelectionBehavior, WordKind, execute},
     document::{
         Document, DocumentId, HistoryLimits, Selection, SelectionAfter, SelectionSet, Transaction,
         ViewId,
     },
+    files::{EarlyEdits, Frame, Motion as ViewMotion, Opening},
     text::{ByteOffset, ByteRange, Edit, LineIndex, TextBuffer},
 };
 use std::{
     collections::BTreeMap,
     env,
     fs::{self, File},
-    io::{self, BufRead, BufReader, BufWriter, Read, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 struct WorkDirectory(PathBuf);
@@ -183,12 +185,205 @@ fn benchmark_commands(
     Ok(())
 }
 
+fn wait_for<T>(mut poll: impl FnMut() -> Option<T>) -> Result<T, Box<dyn std::error::Error>> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(value) = poll() {
+            return Ok(value);
+        }
+        if Instant::now() >= deadline {
+            return Err("opening benchmark timed out".into());
+        }
+        thread::sleep(Duration::from_micros(100));
+    }
+}
+
+fn wait_frame(opening: &Opening, request: u64) -> Result<Frame, Box<dyn std::error::Error>> {
+    let (observed, result) = wait_for(|| opening.poll_frame())?;
+    assert_eq!(observed, request);
+    Ok(result?)
+}
+
+fn check_frame(frame: &Frame, row: u64) {
+    assert_eq!(frame.anchor(), row * 79);
+    assert!(
+        frame.rows()[0]
+            .bytes()
+            .starts_with(format!("{row:08},").as_bytes())
+    );
+    assert!(frame.rows()[0].is_complete());
+}
+
+// Compare a streamed production revision to an independent expected byte
+// stream. No multi-gigabyte output allocation or duplicate output file.
+fn check_stream(
+    text: &TextBuffer,
+    mut expected: impl Read,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut buffer = Vec::new();
+    text.visit_chunks(range(0, text.byte_len()), |chunk| {
+        buffer.resize(chunk.len(), 0);
+        expected.read_exact(&mut buffer)?;
+        assert_eq!(buffer, chunk.as_bytes());
+        Ok(())
+    })?;
+    let mut tail = [0];
+    assert_eq!(expected.read(&mut tail)?, 0);
+    Ok(())
+}
+
+fn benchmark_opening(
+    source: &Path,
+    cache: &Path,
+    rows: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let start = Instant::now();
+    let mut opening = Opening::start(source.to_owned(), cache.to_owned())?;
+    let initial = wait_frame(&opening, 0)?;
+    let first_us = start.elapsed().as_micros();
+    check_frame(&initial, 0);
+
+    let local_start = Instant::now();
+    let mut journal = EarlyEdits::new(&opening);
+    let anchor = journal.capture(&initial, 0..1)?;
+    let mut cursors = CursorState::default();
+    let view = ViewId(1);
+    journal.execute(
+        anchor,
+        view,
+        &mut cursors,
+        Command::InsertText {
+            text: "α,".to_owned(),
+            group: None,
+        },
+    )?;
+    let first_edit_us = local_start.elapsed().as_micros();
+    let copied_at_first_edit = opening.progress().copied_bytes;
+    assert_eq!(journal.text(anchor)?.read(range(0, 3))?, "α,");
+
+    let row = rows / 2;
+    let id = opening.request(ViewMotion::Jump(row * 79))?;
+    let distant = wait_frame(&opening, id)?;
+    let copied_at_distant_edit = opening.progress().copied_bytes;
+    let t = Instant::now();
+    let distant_anchor = journal.capture(&distant, 0..1)?;
+    let selection = SelectionSet::new(
+        journal.text(distant_anchor)?,
+        vec![Selection::new(ByteOffset::new(0), ByteOffset::new(8))],
+        0,
+    )?;
+    let mut distant_cursors = CursorState::new(selection);
+    journal.execute(
+        distant_anchor,
+        view,
+        &mut distant_cursors,
+        Command::InsertText {
+            text: "zmiana".to_owned(),
+            group: None,
+        },
+    )?;
+    let distant_edit_us = t.elapsed().as_micros();
+
+    let id = opening.request(ViewMotion::Jump(0))?;
+    check_frame(&wait_frame(&opening, id)?, 0);
+    let mut latency = Vec::new();
+    let mut while_copying = 0;
+    let mut beyond_frontier = 0;
+    // 120 Hz relative scroll, then 60 Hz distant jumps while preparing.
+    // Wait only on the benchmark thread, never the opening/UI owner.
+    for i in 1..=120 {
+        let t = Instant::now();
+        while_copying += usize::from(opening.progress().copied_bytes < rows * 79);
+        let id = opening.request(ViewMotion::Scroll(1))?;
+        let frame = wait_frame(&opening, id)?;
+        latency.push(t.elapsed().as_micros());
+        check_frame(&frame, i);
+        assert_eq!(frame.known_line(), Some(i));
+        thread::sleep(Duration::from_micros(8333).saturating_sub(t.elapsed()));
+    }
+    for i in 0..120 {
+        let row = (rows / 2 + i * 104729) % (rows - 2) + 1;
+        let t = Instant::now();
+        let copied = opening.progress().copied_bytes;
+        while_copying += usize::from(copied < rows * 79);
+        beyond_frontier += usize::from(row * 79 >= copied);
+        let id = opening.request(ViewMotion::Jump(row * 79))?;
+        let frame = wait_frame(&opening, id)?;
+        latency.push(t.elapsed().as_micros());
+        check_frame(&frame, row);
+        thread::sleep(Duration::from_micros(16667).saturating_sub(t.elapsed()));
+    }
+    // A burst gets one latest frame, without rendering intermediate positions.
+    let t = Instant::now();
+    opening.request(ViewMotion::Jump((rows / 3) * 79))?;
+    let mut id = 0;
+    for _ in 0..1000 {
+        id = opening.request(ViewMotion::Scroll(1))?;
+    }
+    let burst = wait_frame(&opening, id)?;
+    let burst_us = t.elapsed().as_micros();
+    let row = (rows / 3 + 1000).min(rows);
+    if row < rows {
+        check_frame(&burst, row);
+    } else {
+        assert_eq!(burst.anchor(), rows * 79);
+    }
+
+    let prepared = wait_for(|| opening.poll_prepared())??;
+    let ready_observed_ms = start.elapsed().as_millis();
+    let t = Instant::now();
+    let mut doc = journal.adopt(&prepared, DocumentId(1), HistoryLimits::default())?;
+    let adopt_us = t.elapsed().as_micros();
+    assert_eq!(doc.undo_depth(), 2);
+    assert!(doc.is_modified());
+    let shifted =
+        journal.document_selections(&doc, distant_anchor, distant_cursors.selections())?;
+    assert_eq!(shifted.primary().head.get(), distant_anchor + 3 + 6);
+    assert_eq!(
+        journal.document_frame_anchor(&doc, &distant)?.get(),
+        distant_anchor + 3
+    );
+    doc.undo(doc.version(), view)?.unwrap();
+    doc.undo(doc.version(), view)?.unwrap();
+    assert!(!doc.is_modified());
+    check_stream(doc.text(), BufReader::new(File::open(source)?))?;
+    doc.redo(doc.version(), view)?.unwrap();
+    doc.redo(doc.version(), view)?.unwrap();
+    let prefix = BufReader::new(File::open(source)?).take(distant_anchor);
+    let mut suffix = File::open(source)?;
+    suffix.seek(SeekFrom::Start(distant_anchor + 8))?;
+    let expected = "α,"
+        .as_bytes()
+        .chain(prefix)
+        .chain("zmiana".as_bytes())
+        .chain(BufReader::new(suffix));
+    check_stream(doc.text(), expected)?;
+    assert_eq!(doc.text().byte_len(), rows * 79 + 1);
+    drop(doc);
+    drop(prepared);
+    drop(opening);
+    wait_for(|| (fs::read_dir(cache).ok()?.count() == 0).then_some(()))?;
+
+    latency.sort_unstable();
+    let max = latency.last().unwrap();
+    let p95 = latency[latency.len() * 95 / 100 - 1];
+    let over_16ms = latency.iter().filter(|&&us| us > 16_000).count();
+    println!(
+        "rows={rows} input_bytes={} first_view_us={first_us} first_edit_us={first_edit_us} copied_at_first_edit={copied_at_first_edit} requests={} while_copying={while_copying} jumps_beyond_frontier={beyond_frontier} viewport_p95_us={p95} viewport_max_us={max} over_16ms={over_16ms} burst_1000_us={burst_us} distant_edit_us={distant_edit_us} copied_at_distant_edit={copied_at_distant_edit} ready_observed_ms={ready_observed_ms} adopt_us={adopt_us} peak_rss_kib={} full_undo_redo_match=true snapshot_cleanup=true",
+        rows * 79,
+        latency.len(),
+        peak_rss_kib().map_or_else(|| "unavailable".to_owned(), |n| n.to_string()),
+    );
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
     let first = args.next().ok_or("expected row count")?;
     let document_mode = first == "--document";
     let commands_mode = first == "--commands";
-    let rows: u64 = if document_mode || commands_mode {
+    let opening_mode = first == "--opening";
+    let rows: u64 = if document_mode || commands_mode || opening_mode {
         args.next().ok_or("expected row count")?
     } else {
         first
@@ -216,6 +411,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     generate(&source, rows)?;
     let input_bytes = fs::metadata(&source)?.len();
     assert_eq!(input_bytes, rows * 79);
+    if opening_mode {
+        return benchmark_opening(&source, &cache, rows);
+    }
 
     let t = Instant::now();
     let base = TextBuffer::snapshot(&source, &cache, |_| true)?;

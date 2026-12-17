@@ -10,7 +10,8 @@ pub use types::{
     ByteOffset, BytePosition, ByteRange, Edit, LineIndex, Result, SnapshotProgress, TextError,
 };
 
-use backing::{Backing, PrivateSnapshot, verify_source};
+pub(crate) use backing::SourceStamp;
+use backing::{Backing, PrivateSnapshot};
 use std::{
     fs::File,
     io::{BufReader, Read, Write},
@@ -48,29 +49,24 @@ impl TextBuffer {
     pub fn snapshot(
         source: &Path,
         cache_root: &Path,
+        progress: impl FnMut(SnapshotProgress) -> bool,
+    ) -> Result<Self> {
+        let (source, input) = SourceStamp::open(source)?;
+        Self::snapshot_verified(&source, input, cache_root, progress)
+    }
+
+    /// Both opening workers are tied to the same checked source identity.
+    pub(crate) fn snapshot_verified(
+        source: &SourceStamp,
+        input: File,
+        cache_root: &Path,
         mut progress: impl FnMut(SnapshotProgress) -> bool,
     ) -> Result<Self> {
-        // Reject non-regular input before opening (e.g. directories, devices,
-        // named pipes). Recheck the opened handle; a path can change.
-        let regular_file = || {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "source is not a regular file",
-            )
-        };
-        if !std::fs::metadata(source)?.is_file() {
-            return Err(regular_file().into());
-        }
-        let input = File::open(source)?;
-        let initial = input.metadata()?;
-        if !initial.is_file() {
-            return Err(regular_file().into());
-        }
-        let total = initial.len();
+        let total = source.len();
         if total > MAX_BYTES {
             return Err(TextError::TooLarge);
         }
-        verify_source(&input, source, &initial)?;
+        source.verify(&input)?;
         if !progress(SnapshotProgress {
             copied_bytes: 0,
             total_bytes: total,
@@ -88,7 +84,7 @@ impl TextBuffer {
         while start < total {
             let mut bytes = vec![0; (total - start).min(CHUNK as u64) as usize];
             if let Err(error) = reader.read_exact(&mut bytes) {
-                verify_source(reader.get_ref(), source, &initial)?;
+                source.verify(reader.get_ref())?;
                 return Err(error.into());
             }
             // Extend a chunk by up to three bytes if it cuts a UTF-8 character.
@@ -100,13 +96,13 @@ impl TextBuffer {
                     {
                         let mut next = [0];
                         if let Err(error) = reader.read_exact(&mut next) {
-                            verify_source(reader.get_ref(), source, &initial)?;
+                            source.verify(reader.get_ref())?;
                             return Err(error.into());
                         }
                         bytes.push(next[0]);
                     }
                     Err(error) => {
-                        verify_source(reader.get_ref(), source, &initial)?;
+                        source.verify(reader.get_ref())?;
                         return Err(error.into());
                     }
                 }
@@ -121,7 +117,7 @@ impl TextBuffer {
                 return Err(TextError::Cancelled);
             }
         }
-        verify_source(reader.get_ref(), source, &initial)?;
+        source.verify(reader.get_ref())?;
         output.flush()?;
         drop(output);
         Ok(Self {

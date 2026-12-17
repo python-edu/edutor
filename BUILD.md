@@ -29,11 +29,11 @@ cargo build --release
 ```
 
 The executable still provides a development status message, version and help.
-The library has the persistent text, document and command cores; interactive editing
+The library has the persistent text, document, command and progressive opening cores; interactive editing
 is not yet wired to the executable.
 
 The checks and native Linux x86_64 release build were verified with Rust 1.100.1.
-Other platforms have not been tested. All checks for 0.0.4 were run offline
+Other platforms have not been tested. All checks for 0.0.5 were run offline
 after fetching the locked Unicode dependency.
 
 
@@ -92,3 +92,24 @@ horizontal motions of each kind; every resulting anchor and head is checked.
 The benchmark does not include UI rendering or full-file edits. The measured
 process RSS excludes the OS page cache. See
 [examples/command_results.txt](examples/command_results.txt).
+
+
+## Progressive opening and early editing benchmark
+
+```bash
+cargo run --release --example text_storage_benchmark -- --opening 100000
+cargo run --release --example text_storage_benchmark -- --opening 1000000
+cargo run --release --example text_storage_benchmark -- --opening 30000000
+```
+
+This mode needs at least 4.8 GB of free disk for 30 million rows. It measures
+the initial verified raw viewport and capture/edit of two disjoint rows,
+including an immediate jump to the middle of the file. It drives 120 relative
+scroll requests paced at up to 120 Hz, 120 absolute jumps paced at up to
+60 Hz, and a 1,000-scroll burst. Every frame anchor is checked. It checks
+selection/viewport transfer, chronological Undo/Redo and the complete original
+and edited byte streams against independent expected input, without a large
+output file. `ready_observed_ms` is elapsed time until the benchmark obtains
+the prepared snapshot after its scheduled inputs; it is not precisely timed
+copy completion. Command/viewport timing includes polling but no terminal
+rendering. See [examples/opening_results.txt](examples/opening_results.txt).

@@ -1,6 +1,6 @@
 # Project status
 
-## Version 0.0.4 — shared command core
+## Version 0.0.5 — progressive opening and early edit handoff
 
 - [x] Project named Edutor.
 - [x] Consolidated requirements and proposed modular architecture.
@@ -21,23 +21,26 @@
   transactions, saved-state tracking, position maps and grouped Undo/Redo.
 - [x] Shared logical movement, directional selection and basic editing commands,
   stable operation IDs, Unicode extended-grapheme boundaries and counted history.
-- [ ] Production progressive opening, early-edit handoff, file lifecycle,
-  key sequence dispatch, display-coordinate mapping and rendered view coordination.
+- [x] Production progressive opening, bounded provisional browsing, early
+  local edits and chronological history handoff into the ordinary document.
+- [ ] Interactive terminal UI and opening-state coordination, ordinary save/watch
+  lifecycle, key sequence dispatch, display-coordinate mapping and rendered views.
 
 ## Verification
 
-Base commit for 0.0.4: e229eff.
+Base commit for 0.0.5: 3e458c1.
 
 On Linux x86_64, Rust 1.100.1:
 - `cargo fmt --check`: passed.
 - `cargo check --offline`: passed.
 - `cargo clippy --offline --all-targets -- -D warnings`: passed.
 - `cargo test --offline`: passed (15 text unit tests, 20 document unit tests,
-  17 command unit tests and 3 CLI tests; 55 total).
+  17 command unit tests, 10 opening unit/integration tests and 3 CLI tests;
+  65 total).
 - `cargo build --offline --release`: passed.
 - Release binary executed with no arguments, --version and --help: passed.
 
-The production text, document and command cores are tested on Linux. The dependency-free
+The production text, document, command and opening cores are tested on Linux. The dependency-free
 experiments 2–4 retain their preceding verified results. Experiment 1 was not
 rerun because Ropey is not available in the offline Cargo cache; its recorded
 results are unchanged. No interactive editor UI or other OS runtime behavior
@@ -187,14 +190,59 @@ See [raw results](examples/command_results.txt). This is not a guarantee of
 interactive latency on all inputs, exceptionally long physical lines, or
 other platforms.
 
+## Production progressive opening (0.0.5)
+
+Opening now works through the production text/document/command cores, not the
+experiment crates. It publishes verified provisional frames ahead of full
+copy/index work and supports local edits before preparation, even beyond the
+index frontier. Source identity, original captured bytes, chronological
+Undo/Redo and view-coordinate transfer are checked at handoff.
+Tests include rapid request coalescing, jump alignment, exact CRLF/Unicode,
+empty files, multiple regions and chronological history, source changes
+after snapshot, rejected clipped/overlapping ranges, resource boundaries,
+failure of preparation, cancellation and private-backing cleanup.
+No new third-party dependencies.
+
+Final release benchmark, generated 79-byte rows, one trial per size:
+
+| Rows | First raw viewport (ms) | First local edit (µs) | Viewport P95 (ms) | Slowest viewport (ms) | Peak RSS (MiB) |
+|---:|---:|---:|---:|---:|---:|
+| 100,000 | 0.841 | 15 | 1.047 | 47.621 | 2.92 |
+| 1,000,000 | 1.197 | 18 | 1.130 | 9.524 | 3.04 |
+| 30,000,000 | 1.382 | 23 | 0.537 | 11.244 | 8.64 |
+
+At 30M rows (2.37 GB), both first and distant local edits took place before
+any published copied bytes. The distant edit itself took 8 µs; the separate
+distant viewport lookup is not included in that edit time. Of the 240 scheduled
+requests, 237 occurred while copying and 68 of the absolute jumps addressed
+positions beyond the current copy frontier. The 1,000-scroll burst landed at
+the correct anchor in 533 µs, and handoff of both edited ranges/history took
+277 µs. Every scheduled frame and all bytes of the full original after Undo
+and edited document after Redo matched the reference on all three fixtures.
+The final trials recorded one request above 16 ms on the 100k-row fixture
+(47.621 ms); none on the 1M- or 30M-row fixture. Earlier development runs
+also had occasional misses, so these measurements are not a universal
+latency guarantee. OS cache state was not controlled; reported RSS excludes
+OS page cache. This is a raw viewport and local command test, not terminal
+input-to-render latency. See [raw results](examples/opening_results.txt).
+The ready snapshot was observed after 3.039 s in the paced 30M-row workload,
+not an exact copy completion time.
+
+Current opening limits and handoff policy are described in ARCHITECTURE.md.
+Early edits are bounded to captured complete rows; clipped or uncaptured
+context, joining across an outer region boundary and full-document commands
+cannot be edited until ready. Each early command forms one history entry,
+not a timed typing group. Recovery export is explicit and lossless for the
+captured current text; recovery import UI and crash-durable auto-recovery
+are not yet implemented.
+
 ## Next checkpoint
 
-Connect the tested progressive opening and early-edit handoff with the
-production text and document cores, then build a minimal terminal interface
-with real viewport updates. Continue extending the shared command catalog
-and add profile input handling without changing the persistent text backing. Keep visual mapping, profiles, keymaps and
-language services independent of the piece backing. File save/watch/conflict
-handling, real rendering, cache/coalescing and cross-platform validation
-remain pending.
+Build a minimal interactive terminal frontend using production opening,
+viewport and document/command interfaces. Wire opening-state handoff,
+rendering, resize, basic keyboard and mouse input and safe terminal exit.
+Implement ordinary safe save/watch lifecycle and profile keymaps in
+subsequent checkpoints. Native clone fast paths and cross-platform runtime
+validation remain pending; keep the persistent text tree unchanged.
 
 Resource licensing and the final project license remain open decisions.

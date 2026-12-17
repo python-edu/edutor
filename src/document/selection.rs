@@ -68,6 +68,32 @@ impl Default for SelectionSet {
 }
 
 impl SelectionSet {
+    /// Shift a bounded region's selection to document coordinates. The
+    /// receiving transaction validates it against its actual text revision.
+    pub(crate) fn shifted(&self, base: u64) -> Result<Self> {
+        let shift = |offset: ByteOffset| {
+            offset
+                .get()
+                .checked_add(base)
+                .map(ByteOffset::new)
+                .ok_or(TextError::TooLarge)
+        };
+        let selections = self
+            .selections
+            .iter()
+            .map(|selection| {
+                Ok(Selection::new(
+                    shift(selection.anchor)?,
+                    shift(selection.head)?,
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            selections,
+            primary: self.primary,
+        })
+    }
+
     pub fn new(text: &TextBuffer, selections: Vec<Selection>, primary: usize) -> Result<Self> {
         if selections.is_empty() || primary >= selections.len() {
             return Err(DocumentError::InvalidSelections);

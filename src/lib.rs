@@ -2,6 +2,7 @@
 
 pub mod commands;
 pub mod document;
+pub mod files;
 pub mod text;
 
 /// The version declared in Cargo.toml.
