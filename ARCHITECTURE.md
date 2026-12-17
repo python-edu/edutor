@@ -1,0 +1,619 @@
+# Edutor architecture
+
+Status: initial design proposal, following REQUIREMENTS.md.
+
+Edutor (executable: `edutor`; Windows: `edutor.exe`) is an independent Rust
+terminal editor with three equivalent interaction profiles: Classic, Helix2 and
+Vim. This document proposes how to implement the agreed requirements. It does
+not describe already implemented capabilities or verified performance.
+
+The purpose of the architecture is to keep the code small and readable while
+making new functions, language integrations and profiles local changes rather
+than rewrites of existing components.
+
+---
+
+# 1. Decisions and constraints
+
+| Decision | Rationale |
+|---|---|
+| One native Rust application | Avoid separate processes, plugin runtimes and unnecessary crates |
+| Library target plus thin executable | Core and application modules can be tested without initializing a terminal |
+| One document model and transaction engine | All profiles, mouse, formatting, LSP and CSV use the same edits |
+| Independent view state | Splits and presentation must not duplicate or mutate document text |
+| One command registry and input interpreter | Generate help and menus directly from operational metadata |
+| One settings registry | Generate validated TOML templates and config UI from the same definitions |
+| One list/filter/sort mechanism | Reuse for pickers, completion, clipboard history and menus |
+| UI owns presentation, not edit logic | Enables a future alternative frontend without rewriting core |
+| Services work on snapshots and return revision-tagged results | Slow or obsolete work cannot corrupt live document state |
+| Large-file support designed from first increment | Prevent a small-file-only data model that later needs replacing |
+| Offline, optional external tools | Normal editing depends neither on LSP nor Git |
+| No runtime plugin system initially | Extensibility through small Rust modules and declarative resources |
+| Platform-specific code isolated | Linux, Windows and macOS share behavior whenever possible |
+
+The codebase does not incorporate the source of other editors. Independent,
+appropriately licensed dependencies are allowed. Do not copy external editor
+queries, themes or keymaps as implementation shortcuts.
+
+Avoid broad, generic frameworks, service locators, event buses and dynamic
+dispatch everywhere. Start with concrete Rust types, enums, functions and
+ordinary module boundaries. Introduce a trait only when it represents a
+genuinely useful substitution boundary, such as a completion provider or
+text-access backend.
+
+---
+
+# 2. Source organization
+
+Initially one Cargo package, with a library target and binary target in that
+package. The following is the intended *growth* layout. Do not create empty
+modules or files simply to match the diagram.
+
+```text
+edutor/
+├── Cargo.toml
+├── Cargo.lock
+├── README.md
+├── REQUIREMENTS.md
+├── ARCHITECTURE.md
+├── PROJECT_STATUS.md
+├── BUILD.md
+├── CHANGELOG.md
+├── src/
+│   ├── main.rs          # CLI, startup, shutdown
+│   ├── lib.rs           # module roots
+│   ├── app/             # application state and coordination
+│   ├── text/            # storage, text access, position and line indexing
+│   ├── edit/            # documents, ranges, transactions, commands, history
+│   ├── view/            # view state, layouts, display-coordinate mapping
+│   ├── commands/       # command catalog, dispatch and metadata
+│   ├── input/           # normalized events, key sequences, profiles
+│   ├── config/          # typed settings, TOML and resource definitions
+│   ├── ui/              # TUI, terminal event adapter, overlays and widgets
+│   ├── files/           # open, save, monitoring, index
+│   ├── filter/          # common matching, natural sorting
+│   ├── search/
+│   ├── completion/
+│   ├── syntax/
+│   ├── lsp/
+│   ├── diagnostics/
+│   ├── language/        # language definitions, indentation, formatting
+│   ├── dictionary/
+│   ├── spelling/
+│   ├── clipboard/
+│   ├── csv/
+│   ├── terminal/
+│   ├── git/
+│   └── platform/
+├── runtime/
+│   ├── keymaps/
+│   ├── languages/
+│   ├── themes/
+│   ├── queries/
+│   └── dictionaries/
+├── examples/
+├── tests/
+├── benches/
+├── installers/          # future packaging
+└── .github/workflows/  # future CI builds
+```
+
+Files and submodules may be added when their responsibility becomes substantial.
+Keep related code together. For example, a very small Git output provider need
+not become a hierarchy of unrelated files. Runtime assets are bundled into
+the executable or otherwise packaged under the agreed distribution policy.
+
+---
+
+# 3. Dependency direction
+
+The main flow of control is:
+
+```text
+physical input
+    |
+    v
+platform/TUI event adapter
+    |
+    v
+normalized input -> profile/key sequence interpreter
+    |
+    v
+command invocation
+    |
+    v
+application coordinator
+    |
+    +----> document / selection / transaction engine
+    |
+    +----> files, search, completion, language services, tools
+    |
+    v
+view state + derived presentation
+    |
+    v
+TUI renderer
+```
+
+The diagram is a runtime flow, not a chain of imports. The dependency rules are:
+
+- Text storage imports no application, rendering, keymap or service code.
+- Editing operations depend on text access, positions and transactions, not
+  physical keys, UI widgets or terminal APIs.
+- View layout reads document text and settings. Presentation never writes
+  source text.
+- Services use document snapshots and explicit requests, not mutable global
+  application state. They publish typed results through the coordinator.
+- Commands dispatch to applicable operations and services. Input interpreters
+  do not implement document editing themselves.
+- TUI renders state and forwards user intent; app state coordinates changes.
+- Platform adapters handle OS APIs and live at boundaries.
+- Settings definitions are available to relevant modules, but the settings
+  registry does not depend on the frontend.
+- No circular imports or hidden shared mutable global state. Child implementation
+  details are private by default. Share only necessary types at boundaries.
+
+A new syntax grammar should not change text storage. A new keyboard shortcut
+should not change a text operation. A new theme should not change selection or
+search. Adding a spelling dictionary should not change the completion engine.
+These are practical architectural acceptance checks.
+
+---
+
+# 4. Text model and storage
+
+## 4.1 Document ownership
+
+Use stable internal identities for documents and views. File paths alone are
+not document identity: an unsaved document has no path and Save As changes
+path without replacing its object.
+
+Suggested conceptual types (not final Rust declarations):
+
+| Type | Responsibility |
+|---|---|
+| DocumentId | Stable document identity during session |
+| ViewId | Stable visible view identity |
+| Revision | Monotonically increasing logical document version |
+| Document | Text buffer, path, language, saved baseline, revision, history |
+| TextBuffer | Storage and operations for immutable text reads and edits |
+| Selection | Anchor/head logical offsets with direction |
+| SelectionSet | Ranges and one primary selection |
+| ViewState | DocumentId, selections, preferred column, scroll, display options |
+| Layout | Tree of horizontal/vertical split containers and view leaves |
+
+Keep live documents in a central store, owned by the application. Views hold
+DocumentId, not a second text buffer. Use ordinary ownership and borrowing,
+with IDs at boundaries that otherwise need multiple long-lived references.
+Prefer simple maps/arena-like containers before introducing a complex entity
+component framework.
+
+## 4.2 Large-file storage: early engineering decision
+
+Do not build the editor against `String` and later attempt to convert it to
+an editor that supports multi-gigabyte files.
+
+Two possible implementations qualify for an early experiment:
+
+| Candidate | Strength | Risk to evaluate |
+|---|---|---|
+| Rope / chunked mutable text | Simpler common editing and range/line operations | Loading a whole file into memory may be unacceptable for huge measurement data |
+| File-backed piece table/tree | Unchanged data can remain in file-backed chunks; writes describe changes locally | Index, snapshot, external-mutation and persistence complexity |
+
+The design recommendation is a **chunk-oriented, file-capable text access model**
+that can use file-backed pieces or another measured storage representation.
+Do not declare a specific library or two production backends until a small
+prototype measures real opening, navigation, editing, search and memory costs.
+A rope may suffice for many inputs, but success on modest files is not enough.
+
+A simple file-backed piece model, if selected, consists of immutable original
+chunks, appended edit chunks and a balanced/indexed sequence of references to
+ranges in those chunks. It must support line/range access efficiently; a naive
+linear list of thousands of pieces is not an acceptable final assumption.
+
+Important safety constraint: a backing source used by a document snapshot must
+remain stable. Do not directly memory-map an externally mutable original file
+and assume it remains valid after another process truncates or replaces it.
+Evaluate stable file handles, immutable temporary backing/snapshots and bounded
+buffering with disk usage accounted for. Mmap alone does not solve ownership
+or external-change correctness. Avoid unsafe code unless there is a measured
+need and the safety invariants are documented and tested.
+
+The internal text access boundary must expose:
+- range and chunk iteration;
+- byte and line access and conversions;
+- logical range replacement;
+- efficient snapshots/revisions or stable read views for background tasks;
+- incremental updates to line indexing;
+- streaming serialization to a file.
+
+Do not expose a required full-document `String` to other modules. Avoid
+requiring a read of all text for rendering one screen or running a search over a
+small selection. Never implement a fixed-width line index that assumes lines
+are short. Use sufficiently wide offsets and check arithmetic overflow.
+
+## 4.3 Coordinates
+
+Use distinct types (or explicitly checked boundaries) for:
+
+- UTF-8 byte offsets;
+- valid text boundaries;
+- grapheme movement;
+- logical line/column;
+- visual screen column;
+- negotiated LSP position encoding.
+
+A canonical internal text range should use half-open offsets
+`[start, end)` on valid UTF-8 boundaries. The selection retains direction by
+storing its anchor and head; normalized range is derived, not stored as a
+second independent fact.
+
+Use an explicit helper for Unicode grapheme boundaries and terminal-cell width.
+An editing command defines the range before it is rendered. A block modal
+cursor can display a character even when the internal caret is a zero-length
+range. Do not make an inclusive visual cursor alter the meaning of range
+endpoints.
+
+Use one coordinate-mapping component for soft wrap, tabs, wide characters,
+rectangles, CSV alignment and mouse interactions. Virtual screen padding
+has no editable text bytes. For clicking a virtual cell, use a well-defined
+nearest legal boundary or an explicit field-boundary mapping rather than
+manufacturing spaces.
+
+---
+
+# 5. Editing and history
+
+## 5.1 Transactions
+
+All mutation goes through one edit transaction path. A transaction consists
+conceptually of old-revision range replacements, selection/state consequences
+and a logical grouping policy.
+
+For a proposed operation:
+1. Validate document ID, revision, permissions and all offsets.
+2. Resolve selection overlaps and compute ordered non-overlapping edits
+   against the same source revision.
+3. Produce the edit plan, including new text or references to immutable pieces.
+4. Commit atomically at the logical-document level; increment revision.
+5. Produce a position/change map to remap affected views and caches.
+6. Record the inverse/reversible data for undo and notify affected providers.
+
+The implementation must define insertion-side affinity at range boundaries
+so anchors/heads remap predictably. Edits applied at multiple locations have
+stable ordering; do not corrupt offsets by applying one change and using
+unadjusted locations for another.
+
+A formatter or LSP provider returns edits, not direct access to document
+mutation. Reject or re-request stale edits (or use an explicitly tested
+rebasing method). Search transformations based on incomplete results are not
+silently committed as complete replacements.
+
+## 5.2 History
+
+Store reversible transactions or shared immutable data references, not one
+full text copy after each keystroke. A group represents a user-visible logical
+edit, with pre/post selection state appropriate to the initiating view.
+
+Undo and redo use the same position map and provider notification path as
+normal edits. New edits after undo discard the linear redo branch. Saving
+establishes the saved baseline without clearing history. Clipboard state is not
+part of undo.
+
+For large operations, evaluate disk-backed transaction data or a sensible
+bounded history policy. Do not evict existing history or drop an edit silently
+without clear policy/feedback. Keep the saved-state comparison independent of
+the monotonically increasing analysis revision, since undo may restore exact
+saved contents under a newer revision.
+
+---
+
+# 6. Application and background work
+
+Keep one clear owner of mutable application/editor state. The frontend event
+loop coordinates UI, command execution and committing edits. CPU-intensive
+work and blocking I/O are delegated to appropriate worker tasks.
+
+Use simple bounded queues/jobs and cancellation tokens where they are needed.
+Do not require every command to be async if it is a cheap synchronous edit.
+
+A worker request identifies at least:
+- job kind and request generation;
+- document/view identity, where applicable;
+- document revision or stable snapshot;
+- effective scope/settings;
+- cancellation state.
+
+A returned message has the matching identity/generation and result. The
+coordinator ignores outdated requests or revisions. Input updates cancel or
+supersede old completion, search, preview, parsing and file-index filtering
+jobs. Apply UI updates incrementally and avoid flooding the event loop.
+
+Bound memory and concurrency:
+- cap pending requests and obsolete result accumulation;
+- share immutable data across read jobs where practical;
+- index large text and folders incrementally;
+- publish only necessary visible/summary results;
+- cancel costly work promptly where possible;
+- distinguish complete and partial search/index results.
+
+For potentially long file writes and transforms, maintain an explicit operation
+state and safe commit boundary; no partial destructive edits on cancellation.
+CPU-only remains the reference path. Consider SIMD/multithreading/GPU for
+specific measured bottlenecks later, not a general-purpose accelerator layer.
+
+---
+
+# 7. Commands, input and profiles
+
+## 7.1 Command catalog
+
+Define command metadata once, in typed Rust data (or an equally simple
+declarative registry): stable ID, readable label/description, exactly one
+functional subgroup, prerequisites/context, parameter schema if needed, and
+implementation dispatch.
+
+The five menu groups are File, Navigate, Edit, Tools and Config. The hierarchy
+is shared by profiles. Command definitions are not duplicated by mode.
+
+A keymap binds a sequence of normalized events and a context to a command
+invocation. Argument/count handling and modal operators can compose primitive
+operations. For example:
+- Classic Ctrl+z -> Undo
+- Helix2 u -> Undo
+- Vim u -> Undo
+
+Vim operator + motion composes an edit range and edit command. Helix2 word
+motions create ranges immediately; Classic standard arrow movement and
+Shift+movement create the same underlying ranges through its own input grammar.
+Do not implement three separate editing engines.
+
+Separate command availability from binding syntax. A command may be accessible
+only through menus (no dedicated shortcut). One canonical binding per command
+per profile/context. Normalize equivalent numeric keys and accepted chord event
+forms without inventing separate operations.
+
+## 7.2 Prefix handling
+
+Use a small explicit key-sequence interpreter, probably a trie or equivalent
+prefix lookup, supporting counts and profile state (NORMAL/INSERT and Vim
+visual/operator contexts). Validate prefix ambiguity and duplicate bindings on
+load. Do not make input interpretation wait for UI rendering.
+
+The command registry + active keymap generates:
+- complete F1 hierarchy;
+- command palette entries;
+- contextual prefix hints;
+- human-readable keymap documentation.
+
+Hints show full bindings, are optional, and can render after a configurable
+delay. Classic's hold-Ctrl hints require negotiated standalone modifier
+events; legacy terminals use explicit prefix/menu access. No assumption that
+the OS passes every keyboard combination. Keep diagnostics of received keys.
+
+Input handling order is explicit by focus/context: modal overlay, completion
+if active, terminal if focused, profile/editor otherwise, with appropriate
+global cancellation/help. Resolve conflicts in tests; do not interpret a key
+both as a terminal input and an editor edit.
+
+---
+
+# 8. Configuration and resources
+
+Use typed config values, validation, defaults and descriptions contributed by
+each module. Keep a single setting definition per logical setting. Apply
+changes at defined boundaries: appearance/layout immediately, keymap after
+validation, service settings may trigger a controlled restart.
+
+A settings change may be session/view-local or persistent. Commands such as
+:wrap update current-view presentation; global language defaults live in TOML.
+Theme/profile/hints choices persist as specified. Keep effective-setting merge
+order clear (embedded base -> user -> language -> applicable view/document
+override), respecting the setting's scope.
+
+Do not overwrite a user config with a freshly serialized entire struct. Use
+comment-preserving TOML editing. The same canonical definitions produce the
+commented installation template, current menu and validation. When a setting
+is customized its active assignment remains next to its standard explanatory
+comments. Restore template annotations safely; keep user notes and unknown
+content without interpreting invalid options silently. Atomically replace saved
+config, validate on reload, preserve last valid snapshot on errors, and avoid
+monitoring feedback loops.
+
+List themes and dictionaries by resource identifier and user file. Bundle the
+default assets so launch does not depend on external downloads. Apply themes
+by semantic roles, validate fallback/inheritance. Record origin/version/license
+for grammar libraries and bundled dictionaries separately from user content.
+
+---
+
+# 9. Presentation and reusable UI
+
+View rendering has two responsibilities:
+1. build a bounded representation of the visible content and logical-to-visual
+   mapping, with scroll and display options;
+2. paint cells using semantic styles resolved from the active theme.
+
+Only presentation sees terminal-cell coordinates. The TUI adapter passes
+mouse intent to the layout/mapping and command layer. Future GUI can use a
+different paint/input adapter; it need not mimic terminal character-cell
+constraints.
+
+Maintain common overlay/list state with item identity, filter query, selection,
+scroll offset, optional preview, and optional hierarchy. Do not load all
+preview contents. Long lists may be virtualized. Use one focus/overlay manager,
+not an independent window implementation per feature.
+
+Shared matching and sorting:
+- contiguous exact/prefix/substring classifier;
+- natural numeric-aware comparator, stable ties;
+- ordered context-specific criteria (e.g. file type/depth or provider rank);
+- empty result if no match, no dispersed fuzzy matching.
+
+Separate filter predicates, comparator and data/index producers. Completion,
+picker, command menu and clipboard can change ordering via their configuration
+without changing code in the list widget.
+
+CSV display supplies derived field positions and virtual pads to the view
+mapping. Syntax and diagnostic providers supply revision-tagged spans or
+line-level findings. None modifies actual text. Render visible lines instead
+of a complete formatted document.
+
+---
+
+# 10. Files and document lifecycle
+
+Use shared file service for open/save, picker index and external change
+notifications. Canonicalize identities sufficiently to avoid two writable
+documents for one file; define behavior for aliases, symlinks, case-insensitive
+filesystems and Save As to an already-open target.
+
+- A new unnamed document has no file identity yet.
+- Save writes appropriate exact content and line endings using bounded streaming
+  and a safe replacement strategy appropriate to the platform.
+- Before a destructive overwrite, compare the relevant disk state with the
+  last loaded/saved state. File metadata can be a fast indicator, but not a
+  guarantee; evaluate robust change detection for ambiguous timestamps and
+  replacements.
+- External watcher events are hints to re-evaluate state; they are not source
+  changes themselves. Coalesce repeated events and recognize own saves.
+- Clean buffer: reload. Dirty buffer: report conflict; retain text until
+  resolution. Deleted disk file: retain document.
+- Preserve identity and history on Save As; old file stays unchanged. Confirm
+  overwrite of distinct existing target.
+- Closing a view never destroys its document. Closing document checks changes,
+  closes its views and releases resources safely.
+
+Picker index starts with shallow entries and traverses progressively. Reuse
+index rather than rerunning filesystem scan for every character. Limit work
+when no search is active, avoid watcher/resource explosion for recursive Home
+search, honor filters and avoid cycles.
+
+---
+
+# 11. Optional providers
+
+Use narrow domain-specific request/result interfaces, not a single general
+plugin framework. Initial providers may be regular Rust functions.
+
+| Domain | Input / output boundary |
+|---|---|
+| Search | Stable readable text + scope/query -> matches, progress |
+| Completion | Context (prefix/range, revision, language) -> typed insertion candidates |
+| Syntax | Text snapshot/changes + grammar -> structure/highlighting |
+| LSP | Standard requests, document sync + config -> capability-tagged results/edits |
+| Formatting | Target/range + text/revision -> proposed transaction edits |
+| Spellcheck | Text spans, dictionary IDs -> findings/correction suggestions |
+| CSV | Text ranges/delimiter -> fields, width information, visual mapping |
+| Git | Explicit approved read-only command + cwd -> bounded output stream |
+| Clipboard | Shared textual/range payload + optional external OS adapter -> history/paste |
+| Terminal | Interactive PTY events <-> screen/scrollback state |
+
+Language parsing and optional LSP are independent. Syntax provider returns domain
+information; callers need not import Tree-sitter internals. LSP client owns
+transport, server processes, version sync, negotiated position encodings and
+routing. Configure server launch command/args and priorities, never invent
+automatic discovery of arbitrary unknown executables. Never start overlapping
+servers just because they are present. Optional provider failure is isolated.
+Do not install LSP executables automatically.
+
+Dictionary resources are shared; spelling correction and completion filtering
+are distinct consumers. Git has only the four explicit read-only operations
+and no background state. Terminal is separately focused and hosts real shell
+processes; it is not an editor command runner.
+
+---
+
+# 12. Candidate dependencies and verification
+
+Dependencies must be chosen by an initial technical test, not by novelty.
+Candidate families for evaluation:
+
+| Problem | Candidates to evaluate |
+|---|---|
+| Terminal input/output | crossterm and possibly a small TUI component library such as ratatui |
+| Storage | rope-like/chunked libraries, file-backed piece model prototype |
+| Unicode | unicode-segmentation, unicode-width |
+| Literal/regex search | regex and simple literal matching |
+| TOML | serde/toml, comment-preserving editing with toml_edit |
+| Filesystem | notify, ignore or equivalent narrow facilities |
+| Analysis | tree-sitter and licensed original grammar resources |
+| LSP | lsp-types, JSON serialization and simple standard transport/process logic |
+| Background work | standard Rust threads/channels first; dedicated async runtime only if justified |
+| Clipboard | arboard or equivalent platform adapter |
+| PTY | portable-pty or independently verified platform-compatible facilities |
+
+This is a candidate list, **not an approved lockfile**. No versions or feature
+compatibility are asserted here. Check current upstream documentation,
+maintenance, portability, licenses, dependency footprint and practical tests
+before selection. Prefer safe Rust. Pin chosen versions in Cargo.lock and
+record resource notices. Avoid two libraries doing substantially the same work.
+Do not introduce a GPU, a plugin engine or a full UI framework prematurely.
+
+---
+
+# 13. Implementation checkpoints
+
+Checkpoints are small verified increments, not promised release numbers.
+Continue only when the previous core invariants and regression tests pass.
+
+| Checkpoint | Deliverable and gate |
+|---|---|
+| 0. Repository | Named project, documentation, minimal Cargo skeleton, reproducible build/test commands |
+| 1. Text storage experiment | Compare representative ordinary and 100k/1M/10M-row inputs; memory/time evidence; choose storage implementation and test line/range access |
+| 2. Core edit | Correct transactions, Unicode positions, selections, line/word ranges, undo and multi-selection tests without TUI |
+| 3. Minimal TUI | Open/display/edit one document, resize, mouse movement, safe terminal exit; test keyboard event normalization |
+| 4. Three profiles | Shared command interpreter with core Classic, Helix2 and Vim semantics; command tests and first generated help |
+| 5. Document lifecycle | Save/Save As, watcher conflict handling, buffers, splits, picker; preserve identities and unsaved changes |
+| 6. Shared UI/config | Menus, filtering, TOML comment-preserving config, themes, prefix hints toggle |
+| 7. Search and completion | Scoped search/select/edit, local completion, cyclic Tab, clipboard history; performance regressions |
+| 8. Syntax/languages | Grammar audit, syntax, indentation, LSP routing, diagnostics; test no-server behavior |
+| 9. Data and writing | CSV visualization/coordinate mapping, Markdown transforms, dictionary and spelling |
+| 10. Tools | Real integrated terminal, four read-only Git commands |
+| 11. Distribution | Final bindings audit, packaged resources, tested installer/uninstaller, updates and multiplatform CI |
+
+Early verify CSV virtual-padding mapping before finalizing view coordinates and
+large-file indexing; it need not be a full early feature. Sink significant
+time into a storage/coordinate prototype before expanding features. Do not
+leave a defective storage layer to later checkpoints.
+
+---
+
+# 14. Tests as architectural enforcement
+
+- Unit tests for text/range/transaction modules with no terminal dependency.
+- Integration tests of commands by operation ID and profile key-event sequences;
+  same operation results across all profiles where applicable.
+- Tests for revision mismatch, incremental results, cancellation, clipboard
+  payload distribution, watcher conflicts and view remapping.
+- Golden/snapshot tests for small deterministic UI layouts and display
+  mapping as needed; avoid freezing all appearance details in fragile snapshots.
+- Terminal input and native platform tests explicitly identified by OS/terminal.
+- Large-file benchmark fixture generator; separate from ordinary small test
+  suite. Capture wall time, peak memory, I/O/disk use, and interactive latency.
+  Establish budget after the initial baseline. No performance promise without
+  measurements.
+- Document accepted trade-offs and limitations in PROJECT_STATUS.md, not only
+  in code comments. Repeat regression tests after every relevant change.
+- Standard checks: cargo fmt --check, cargo check, cargo clippy, cargo test.
+  Run/build before transferring code; document commands actually executed.
+  Cross-compiled package is not proof of runtime behavior.
+
+---
+
+# 15. Next actions
+
+1. Confirm or refine this proposed design, particularly storage strategy.
+2. The user creates the local Edutor repository and matching GitHub repository;
+   assistant works from the verified source snapshot. GitHub owner/URL are
+   not yet known. Initial build and runtime testing take place in the available
+   assistant environment when feasible, with the user's own Linux tests next.
+3. Create a minimal Rust skeleton only after the initial architecture is accepted.
+4. Establish text storage benchmark fixtures and measure before fixing concrete
+   storage/position implementation.
+5. Maintain REQUIREMENTS.md, ARCHITECTURE.md and PROJECT_STATUS.md as the
+   authoritative intent/design/status distinction.
+
+Open decisions: final crates and versions, app license/resource audits, precise
+keymap collision resolution, exact Flow Edu diagnostic glyphs, final storage
+backend, platform launch/keyboard support and distribution feasibility.
