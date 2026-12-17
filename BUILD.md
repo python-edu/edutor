@@ -1,26 +1,28 @@
 # Build and testing
 
-## Current stage
+## Requirements
 
-This repository currently contains documentation only. There is no Cargo manifest
-or compilable source yet.
+Rust and Cargo. The initial project has no third-party dependencies.
 
-## Planned workflow
+## Development checks
 
-1. Establish a Rust toolchain on Linux x86_64.
-2. Add the minimal Cargo package with a library and thin executable.
-3. Build, run and test the package in the development environment.
-4. Record the actual commands and outcomes in PROJECT_STATUS.md.
-5. Develop and benchmark the text storage prototype before committing to a storage
-   architecture.
+```bash
+cargo fmt --check
+cargo check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
 
-Once Cargo is configured, the intended standard checks are:
+## Release build
 
-    cargo fmt --check
-    cargo check
-    cargo clippy
-    cargo test
+```bash
+cargo build --release
+./target/release/edutor --version
+```
 
-These commands are provisional and have not yet been run on Edutor.
-Cross-platform CI and packaging will be added after the initial local development
-loop is established.
+The program currently provides a development status message, version and help.
+It does not edit documents yet.
+
+The checks and native Linux x86_64 release build were verified with Rust 1.100.1.
+Other platforms have not been tested. Cargo's offline flag also works for
+this dependency-free version.

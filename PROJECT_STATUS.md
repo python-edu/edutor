@@ -1,26 +1,35 @@
 # Project status
 
-## Checkpoint 0 — repository setup
+## Version 0.0.1 — development skeleton
 
 - [x] Project named Edutor.
-- [x] Initial consolidated requirements.
-- [x] Proposed modular architecture and implementation checkpoints.
-- [x] Bootstrap archive created and tested by extracting into a clean Git repository.
-- [ ] User creates the authoritative local and GitHub repositories.
-- [ ] Rust toolchain available in the development/test environment.
-- [ ] Minimal Cargo project compiled and tested.
+- [x] Consolidated requirements and proposed modular architecture.
+- [x] Authoritative local repository and public GitHub repository
+  (https://github.com/python-edu/edutor).
+- [x] Rust toolchain installed and checked in the assistant development environment.
+- [x] Minimal Cargo package containing a library and thin executable.
+- [x] Native Linux x86_64 debug/release builds verified.
+- [x] All three CLI integration tests passed.
+- [ ] User integrates and commits the source changes.
 - [ ] Text storage prototype and large-file benchmarks.
 
-## Current limitation
+## Verification
 
-The initial assistant development environment did not contain rustc, cargo or
-rustup. No Rust code or unverified binary is included in this archive.
+Base commit: 76cab35.
 
-The next development checkpoint requires a working Rust toolchain and reproducible
-local build and test commands.
+On Linux x86_64, Rust 1.100.1:
+- `cargo fmt --check`: passed.
+- `cargo check --offline`: passed.
+- `cargo clippy --offline --all-targets -- -D warnings`: passed.
+- `cargo test --offline`: passed (3 CLI tests).
+- `cargo build --offline --release`: passed.
+- Release binary executed with no arguments, --version and --help: passed.
 
-## Open decisions
+No editor features or other OS runtime behavior have been tested yet.
 
-See the open items in REQUIREMENTS.md and ARCHITECTURE.md. In particular,
-measure storage and coordinate mapping before implementing extensive UI features.
-The exact project license and third-party resource licenses have not been finalized.
+## Next checkpoint
+
+Benchmark a text storage prototype on representative small files and large
+measurement datasets. Choose the storage representation based on measured
+behavior, not a speculative design. No external dependencies have been selected.
+Resource licensing and the final project license remain open decisions.
