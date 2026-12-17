@@ -1,0 +1,6 @@
+document_mode=true selections=1000 undo_us=6 redo_us=5 undo_full_match=true
+rows=100000 input_bytes=7900000 output_bytes=7871600 open_index_ms=35 reads_1000_ms=41 batch_1000_ms=75 save_ms=31 verify_ms=9 peak_rss_kib=3816 full_output_match=true snapshot_cleanup=true
+document_mode=true selections=1000 undo_us=6 redo_us=5 undo_full_match=true
+rows=1000000 input_bytes=79000000 output_bytes=78971600 open_index_ms=351 reads_1000_ms=47 batch_1000_ms=172 save_ms=346 verify_ms=78 peak_rss_kib=4076 full_output_match=true snapshot_cleanup=true
+document_mode=true selections=1000 undo_us=5 redo_us=6 undo_full_match=true
+rows=30000000 input_bytes=2370000000 output_bytes=2369971600 open_index_ms=5035 reads_1000_ms=46 batch_1000_ms=112 save_ms=6922 verify_ms=2586 peak_rss_kib=9796 full_output_match=true snapshot_cleanup=true

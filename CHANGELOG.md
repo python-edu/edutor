@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.3
+
+- Added document and revision identities, saved-state tracking and stale-edit
+  rejection.
+- Added directional, normalized selections including multiple cursors and one
+  primary selection.
+- Added one atomic transaction path, explicit post-edit selection policies,
+  position maps and inverse maps for other views.
+- Added grouped per-document Undo/Redo using shared immutable text revisions,
+  with configurable entry/group limits and explicit eviction feedback.
+- Verified 1,000 selections and complete Undo/Redo output on a 30-million-row
+  file using the production document core.
+- No changes to the persistent text backing or third-party dependencies.
+  The interactive editor is not implemented yet.
+
 ## 0.0.2
 
 - Added the production persistent UTF-8 piece-tree text buffer with checked

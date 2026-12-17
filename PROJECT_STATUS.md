@@ -1,6 +1,6 @@
 # Project status
 
-## Version 0.0.2 — persistent text core
+## Version 0.0.3 — document and transaction core
 
 - [x] Project named Edutor.
 - [x] Consolidated requirements and proposed modular architecture.
@@ -17,26 +17,29 @@
 - [x] Early local edits, stable-backing handoff and conflict recovery experiment.
 - [x] Production immutable piece-tree text storage, checked byte/line coordinates,
   atomic batched edits, one-pass snapshot preparation and private backing lifetime.
-- [ ] Production progressive opening, early-edit handoff, document lifecycle
-  and integrated edit history.
+- [x] Document identity, checked directional multiple selections, atomic
+  transactions, saved-state tracking, position maps and grouped Undo/Redo.
+- [ ] Production progressive opening, early-edit handoff, file lifecycle,
+  command dispatch, grapheme movement and rendered view coordination.
 
 ## Verification
 
-Base commit for 0.0.2: 26142f0.
+Base commit for 0.0.3: 0b4d439.
 
 On Linux x86_64, Rust 1.100.1:
 - `cargo fmt --check`: passed.
 - `cargo check --offline`: passed.
 - `cargo clippy --offline --all-targets -- -D warnings`: passed.
-- `cargo test --offline`: passed (15 text unit tests and 3 CLI tests).
+- `cargo test --offline`: passed (15 text unit tests, 20 document unit tests
+  and 3 CLI tests).
 - `cargo build --offline --release`: passed.
 - Release binary executed with no arguments, --version and --help: passed.
 
-The production text core is tested on Linux. The 20 dependency-free tests
-in experiments 2–4 were also rerun and passed. Experiment 1 was not rerun
-because Ropey is not available in the offline Cargo cache; its previous
-recorded results are unchanged. No interactive editor UI or other OS runtime
-behavior has been tested yet.
+The production text and document cores are tested on Linux. The dependency-free
+experiments 2–4 retain their preceding verified results. Experiment 1 was not
+rerun because Ropey is not available in the offline Cargo cache; its recorded
+results are unchanged. No interactive editor UI or other OS runtime behavior
+has been tested yet.
 
 ## Storage experiment 1
 
@@ -128,15 +131,41 @@ excludes the OS page cache. Stream save is not atomic save or fsync.
 These are full-buffer preparation times, not first-render latency.
 Progressive UI opening and safe early-edit integration are still pending.
 
+## Production document core (0.0.3)
+
+The new `src/document/` module uses the unchanged production text API. Tests
+cover primary/directional selection normalization, atomic multi-selection
+edits, stale/read-only rejection, boundary affinity and inverse maps, 500
+random mapping plans and 300 randomized multi-selection transactions checked
+against independent references, no-op edits, grouping and save boundaries,
+history limits, revision exhaustion and Undo/Redo. The production integration
+test uses distinct selections and all edits in one transaction on disk-backed
+documents, then verifies every byte after Undo and Redo independently.
+
+| Rows | Input bytes | 1,000 selections/edits (ms) | Undo (µs) | Redo (µs) | Peak process RSS (MiB) |
+|---:|---:|---:|---:|---:|---:|
+| 100,000 | 7,900,000 | 75 | 6 | 5 | 3.73 |
+| 1,000,000 | 79,000,000 | 172 | 6 | 5 | 3.98 |
+| 30,000,000 | 2,370,000,000 | 112 | 5 | 6 | 9.57 |
+
+One run per generated fixture, cache uncontrolled, same Linux/Rust release
+environment as the preceding benchmark. The batch timing includes selection
+and edit-plan construction; Undo/Redo timings include the history operation,
+not full verification, terminal drawing or remapping all open views.
+All three trials produced correct complete original and edited byte output.
+See [raw results](examples/document_results.txt), and BUILD.md for reproduction.
+The future config will expose history limits; the current defaults are
+provisional and not a strict byte budget.
+
 ## Next checkpoint
 
-Implement the document-level editing model on top of the production
-`TextBuffer`: stable document/revision identity, transaction history,
-undo/redo, checked cursor/selection sets and coordinate remapping. Continue
-with the tested progressive opening and early-edit handoff in small verified
-increments. Keep UI, keymaps, language services and file lifecycle independent
-of piece backing details. Grapheme movement, cache/coalescing, robust
-save/watch/conflict handling, progress UI and cross-platform validation
+Implement shared logical movement and selection/edit commands on top of
+the document transaction API, including grapheme-safe horizontal movement,
+line/word operations and common operation identifiers. Connect the tested
+progressive opening and early-edit handoff with production document lifecycle
+before the first usable TUI. Keep visual mapping, profiles, keymaps and
+language services independent of the piece backing. File save/watch/conflict
+handling, real rendering, cache/coalescing and cross-platform validation
 remain pending.
 
 Resource licensing and the final project license remain open decisions.

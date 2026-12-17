@@ -429,6 +429,65 @@ without clear policy/feedback. Keep the saved-state comparison independent of
 the monotonically increasing analysis revision, since undo may restore exact
 saved contents under a newer revision.
 
+### Production document core (0.0.3)
+
+The shared document layer is implemented in `src/document/`. Only the
+application owns mutable documents/views; the document never stores a
+terminal, keymap, language service, or permanent array of view states.
+
+| File | Responsibility |
+|---|---|
+| `mod.rs` | `Document`, document/revision identity, transactions, saved baseline, read-only gate and per-document history |
+| `selection.rs` | Directional anchor/head, primary selection, UTF-8 validation and deterministic normalization |
+| `change.rs` | Ordered original/new ranges, position affinities, forward/inverse maps and grouped map sequences |
+| `tests.rs` | Deterministic/randomized selection, transaction, map and history regression tests |
+
+A single transaction is stamped with the exact source document version.
+Validate every selection and edit, reject ambiguous edits, and compute the
+new immutable revision and selection outcome before changing the document.
+Identical replacements are omitted by streamed comparison; they do not
+create phantom dirty state or history. Checked offsets still come from the
+production text boundary. The owner maps other views through the returned
+change sequence; no second text-buffer implementation is introduced.
+
+Selection normalization sorts by byte range, merges actual overlaps, duplicate
+carets and carets touching selected text; adjacent nonempty ranges remain
+separate. Prefer the primary nonempty member's direction in a merge; otherwise
+retain the first nonempty direction. One primary member survives. Nonempty
+selection endpoints map outward through replacements; carets use after
+affinity. Explicit command outcomes can instead select new text or collapse
+each replaced selection to its own replacement end. Adjacent deletions can
+produce co-located empty inverse ranges; inverse mapping includes their whole
+group according to affinity. Positions inside changed text cannot in general
+round-trip. Unchanged positions do retain their relative offsets.
+
+Document/revision IDs are distinct from content state identity. Undo and Redo
+increase the analysis revision, but restore stored immutable states, so
+returning to a saved state is clean. A save request captures a snapshot and
+breaks the typing group; only a successful write calls `mark_saved` with that
+snapshot. A stale successfully saved snapshot does not mark newer edits clean.
+A separately recreated byte-identical state is not compared by scanning the
+whole document. The file layer must serialize save completion; path ownership,
+watch/reload and conflict decisions are not implemented here.
+
+Undo/Redo restore the initiating history entry's selections in the active
+view and return ordered forward/inverse maps for the other views. A group
+token is supplied by the eventual command layer; only contiguous edits from
+the same view and selection state can join. Movement, save and command
+boundaries break groups; timing policy is deferred. The proposed internal
+defaults (not yet a TOML setting) are 1,000 history entries and 1,024
+transactions per group. Group splits and entry evictions are observable
+results. A strict byte-budget and long-running fragmentation/coalescing remain
+open. Undo/Redo use shared roots, not full document copies.
+
+The document layer is synchronous; calls that involve large I/O/CPU work
+must be coordinated off the eventual UI thread. Cursor movement at
+Unicode-grapheme boundaries, rectangular and visual selection mapping,
+command dispatch, clipboard and document opening/early-edit lifecycle are
+still future integration tasks. All three profiles will use this same
+transaction boundary.
+
+
 ---
 
 # 6. Application and background work

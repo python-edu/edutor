@@ -4,8 +4,9 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles will share one editing engine: Classic, Helix2 and Vim.
 
-The persistent text core is implemented and tested. The editor interface and
-document lifecycle are still in development; this is not yet a usable editor.
+The persistent text and document cores are implemented and tested, including
+multiple selections, atomic transactions, and Undo/Redo. The interactive editor
+and file lifecycle are still in development; this is not yet a usable editor.
 
 ## Documentation
 

@@ -1,6 +1,12 @@
 //! Reproducible, dependency-free verification of the actual production buffer.
-//! Usage: cargo run --release --example text_storage_benchmark -- ROWS [WORK_DIR]
-use edutor::text::{ByteRange, Edit, LineIndex, TextBuffer};
+//! Usage: cargo run --release --example text_storage_benchmark -- [--document] ROWS [WORK_DIR]
+use edutor::{
+    document::{
+        Document, DocumentId, HistoryLimits, Selection, SelectionAfter, SelectionSet, Transaction,
+        ViewId,
+    },
+    text::{ByteRange, Edit, LineIndex, TextBuffer},
+};
 use std::{
     collections::BTreeMap,
     env,
@@ -90,10 +96,20 @@ fn verify(source: &Path, output: &Path, rows: u64, plan: &BTreeMap<u64, u64>) ->
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
-    let rows: u64 = args.next().ok_or("expected row count")?.parse()?;
+    let first = args.next().ok_or("expected row count")?;
+    let document_mode = first == "--document";
+    let rows: u64 = if document_mode {
+        args.next().ok_or("expected row count")?
+    } else {
+        first
+    }
+    .parse()?;
     // IDs stay fixed-width, fixture sizes and row offsets remain predictable.
     if !(1000..=99_999_999).contains(&rows) {
         return Err("row count must be between 1000 and 99999999".into());
+    }
+    if document_mode && rows < 10_000 {
+        return Err("document trial needs at least 10000 rows for distinct selections".into());
     }
     let parent = args
         .next()
@@ -139,8 +155,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => Edit::new(original, ""),
         });
     }
-    let edited = base.apply_edits(&edits)?;
-    let edits_ms = t.elapsed().as_millis();
+    let mut undo_us = 0;
+    let mut redo_us = 0;
+    let mut undo_verified = false;
+    let edited;
+    let edits_ms;
+    if document_mode {
+        let mut document = Document::new(DocumentId(1), base.clone(), HistoryLimits::default());
+        let view = ViewId(1);
+        let selections = SelectionSet::new(
+            document.text(),
+            edits
+                .iter()
+                .map(|edit| Selection::new(edit.range.start(), edit.range.end()))
+                .collect(),
+            500,
+        )?;
+        assert_eq!(selections.as_slice().len(), 1000);
+        let outcome = document.commit(Transaction {
+            expected: document.version(),
+            view,
+            selections: selections.clone(),
+            edits,
+            after: SelectionAfter::ReplacementEnds,
+            group: None,
+        })?;
+        edits_ms = t.elapsed().as_millis();
+        assert_eq!(document.undo_depth(), 1);
+        assert!(document.is_modified());
+        assert_eq!(outcome.selections.as_slice().len(), 1000);
+        let start = Instant::now();
+        let undone = document.undo(document.version(), view)?.unwrap();
+        undo_us = start.elapsed().as_micros();
+        assert_eq!(undone.selections, selections);
+        assert!(!document.is_modified());
+        assert_eq!(document.text().byte_len(), input_bytes);
+        let mut original = BufReader::with_capacity(1024 * 1024, File::open(&source)?);
+        let mut bytes = Vec::new();
+        document
+            .text()
+            .visit_chunks(range(0, input_bytes), |chunk| {
+                bytes.resize(chunk.len(), 0);
+                original.read_exact(&mut bytes)?;
+                assert_eq!(bytes, chunk.as_bytes());
+                Ok(())
+            })?;
+        assert!(original.fill_buf()?.is_empty());
+        undo_verified = true;
+        let start = Instant::now();
+        let redone = document.redo(document.version(), view)?.unwrap();
+        redo_us = start.elapsed().as_micros();
+        assert_eq!(redone.selections, outcome.selections);
+        assert!(document.is_modified());
+        assert_eq!(document.version().revision.get(), 3);
+        edited = document.text().clone();
+    } else {
+        edited = base.apply_edits(&edits)?;
+        edits_ms = t.elapsed().as_millis();
+    }
     assert_eq!(base.byte_len(), input_bytes);
     assert_eq!(base.line_count(), rows + 1);
     assert_eq!(edited.line_count(), rows + 1);
@@ -162,6 +234,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(fs::read_dir(&cache)?.count(), 1);
     drop(edited);
     assert_eq!(fs::read_dir(&cache)?.count(), 0);
+    if document_mode {
+        println!(
+            "document_mode=true selections=1000 undo_us={undo_us} redo_us={redo_us} undo_full_match={undo_verified}"
+        );
+    }
     println!(
         "rows={rows} input_bytes={input_bytes} output_bytes={output_bytes} open_index_ms={open_ms} reads_1000_ms={reads_ms} batch_1000_ms={edits_ms} save_ms={save_ms} verify_ms={verify_ms} peak_rss_kib={} full_output_match=true snapshot_cleanup=true",
         peak_rss_kib().map_or_else(|| "unavailable".to_owned(), |n| n.to_string())

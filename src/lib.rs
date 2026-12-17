@@ -1,5 +1,6 @@
 //! Shared Edutor library. Core text operations are independent of the UI.
 
+pub mod document;
 pub mod text;
 
 /// The version declared in Cargo.toml.
