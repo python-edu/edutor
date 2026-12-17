@@ -1,0 +1,10 @@
+rows=1000000 input_bytes=79000000 first_frame_us=1200 copied_bytes_at_first_frame=0
+period_us=8333 requests=360 timely_frames=357 missed_or_superseded=3 timely_p95_us=1011 timely_max_us=8210 submit_max_us=10061 requests_before_copy_complete=50 final_anchor=1580000 exact=true
+period_us=16667 requests=120 timely_frames=118 missed_or_superseded=2 timely_p95_us=879 timely_max_us=10361 submit_max_us=300 requests_before_copy_complete=0 final_anchor=76095249 exact=true
+burst_requests=1000 burst_submit_us=201 burst_final_us=2150 burst_anchor=1580000 exact=true
+snapshot_join_elapsed_ms=5284 indexed_rows=1000000 peak_rss_kib=3440 full_snapshot_match=true
+rows=30000000 input_bytes=2370000000 first_frame_us=1194 copied_bytes_at_first_frame=0
+period_us=8333 requests=360 timely_frames=345 missed_or_superseded=15 timely_p95_us=3324 timely_max_us=6678 submit_max_us=144517 requests_before_copy_complete=360 final_anchor=1580000 exact=true
+period_us=16667 requests=120 timely_frames=113 missed_or_superseded=7 timely_p95_us=9707 timely_max_us=16367 submit_max_us=18544 requests_before_copy_complete=120 final_anchor=2169557329 exact=true
+burst_requests=1000 burst_submit_us=1122 burst_final_us=12171 burst_anchor=1580000 exact=true
+snapshot_join_elapsed_ms=14818 indexed_rows=30000000 peak_rss_kib=4188 full_snapshot_match=true

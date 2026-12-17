@@ -210,6 +210,27 @@ not a later add-on.
 - Support multi-gigabyte text/CSV/TSV files and documents with millions of lines,
   subject to realistic OS and disk limits.
 - Open and display useful content before full indexing or analysis completes.
+- During opening, allow keyboard navigation, mouse wheel scrolling and scrollbar
+  jumps. Prioritize visible and nearby text over background work. User movement
+  must not be restricted to the indexed prefix; cancel or coalesce obsolete
+  viewport requests while preserving accepted relative movement.
+- Keep the interface responsive even if a storage request is slow. Draw only
+  the viewport, with bounded read-ahead and behind; do not render all intervening
+  positions during a jump. If data is temporarily unavailable, show its loading
+  state, not stale content labeled as the requested position.
+- Report opening/indexing progress without taking focus. Distinguish exact
+  line/position results from provisional byte-based browsing. Prevent edits
+  against an unverified source revision; do not silently discard input.
+- Permit safe local editing as early as possible, including beyond the indexed
+  prefix. Capture and preserve accepted edits against verified visible bytes;
+  no silent rebasing, loss of typed text, or overwrite on an external-change
+  conflict. Provide explicit recovery/review when a stable base cannot be
+  established. Keep the same editing semantics and history across opening
+  and normal operation; do not expose a separate permanent large-file mode.
+- Initial performance targets to validate experimentally: useful first screen
+  below 200 ms; ordinary navigation and typing feedback within 16 ms. Measure
+  input-to-viewport latency and missed updates under rapid scrolling while
+  indexing; no promise of fixed latency on every storage device.
 - Keep navigation, go-to-line, selection, editing, search, replacement,
   undo/redo, save and CSV display available.
 - Avoid full-document copies and eagerly materializing millions of objects.

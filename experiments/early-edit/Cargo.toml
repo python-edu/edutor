@@ -1,0 +1,9 @@
+[package]
+name = "edutor-early-edit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+edutor-piece-experiment = { path = "../piece-buffer" }
+edutor-progressive-open = { path = "../progressive-open" }

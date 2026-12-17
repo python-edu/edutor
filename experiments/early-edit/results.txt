@@ -1,0 +1,4 @@
+rows=1000000 input_bytes=79000000 first_frame_us=1114 first_edit_us=1136 copied_bytes_at_first_edit=0 local_edits_1000_us=2406 far_edit_us=207 far_anchor=78992100 copied_before_far=262144 revisit_preserved=true
+prepared_ms=390 handoff_us=3626 save_ms=126 peak_rss_kib=4584 full_output_match=true old_revision_preserved=true
+rows=30000000 input_bytes=2370000000 first_frame_us=1920 first_edit_us=1942 copied_bytes_at_first_edit=0 local_edits_1000_us=4921 far_edit_us=206 far_anchor=2369992100 copied_before_far=1048576 revisit_preserved=true
+prepared_ms=4656 handoff_us=3728 save_ms=2786 peak_rss_kib=10020 full_output_match=true old_revision_preserved=true

@@ -241,6 +241,79 @@ large files. The sparse row-overlay prototype is not a general-purpose buffer.
 The next experiment must validate arbitrary range edits, newline/index updates,
 stable backing data, and snapshots. No final backend choice has been made.
 
+
+### Second experiment: persistent piece tree
+
+See [Storage experiment 2](experiments/piece-buffer/RESULTS.md). A
+dependency-free balanced tree with immutable memory or snapshot-file backing
+passed arbitrary replacement, Unicode boundary, line index, and retained
+revision tests. It also produced byte-exact results after 1,000 edits to
+each of four files, including 30M rows (2,370,000,000 bytes), with 9.75 MiB
+peak process RSS at the largest size.
+
+The leading storage design is therefore a persistent piece tree behind the
+same text-access boundary for ordinary files and large files. Backing storage
+is an internal choice, not a second editing mode. The copied-snapshot prototype
+takes 20.458 s to open/index the largest file and requires extra disk space;
+do not freeze this opening strategy or integrate the prototype unchanged.
+Production backing ownership, concurrent changes, progressive opening or
+copy-on-write copies, cache policy, coalescing, long-running edit workloads
+and atomic save still need engineering and testing.
+
+### Third experiment: viewport-first opening
+
+See [Storage experiment 3](experiments/progressive-open/RESULTS.md). Separate
+interactive reading from sequential copy/index work. The viewport worker
+addresses the original file directly by byte anchor, with bounded cached
+read-ahead and read-behind; physical line scrolling searches its local
+neighborhood, even beyond the background index frontier. A byte jump can
+display a nearby real line without claiming an exact line number. Background
+work yields between bounded chunks when interactive requests are outstanding.
+
+Use a nonblocking, bounded input queue and coalesce obsolete viewport work.
+Preserve accepted relative scroll operations and let an absolute jump supersede
+older pending movements. Only publish a frame matching the latest requested
+position; while pending, keep the UI responsive and indicate loading. Real
+terminal rendering remains a separate module. A prototype frame is raw visible
+bytes, not a fully rendered screen or proof of grapheme/cell mapping.
+
+A provisional preview of a live source is not an immutable text revision.
+Invalidate preview data when source changes are detected. Do not mix provisional
+bytes and durable edits. The experiment copies and indexes in a single
+background pass; its source metadata checks are best effort, not a transactional
+file-system snapshot. Establish a safe transition into the piece tree, including
+an immediate stable snapshot via copy-on-write where supported and a controlled
+fallback. Normal editing must become possible as early as safely achievable;
+the provisional preview alone is not the final solution.
+
+
+### Fourth experiment: early local edit transactions
+
+See [Storage experiment 4](experiments/early-edit/RESULTS.md). Native
+copy-on-write snapshots are optional; the test filesystem does not support
+reflink. The portable approach freezes exact source bytes for a bounded
+visible region and uses the ordinary persistent piece tree for local
+transactions before the full stable backing is ready. Multiple disjoint
+regions, revisiting and chronological undo/redo were exercised. After
+preparation, validate source metadata and exact captured original byte
+ranges, then adopt pending edits in original-coordinate order without
+mutating the original file. Failed preparation or conflicts retain user
+text and allow explicit recovery export/reload rather than silent rebasing.
+The 2.37 GB workload had its first local edit at 1.942 ms, before any
+published copied bytes, and exact full output after handoff.
+
+Keep opening states and backing choice below the shared text/transaction
+and viewport interfaces. The proof uses bounded local windows; production
+must integrate pending edits with visible coordinates, selection and
+chronological history across handoff. Do not treat raw live-source preview
+as an immutable revision. Make capture and verification asynchronous at the
+UI boundary; a slow or conflicted source cannot justify losing accepted input.
+Use independent source/target identities and robust save/reload conflict
+handling. Explicit recovery is not crash-durable auto-recovery. Native clone
+fast paths, one-pass tree index construction, resource limits and lifetime
+management remain implementation work, rather than a new editor mode.
+
+
 ## 4.3 Coordinates
 
 Use distinct types (or explicitly checked boundaries) for:
