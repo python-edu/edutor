@@ -1,20 +1,20 @@
 //! Profile-specific key sequences resolve to shared commands. The same
 //! catalog supplies the aligned, grouped help and prefix continuations.
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
 use edutor::commands::{Command, Direction, Motion, SelectionBehavior, WordKind};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Profile {
     #[default]
     Classic,
-    Helix2,
+    Select,
     Vim,
 }
 impl Profile {
     pub fn name(self) -> &'static str {
         match self {
             Self::Classic => "Classic",
-            Self::Helix2 => "Helix2",
+            Self::Select => "Select",
             Self::Vim => "Vim",
         }
     }
@@ -23,8 +23,8 @@ impl Profile {
     }
     fn next(self) -> Self {
         match self {
-            Self::Classic => Self::Helix2,
-            Self::Helix2 => Self::Vim,
+            Self::Classic => Self::Select,
+            Self::Select => Self::Vim,
             Self::Vim => Self::Classic,
         }
     }
@@ -35,22 +35,20 @@ pub(super) enum Mode {
     Normal,
     Insert,
     Visual,
-    VisualLine,
 }
 impl Mode {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Normal => "NORMAL",
             Self::Insert => "INSERT",
             Self::Visual => "VISUAL",
-            Self::VisualLine => "VISUAL LINE",
         }
     }
 }
 
 #[derive(Debug)]
 pub(super) enum Action {
-    Commands(Vec<Command>),
+    Command(Command),
     Quit,
     Close,
     Help,
@@ -80,7 +78,6 @@ enum Op {
     Undo,
     Redo,
     Visual,
-    VisualLine,
     Find(Direction, bool),
     Buffer(Direction),
     Save,
@@ -277,7 +274,7 @@ const BINDINGS: &[Binding] = &[
         "Word end",
         "",
         "e",
-        "e",
+        "",
         Op::Move(WordEnd(W))
     ),
     bind!(
@@ -307,7 +304,7 @@ const BINDINGS: &[Binding] = &[
         "WORD end",
         "",
         "E",
-        "E",
+        "",
         Op::Move(WordEnd(WW))
     ),
     bind!(
@@ -315,7 +312,7 @@ const BINDINGS: &[Binding] = &[
         "Find forward",
         "",
         "f",
-        "f",
+        "",
         Op::Find(Fw, true)
     ),
     bind!(
@@ -323,7 +320,7 @@ const BINDINGS: &[Binding] = &[
         "Find backward",
         "",
         "F",
-        "F",
+        "",
         Op::Find(B, true)
     ),
     bind!(
@@ -331,7 +328,7 @@ const BINDINGS: &[Binding] = &[
         "Until forward",
         "",
         "t",
-        "t",
+        "",
         Op::Find(Fw, false)
     ),
     bind!(
@@ -339,7 +336,7 @@ const BINDINGS: &[Binding] = &[
         "Until backward",
         "",
         "T",
-        "T",
+        "",
         Op::Find(B, false)
     ),
     bind!(
@@ -389,14 +386,6 @@ const BINDINGS: &[Binding] = &[
         "",
         "v",
         Op::Visual
-    ),
-    bind!(
-        "Navigate / Selection",
-        "Visual line selection",
-        "",
-        "",
-        "V",
-        Op::VisualLine
     ),
     bind!(
         "Edit / Text",
@@ -491,6 +480,7 @@ pub(super) struct Input {
     count: u32,
     operator: Option<(bool, u32)>, // true = change
     find: Option<(Direction, bool, u32)>,
+    ctrl_hint: bool,
 }
 impl Input {
     pub fn status(&self) -> String {
@@ -505,6 +495,7 @@ impl Input {
         self.count = 0;
         self.operator = None;
         self.find = None;
+        self.ctrl_hint = false;
     }
     pub fn cycle(&mut self) {
         self.profile = self.profile.next();
@@ -519,7 +510,45 @@ impl Input {
     fn take_count(&mut self) -> u32 {
         std::mem::take(&mut self.count).max(1)
     }
+    /// Standalone modifiers are not text or commands. Only an unconsumed Ctrl
+    /// press arms its hint; releasing it or using a shortcut dismisses it.
+    pub fn observe_key(&mut self, event: KeyEvent, allow_hint: bool) -> bool {
+        if let KeyCode::Modifier(modifier) = event.code {
+            if matches!(
+                modifier,
+                ModifierKeyCode::LeftControl | ModifierKeyCode::RightControl
+            ) {
+                if event.kind == KeyEventKind::Release {
+                    self.ctrl_hint = false;
+                } else if event.kind == KeyEventKind::Press {
+                    self.ctrl_hint =
+                        allow_hint && self.profile == Profile::Classic && self.prefix.is_empty();
+                }
+            }
+            return true;
+        }
+        if event.kind != KeyEventKind::Release {
+            self.ctrl_hint = false;
+        }
+        false
+    }
+    pub fn recognizes_control(&self, event: KeyEvent) -> bool {
+        self.profile == Profile::Classic
+            && event.kind != KeyEventKind::Release
+            && key_name(event).is_some_and(|token| {
+                token.starts_with("Ctrl+")
+                    && BINDINGS.iter().any(|b| {
+                        let k = b.keys[0];
+                        k == token
+                            || k.strip_prefix(&token)
+                                .is_some_and(|rest| rest.starts_with(' '))
+                    })
+            })
+    }
     pub fn pending(&self) -> String {
+        if self.ctrl_hint && self.prefix.is_empty() {
+            return "Ctrl".to_owned();
+        }
         let count = if self.count > 0 {
             self.count.to_string()
         } else {
@@ -538,46 +567,79 @@ impl Input {
             .to_owned()
     }
     pub fn continuations(&self) -> Vec<(String, &'static str)> {
-        if self.prefix.is_empty() {
-            return Vec::new();
-        }
         let prefix = format!("{} ", self.prefix);
-        BINDINGS
+        let mut items: Vec<_> = BINDINGS
             .iter()
             .filter_map(|b| {
-                b.keys[self.profile.index()]
-                    .trim()
-                    .strip_prefix(&prefix)
-                    .map(|key| (key.into(), b.desc))
+                let key = b.keys[self.profile.index()];
+                if self.ctrl_hint && self.prefix.is_empty() {
+                    let key = key.strip_prefix("Ctrl+")?;
+                    let (first, group) = key.split_once(' ').map_or((key, b.desc), |(first, _)| {
+                        (
+                            first,
+                            if first == "g" {
+                                "Navigation and buffers…"
+                            } else {
+                                "Editing…"
+                            },
+                        )
+                    });
+                    Some((first.to_owned(), group))
+                } else if !self.prefix.is_empty() {
+                    key.strip_prefix(&prefix)
+                        .map(|key| (key.to_owned(), b.desc))
+                } else {
+                    None
+                }
             })
-            .collect()
+            .collect();
+        items.sort_by(|a, b| {
+            a.0.to_ascii_lowercase()
+                .cmp(&b.0.to_ascii_lowercase())
+                .then(a.0.cmp(&b.0))
+        });
+        items.dedup_by(|a, b| a.0 == b.0);
+        items
     }
     fn motion(&mut self, motion: Motion, count: u32, shifted: bool) -> Action {
         if let Some((change, n)) = self.operator.take() {
-            if matches!(
-                motion,
-                Line(_) | DocumentStart | DocumentEnd | Motion::GoToLine(_)
-            ) {
-                return Action::Notice("This Vim operator motion is not implemented yet");
-            }
-            if change {
-                self.mode = Mode::Insert;
+            if change
+                || !matches!(
+                    motion,
+                    Word {
+                        kind: W,
+                        direction: Fw
+                    }
+                )
+            {
+                return Action::Notice("This Vim operator sequence is not available yet");
             }
             return cmds(Command::DeleteMotion {
-                motion,
+                motion: Motion::WordOnLine,
                 count: n.saturating_mul(count).min(100_000),
             });
         }
-        let behavior = if shifted {
-            SelectionBehavior::Extend
-        } else if self.profile == Profile::Vim && self.mode == Mode::Visual {
-            SelectionBehavior::Inclusive
-        } else if self.profile == Profile::Vim && self.mode == Mode::VisualLine {
-            if let Line(direction) = motion {
-                return cmds(Command::SelectLines { direction, count });
+        // Vim normal/visual character navigation uses actual character
+        // positions, rather than crossing physical line separators.
+        let motion = if self.profile == Profile::Vim && self.mode != Mode::Insert {
+            match motion {
+                Character(direction) => Motion::LineCharacter {
+                    direction,
+                    allow_end: false,
+                },
+                LineEnd => Motion::LineLast,
+                Line(direction) => Motion::LineCaret(direction),
+                DocumentEnd => Motion::LastLineStart,
+                other => other,
             }
+        } else {
+            motion
+        };
+        let behavior = if self.profile == Profile::Vim && self.mode == Mode::Visual {
+            SelectionBehavior::Inclusive
+        } else if shifted {
             SelectionBehavior::Extend
-        } else if self.profile == Profile::Helix2
+        } else if self.profile == Profile::Select
             && self.mode == Mode::Normal
             && matches!(
                 motion,
@@ -609,6 +671,23 @@ impl Input {
             count,
             group: None,
         };
+        // This checkpoint exposes only characterwise Vim visual selection,
+        // movement, delete/change and cancel. Do not execute unrelated normal
+        // commands against an active visual range.
+        if self.mode == Mode::Visual
+            && !matches!(
+                op,
+                Op::Move(_)
+                    | Op::Page(_)
+                    | Op::Cancel
+                    | Op::Visual
+                    | Op::Delete(Fw)
+                    | Op::Change
+                    | Op::Palette
+            )
+        {
+            return None;
+        }
         Some(match op {
             Op::Move(m) => self.motion(m, count, shifted),
             Op::Page(d) => self.motion(Line(d), count.saturating_mul(page.max(1) as u32), shifted),
@@ -620,9 +699,14 @@ impl Input {
             }),
             Op::SelectAll => cmds(Command::SelectAll),
             Op::Cancel => {
+                let visual = self.mode == Mode::Visual;
                 self.mode = Mode::Normal;
                 self.reset_sequence();
-                cmds(Command::CancelSelection)
+                cmds(if visual {
+                    Command::CancelInclusiveSelection
+                } else {
+                    Command::CancelSelection
+                })
             }
             Op::InsertBefore => {
                 self.mode = Mode::Insert;
@@ -632,7 +716,10 @@ impl Input {
                 self.mode = Mode::Insert;
                 if self.profile == Profile::Vim {
                     cmds(Command::Move {
-                        motion: Character(Fw),
+                        motion: Motion::LineCharacter {
+                            direction: Fw,
+                            allow_end: true,
+                        },
                         behavior: SelectionBehavior::Move,
                         count: 1,
                     })
@@ -649,10 +736,21 @@ impl Input {
                 })
             }
             Op::Delete(d) => {
-                if matches!(self.mode, Mode::Visual | Mode::VisualLine) {
+                let visual = self.mode == Mode::Visual;
+                if visual {
                     self.mode = Mode::Normal;
                 }
-                cmds(delete(d))
+                if self.profile == Profile::Vim && !visual {
+                    cmds(Command::DeleteMotion {
+                        motion: Motion::LineCharacter {
+                            direction: d,
+                            allow_end: true,
+                        },
+                        count,
+                    })
+                } else {
+                    cmds(delete(d))
+                }
             }
             Op::DeleteEnd => {
                 self.mode = Mode::Normal;
@@ -672,8 +770,19 @@ impl Input {
                 }
             }
             Op::Change => {
+                let visual = self.mode == Mode::Visual;
                 self.mode = Mode::Insert;
-                cmds(delete(Fw))
+                if self.profile == Profile::Vim && !visual {
+                    cmds(Command::DeleteMotion {
+                        motion: Motion::LineCharacter {
+                            direction: Fw,
+                            allow_end: true,
+                        },
+                        count,
+                    })
+                } else {
+                    cmds(delete(Fw))
+                }
             }
             Op::ChangeEnd => {
                 self.mode = Mode::Insert;
@@ -684,7 +793,7 @@ impl Input {
             Op::Visual => {
                 if self.mode == Mode::Visual {
                     self.mode = Mode::Normal;
-                    cmds(Command::CancelSelection)
+                    cmds(Command::CancelInclusiveSelection)
                 } else {
                     self.mode = Mode::Visual;
                     cmds(Command::Move {
@@ -693,13 +802,6 @@ impl Input {
                         count,
                     })
                 }
-            }
-            Op::VisualLine => {
-                self.mode = Mode::VisualLine;
-                cmds(Command::SelectLines {
-                    direction: Fw,
-                    count,
-                })
             }
             Op::Find(d, t) => {
                 self.find = Some((d, t, count));
@@ -729,11 +831,7 @@ impl Input {
                     self.reset_sequence();
                     return Some(Action::Help);
                 }
-                F(2) => {
-                    self.reset_sequence();
-                    return Some(Action::SaveAs);
-                } // legacy fallback
-                F(3) => {
+                F(3) if self.profile == Profile::Classic => {
                     self.reset_sequence();
                     return Some(Action::Palette);
                 } // temporary portable palette
@@ -770,7 +868,18 @@ impl Input {
         let typing = self.profile == Profile::Classic || self.mode == Mode::Insert;
         if self.mode == Mode::Insert && event.code == Esc && self.profile != Profile::Classic {
             self.mode = Mode::Normal;
-            return Some(cmds(Command::CancelSelection));
+            return Some(if self.profile == Profile::Vim {
+                cmds(Command::Move {
+                    motion: Motion::LineCharacter {
+                        direction: B,
+                        allow_end: false,
+                    },
+                    behavior: SelectionBehavior::Move,
+                    count: 1,
+                })
+            } else {
+                cmds(Command::CancelSelection)
+            });
         }
         // Ordinary arrows and the main editing keys are usable in all profiles.
         if self.prefix.is_empty() && self.operator.is_none() {
@@ -851,7 +960,7 @@ impl Input {
                 return None;
             }
             if self.profile == Profile::Vim && matches!(c, 'd' | 'c') {
-                if matches!(self.mode, Mode::Visual | Mode::VisualLine) {
+                if self.mode == Mode::Visual {
                     self.mode = if c == 'c' { Mode::Insert } else { Mode::Normal };
                     return Some(cmds(Command::Delete {
                         direction: Fw,
@@ -909,14 +1018,23 @@ impl Input {
     }
 }
 fn cmds(command: Command) -> Action {
-    Action::Commands(vec![command])
+    Action::Command(command)
 }
 fn key_name(event: KeyEvent) -> Option<String> {
     use KeyCode::*;
     let ctrl = event.modifiers.contains(KeyModifiers::CONTROL)
         && !event.modifiers.contains(KeyModifiers::ALT);
-    let shift = event.modifiers.contains(KeyModifiers::SHIFT);
+    // Crossterm's Kitty alternate-key decoder returns the shifted glyph
+    // and removes Shift. Recover it for ASCII Ctrl+letter shortcuts.
+    let shift = event.modifiers.contains(KeyModifiers::SHIFT)
+        || matches!(event.code, Char(c) if ctrl && c.is_ascii_uppercase());
+    if event.modifiers.intersects(
+        KeyModifiers::ALT | KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META,
+    ) {
+        return None;
+    }
     let name = match event.code {
+        Char(';') if ctrl && shift => ":".into(),
         Char(c) => {
             if ctrl {
                 c.to_lowercase().to_string()
@@ -955,11 +1073,7 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
         }
     }
     if profile != Profile::Classic {
-        let colon = if profile == Profile::Helix2 {
-            ":w / :w Tab"
-        } else {
-            ":w / :saveas"
-        };
+        let colon = ":w / :saveas";
         rows.extend([
             ("File / Documents", colon.into(), "Save / Save As"),
             (
@@ -967,7 +1081,6 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
                 ":new / :q / :qa".into(),
                 "New / Close / Quit",
             ),
-            ("File / Documents", ":wq".into(), "Save and close"),
         ]);
         if profile == Profile::Vim {
             rows.extend([
@@ -976,12 +1089,8 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
                     ":bn / :bp".into(),
                     "Next / Previous buffer",
                 ),
-                (
-                    "Edit / Text",
-                    "d motion / c motion".into(),
-                    "Delete / Change by motion",
-                ),
-                ("Edit / Lines", "cc".into(), "Change line(s)"),
+                ("Edit / Text", "dw".into(), "Delete word on line"),
+                ("Edit / Lines", "c c".into(), "Change line(s)"),
                 (
                     "Edit / Text",
                     "visual d / c".into(),
@@ -994,14 +1103,9 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
     rows.extend([
         ("Config / Profiles", "F4".into(), "Cycle profile"),
         ("Config / Editor", "F1".into(), "Help"),
-        (
-            "Config / Editor",
-            "F3 (temporary)".into(),
-            "Command palette",
-        ),
-        ("File / Documents", "F2 (temporary)".into(), "Save As"),
     ]);
     if profile == Profile::Classic {
+        rows.push(("Config / Editor", "F3 (fallback)".into(), "Command palette"));
         rows.push((
             "Navigate / Selection",
             "Shift+movement".into(),
@@ -1032,17 +1136,17 @@ mod tests {
     fn profile_and_counts() {
         let mut i = Input::default();
         assert!(
-            matches!(i.key(key('x'),20,"\n"),Some(Action::Commands(c)) if matches!(&c[0],Command::InsertText{text,..} if text=="x"))
+            matches!(i.key(key('x'),20,"\n"),Some(Action::Command(c)) if matches!(&c,Command::InsertText{text,..} if text=="x"))
         );
         i.cycle();
-        assert_eq!(i.profile, Profile::Helix2);
+        assert_eq!(i.profile, Profile::Select);
         i.key(key('3'), 20, "\n");
         assert!(
-            matches!(i.key(key('x'),20,"\n"),Some(Action::Commands(c)) if matches!(c[0],Command::SelectLines{count:3,..}))
+            matches!(i.key(key('x'),20,"\n"),Some(Action::Command(c)) if matches!(c,Command::SelectLines{count:3,..}))
         );
         assert!(i.key(key('g'), 20, "\n").is_none());
         assert!(
-            matches!(i.key(key('h'),20,"\n"),Some(Action::Commands(c)) if matches!(c[0],Command::Move{behavior:SelectionBehavior::FromHead,motion:LineStart,..}))
+            matches!(i.key(key('h'),20,"\n"),Some(Action::Command(c)) if matches!(c,Command::Move{behavior:SelectionBehavior::FromHead,motion:LineStart,..}))
         );
         i.cycle();
         assert_eq!(i.profile, Profile::Vim);
@@ -1050,9 +1154,121 @@ mod tests {
         i.key(key('d'), 20, "\n");
         i.key(key('3'), 20, "\n");
         assert!(
-            matches!(i.key(key('w'),20,"\n"),Some(Action::Commands(c)) if matches!(c[0],Command::DeleteMotion{count:6,..}))
+            matches!(i.key(key('w'),20,"\n"),Some(Action::Command(c)) if matches!(c,Command::DeleteMotion{count:6,..}))
         );
         i.cycle();
         assert_eq!(i.profile, Profile::Classic);
+    }
+    fn event_from_token(token: &str) -> KeyEvent {
+        let (token, mut mods) = token
+            .strip_prefix("Ctrl+")
+            .map_or((token, KeyModifiers::NONE), |t| (t, KeyModifiers::CONTROL));
+        let token = token.strip_prefix("Shift+").map_or(token, |t| {
+            mods |= KeyModifiers::SHIFT;
+            t
+        });
+        let code = match token {
+            "Left" => KeyCode::Left,
+            "Right" => KeyCode::Right,
+            "Up" => KeyCode::Up,
+            "Down" => KeyCode::Down,
+            "Home" => KeyCode::Home,
+            "End" => KeyCode::End,
+            "PageUp" => KeyCode::PageUp,
+            "PageDown" => KeyCode::PageDown,
+            "Backspace" => KeyCode::Backspace,
+            "Delete" => KeyCode::Delete,
+            "Esc" => KeyCode::Esc,
+            t => {
+                assert_eq!(t.chars().count(), 1, "bad key token {t}");
+                KeyCode::Char(t.chars().next().unwrap())
+            }
+        };
+        KeyEvent::new(code, mods)
+    }
+
+    #[test]
+    fn every_advertised_binding_reaches_its_operation_without_collisions() {
+        for profile in [Profile::Classic, Profile::Select, Profile::Vim] {
+            let mut keys = std::collections::BTreeSet::new();
+            for binding in BINDINGS {
+                let sequence = binding.keys[profile.index()];
+                if sequence.is_empty() {
+                    continue;
+                }
+                assert!(keys.insert(sequence), "duplicate {profile:?} {sequence}");
+                let mut input = Input::default();
+                input.set_profile(profile);
+                let mut action = None;
+                for token in sequence.split_whitespace() {
+                    assert!(action.is_none(), "prefix collision {profile:?} {sequence}");
+                    action = input.key(event_from_token(token), 20, "\n");
+                }
+                if matches!(binding.op, Op::Find(..)) {
+                    assert!(
+                        action.is_none() && input.find.is_some(),
+                        "{profile:?} {sequence}"
+                    );
+                    action = input.key(key('a'), 20, "\n");
+                }
+                let ok = match (&binding.op, action) {
+                    (Op::Save, Some(Action::Save))
+                    | (Op::SaveAs, Some(Action::SaveAs))
+                    | (Op::Quit, Some(Action::Quit))
+                    | (Op::Close, Some(Action::Close))
+                    | (Op::New, Some(Action::New))
+                    | (Op::Palette, Some(Action::Palette)) => true,
+                    (Op::Buffer(a), Some(Action::Buffer(b))) => *a == b,
+                    (
+                        Op::Move(_) | Op::Page(_) | Op::Find(..) | Op::SelectChar | Op::Visual,
+                        Some(Action::Command(Command::Move { .. })),
+                    ) => true,
+                    (
+                        Op::SelectLines(a),
+                        Some(Action::Command(Command::SelectLines { direction: b, .. })),
+                    ) => *a == b,
+                    (Op::SelectAll, Some(Action::Command(Command::SelectAll)))
+                    | (Op::Cancel, Some(Action::Command(Command::CancelSelection)))
+                    | (Op::InsertBefore, Some(Action::Command(Command::BeforeSelection)))
+                    | (
+                        Op::InsertAfter,
+                        Some(Action::Command(Command::AfterSelection | Command::Move { .. })),
+                    )
+                    | (Op::InsertAt(_), Some(Action::Command(Command::Move { .. })))
+                    | (
+                        Op::Delete(_) | Op::Change,
+                        Some(Action::Command(
+                            Command::Delete { .. } | Command::DeleteMotion { .. },
+                        )),
+                    )
+                    | (
+                        Op::DeleteEnd | Op::ChangeEnd,
+                        Some(Action::Command(Command::DeleteToLineEnd)),
+                    )
+                    | (Op::DeleteLines, Some(Action::Command(Command::DeleteLines { .. })))
+                    | (Op::Undo, Some(Action::Command(Command::Undo { .. })))
+                    | (Op::Redo, Some(Action::Command(Command::Redo { .. }))) => true,
+                    _ => false,
+                };
+                assert!(ok, "binding {profile:?} {sequence}: {}", binding.desc);
+            }
+            eprintln!("{profile:?}: {} canonical bindings dispatched", keys.len());
+        }
+    }
+
+    #[test]
+    fn withheld_vim_commands_do_not_act() {
+        let mut input = Input::default();
+        input.set_profile(Profile::Vim);
+        for c in ['V', 'e', 'E', 'f', 'F', 't', 'T'] {
+            assert!(input.key(key(c), 20, "\n").is_none());
+            assert!(input.pending().is_empty());
+        }
+        input.key(key('c'), 20, "\n");
+        assert!(matches!(
+            input.key(key('w'), 20, "\n"),
+            Some(Action::Notice(_))
+        ));
+        assert_eq!(input.mode, Mode::Normal);
     }
 }

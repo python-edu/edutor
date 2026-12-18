@@ -321,9 +321,58 @@ typed path rather than a browsable file picker. Some key combinations depend
 on the terminal protocol; numpad and Windows/macOS have not been tested.
 No new dependencies.
 
+## Version 0.0.9 verification
+
+Local reference tree is the exact delivered 0.0.8 source update applied to
+the prior verified GitHub base cfbf755. Direct remote verification of the
+user's new commit was unavailable because of a certificate-chain error;
+this update therefore uses the known delivered snapshot.
+
+Quality-focused checkpoint; Select is the proposed short name for the
+selection-first profile previously called Helix2. Mandatory release gate
+Q01–Q07 is recorded in REQUIREMENTS.md.
+
+- Linux x86_64 Rust 1.100.1: formatting, offline compilation/check, strict
+  Clippy, release build, 77 Rust tests (66 library, 8 UI, 3 CLI). The matrix
+  test exercised actual dispatch of all 98 canonical key bindings in the
+  current static catalog: Classic 29, Select 39, Vim 30, with collision checks.
+  This is a dispatch and core test, not 98 separately verified physical
+  keyboard/terminal combinations.
+- Actual release executable driven through a PTY: extended Kitty-format
+  events (both Ctrl keys, press/release, held chords, explicit Shift and
+  alternate shifted keys, three colon encodings, keypad numbers/count and
+  cursor/navigation keys), legacy input, direct Ctrl commands from F1,
+  F2 absence, F3 fallback, hint toggle, sorted g popup, RGB colors, cursor
+  shape/reset and keyboard stack restoration. Data and lifecycle checks
+  cover two buffers, new/open/reuse/save-as/close/quit/cancel, inactive reload,
+  independent history, real Git and IPython callers.
+- The 30M-row (2.37 GB) fixture with a second open buffer passed: first
+  viewport 14.475 ms after process start, row 1001 observed after 10.717 ms
+  from the 1000-arrow burst, prepared cursor after 5229.949 ms from the burst.
+  Early editing, Undo/Redo, edit during save and complete byte equality passed.
+  Timings include PTY/polling; uncontrolled cache state. See
+  [PTY results](examples/terminal_results_009.txt).
+- No new third-party dependencies. Used the same Edutor core rather than
+  separate profile implementations or copying another editor.
+
+Explicit supported scope: the initial released Vim subset includes dd, cc,
+line-local dw and characterwise Visual mode. Removed/withheld Vim V,
+e/E, f/F/t/T, generalized untested operator motions, :wq and premature
+:w Tab picker behavior. F2 removed; Classic F3 remains palette fallback.
+Save As takes a typed path; the real file picker is not yet ready. Final
+profile parity, TOML, syntax, search, clipboard history, dictionaries, splits
+and LSP are pending. The initial Vim subset is not a full Vim implementation.
+
+The actual graphical Kitty app, physical keyboards/OS interception, Windows
+and macOS were not run here. A legacy terminal that cannot report standalone
+Ctrl or distinguish Ctrl+Shift+S/Ctrl+: cannot provide those events to
+Edutor; the palette offers a portable alternative. Configuration remains
+in-memory until TOML is implemented.
+
 ## Next checkpoint
 
-Complete the common picker and palette interaction, add TOML-backed settings
-and themes, then audit initial profile mappings against the requirements.
-Keep checking all profiles, two-buffer behavior and caller invariance.
-Resource licensing and the final project license remain open decisions.
+Retain this tested subset and quality gate; implement the common picker
+before advertising :w Tab file browsing. Then implement TOML-backed settings
+and themes, with focused tests for every newly exposed operation. Do not
+expand features at the expense of correctness. Resource licensing and the
+final project license remain open decisions.

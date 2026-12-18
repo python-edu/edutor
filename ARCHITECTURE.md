@@ -1043,3 +1043,35 @@ documents remain saved). Save As to a name already open in another buffer
 is rejected, including known canonical and Unix inode aliases. One
 viewport per buffer is implemented; splits and a full buffer/file picker
 are not implemented yet.
+
+---
+
+## Keyboard, display and release boundary (0.0.9)
+
+The selection-first profile is now called Select (formerly Helix2). Its input
+adapter is still independent of the shared command engine. Input state owns
+the standalone Ctrl hint arm and actual chord state separately: a modifier
+press arms it, release or a real command dismisses it, and losing focus clears
+pending input. F1 forwards recognized Classic Ctrl bindings to the exact same
+dispatcher; plain text remains help search. Prefix results are sorted by key.
+Crossterm's Kitty alternate-key parsing may clear Shift after returning the
+shifted character; normalization handles both the uppercase and explicit
+Shift encodings, and the shifted semicolon/colon variants. No external
+keyboard dependency was added.
+
+On Unix, the terminal guard sends a nonblocking keyboard-mode push requesting
+disambiguated/alternate keys, all-key reporting and event types; legacy
+terminals ignore the private CSI sequence. It pops the mode at exit and resets
+cursor shape and focus reporting. No blocking capability probe delays opening.
+Raw PTY protocol tests are not graphical-terminal or physical-keyboard tests.
+F3 remains Classic's portable palette entry if Ctrl+: is not deliverable;
+F2 is removed. Save As is a typed-path operation until the real picker is ready.
+
+The renderer consumes a marked modal status span and editor-owned UI colors.
+Active filename, heading colors and Normal/Insert/Visual colors are independent
+theme roles; document coordinates do not depend on them. Normal and Visual
+request a block cursor and Insert/Classic a bar. The modal status remains
+visible before long operation messages. The provisional release withholds
+known incomplete Vim variants and generalized operators, :wq and the premature
+:w Tab picker. New shared, line-bound motions and inclusive cancellation
+operate on underlying Unicode grapheme boundaries and are tested by the core.

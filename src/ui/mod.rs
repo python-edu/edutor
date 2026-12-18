@@ -399,11 +399,23 @@ impl Buffer {
         } else {
             format!("{} | {}", self.file_notice, self.message)
         };
-        previous.status = if extra.is_empty() {
-            format!(" F1 Help | {status}")
+        let label = input.status();
+        let base = " F1 Help | ";
+        if input.profile != Profile::Classic {
+            previous.mode_span = Some((base.len()..base.len() + label.len(), input.mode));
+            previous.status = if extra.is_empty() {
+                format!("{base}{status}")
+            } else {
+                format!("{base}{label} | {extra}{}", &status[label.len()..])
+            };
         } else {
-            format!(" F1 Help | {extra} | {status}")
-        };
+            previous.mode_span = None;
+            previous.status = if extra.is_empty() {
+                format!("{base}{status}")
+            } else {
+                format!("{base}{extra} | {status}")
+            };
+        }
         previous.overlay = match &self.prompt {
             Some(Prompt::Help { query, top }) => {
                 Some(help::lines(query, *top, input.profile, self.size))

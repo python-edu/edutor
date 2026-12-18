@@ -40,7 +40,17 @@ pub enum SelectionBehavior {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motion {
     Character(Direction),
+    /// Character movement constrained to the current physical row.
+    LineCharacter {
+        direction: Direction,
+        allow_end: bool,
+    },
     Line(Direction),
+    /// Vertical movement between occupied character positions.
+    LineCaret(Direction),
+    LineLast,
+    LastLineStart,
+    WordOnLine,
     LineStart,
     LineEnd,
     FirstNonWhitespace,
@@ -72,6 +82,7 @@ pub enum Command {
     },
     SelectAll,
     CancelSelection,
+    CancelInclusiveSelection,
     BeforeSelection,
     AfterSelection,
     InsertText {
@@ -108,10 +119,25 @@ impl Command {
     pub fn id(&self) -> &'static str {
         match self {
             Self::Move { motion, .. } => match motion {
-                Motion::Character(Direction::Forward) => "navigate.character.right",
-                Motion::Character(Direction::Backward) => "navigate.character.left",
-                Motion::Line(Direction::Forward) => "navigate.line.down",
-                Motion::Line(Direction::Backward) => "navigate.line.up",
+                Motion::Character(Direction::Forward)
+                | Motion::LineCharacter {
+                    direction: Direction::Forward,
+                    ..
+                } => "navigate.character.right",
+                Motion::Character(Direction::Backward)
+                | Motion::LineCharacter {
+                    direction: Direction::Backward,
+                    ..
+                } => "navigate.character.left",
+                Motion::Line(Direction::Forward) | Motion::LineCaret(Direction::Forward) => {
+                    "navigate.line.down"
+                }
+                Motion::Line(Direction::Backward) | Motion::LineCaret(Direction::Backward) => {
+                    "navigate.line.up"
+                }
+                Motion::LineLast => "navigate.line.last_character",
+                Motion::LastLineStart => "navigate.document.last_line_start",
+                Motion::WordOnLine => "navigate.word.next_on_line",
                 Motion::LineStart => "navigate.line.start",
                 Motion::LineEnd => "navigate.line.end",
                 Motion::FirstNonWhitespace => "navigate.line.first_non_whitespace",
@@ -166,7 +192,7 @@ impl Command {
                 ..
             } => "navigate.selection.line_backward",
             Self::SelectAll => "navigate.selection.all",
-            Self::CancelSelection => "navigate.selection.cancel",
+            Self::CancelSelection | Self::CancelInclusiveSelection => "navigate.selection.cancel",
             Self::BeforeSelection => "navigate.selection.before",
             Self::AfterSelection => "navigate.selection.after",
             Self::InsertText { .. } => "edit.text.insert",
@@ -483,6 +509,7 @@ pub fn execute(
         Command::SelectAll
         | Command::SelectLines { .. }
         | Command::CancelSelection
+        | Command::CancelInclusiveSelection
         | Command::BeforeSelection
         | Command::AfterSelection => {
             let mut selections = Vec::new();
@@ -500,6 +527,14 @@ pub fn execute(
                             motion::select_lines(doc.text(), selection, direction, count, true)?
                         }
                         Command::CancelSelection => Selection::caret(selection.head),
+                        Command::CancelInclusiveSelection => {
+                            let head = if selection.is_caret() || selection.is_backward() {
+                                selection.head
+                            } else {
+                                Graphemes::new(doc.text())?.prev(selection.head)?
+                            };
+                            Selection::caret(head)
+                        }
                         Command::BeforeSelection => Selection::caret(selection.range().start()),
                         Command::AfterSelection => Selection::caret(selection.range().end()),
                         _ => unreachable!(),

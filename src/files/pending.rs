@@ -222,7 +222,10 @@ impl EarlyEdits {
                 | Command::DeleteMotion { .. }
                 | Command::ChangeLines { .. }
                 | Command::Move {
-                    motion: Motion::DocumentStart | Motion::DocumentEnd | Motion::GoToLine(_),
+                    motion: Motion::DocumentStart
+                        | Motion::DocumentEnd
+                        | Motion::LastLineStart
+                        | Motion::GoToLine(_),
                     ..
                 }
         ) {
@@ -301,6 +304,7 @@ impl EarlyEdits {
                 Command::Move {
                     motion: Motion::Character(_)
                         | Motion::Line(_)
+                        | Motion::LineCaret(_)
                         | Motion::Word { .. }
                         | Motion::WordEnd(_),
                     ..

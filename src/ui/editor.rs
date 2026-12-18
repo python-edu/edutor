@@ -274,11 +274,7 @@ impl Editor {
     }
     fn dispatch(&mut self, action: Action) -> layout::Result<()> {
         match action {
-            Action::Commands(cmds) => {
-                for command in cmds {
-                    self.buffer_mut().command(command)?;
-                }
-            }
+            Action::Command(command) => self.buffer_mut().command(command)?,
             Action::Quit => self.begin_exit(false),
             Action::Close => self.begin_exit(true),
             Action::Help => {
@@ -313,19 +309,6 @@ impl Editor {
             "saveas" => self.dispatch(Action::SaveAs)?,
             "q" | "bd" => self.dispatch(Action::Close)?,
             "qa" => self.dispatch(Action::Quit)?,
-            "wq" => {
-                self.begin_exit(true);
-                if self.pending_exit.is_some() && matches!(self.buffer().prompt, Some(Prompt::Quit))
-                {
-                    self.buffer_mut().prompt = None;
-                    self.buffer_mut().quit_after_save = true;
-                    if let Err(error) = self.buffer_mut().request_save(false) {
-                        self.buffer_mut().quit_after_save = false;
-                        self.pending_exit = None;
-                        return Err(error);
-                    }
-                }
-            }
             "new" | "enew" => self.dispatch(Action::New)?,
             "o" | "e" if !arg.is_empty() => self.open(Some(PathBuf::from(arg)))?,
             "bn" | "bnext" => self.dispatch(Action::Buffer(Direction::Forward))?,
@@ -333,9 +316,9 @@ impl Editor {
             "profile" => {
                 let p = match arg.to_ascii_lowercase().as_str() {
                     "classic" => Profile::Classic,
-                    "helix2" => Profile::Helix2,
+                    "select" | "helix2" => Profile::Select,
                     "vim" => Profile::Vim,
-                    _ => return Err("profile classic | helix2 | vim".into()),
+                    _ => return Err("profile classic | select | vim".into()),
                 };
                 self.input.set_profile(p);
             }
@@ -355,6 +338,26 @@ impl Editor {
         Ok(())
     }
     fn event(&mut self, event: Event, screen: &Screen) -> layout::Result<()> {
+        if matches!(event, Event::FocusLost) {
+            self.input.reset_sequence();
+            return Ok(());
+        }
+        if let Event::Key(key) = event {
+            let allow_hint = self.buffer().prompt.is_none()
+                && self.palette.is_none()
+                && self.pending_exit.is_none();
+            if self.input.observe_key(key, allow_hint) {
+                return Ok(());
+            }
+            if matches!(self.buffer().prompt, Some(Prompt::Help { .. }))
+                && self.input.recognizes_control(key)
+            {
+                self.buffer_mut().prompt = None;
+                self.input.reset_sequence();
+                // Fall through to the ordinary key dispatcher; never duplicate
+                // commands in the help implementation.
+            }
+        }
         if let Event::Resize(w, h) = event {
             self.size = Size {
                 width: usize::from(w),
@@ -375,19 +378,6 @@ impl Editor {
                     KeyCode::Enter => {
                         let cmd = self.palette.take().unwrap();
                         self.palette_execute(cmd)?;
-                    }
-                    KeyCode::Tab if query.trim() == "w" || query.starts_with("w ") => {
-                        let path = query
-                            .trim()
-                            .strip_prefix('w')
-                            .unwrap_or("")
-                            .trim()
-                            .to_owned();
-                        self.palette = None;
-                        self.buffer_mut().request_save(true)?;
-                        if let Some(Prompt::SaveAs(field)) = &mut self.buffer_mut().prompt {
-                            *field = path;
-                        }
                     }
                     KeyCode::Char(c)
                         if !c.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
@@ -470,16 +460,14 @@ impl Editor {
 const PALETTE: &[(&str, &str)] = &[
     ("w", "Save"),
     ("w filename", "Save As"),
-    ("w Tab", "Save As dialog"),
     ("saveas", "Save As"),
     ("new", "New document"),
     ("o path", "Open document"),
     ("q", "Close document"),
     ("qa", "Quit editor"),
-    ("wq", "Save and close"),
     ("bn", "Next buffer"),
     ("bp", "Previous buffer"),
-    ("profile classic / helix2 / vim", "Change profile"),
+    ("profile classic / select / vim", "Change profile"),
     ("hints on / off", "Prefix hints"),
 ];
 fn palette_lines(query: &str, size: Size) -> Vec<String> {
@@ -513,6 +501,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> layout::Result<()> {
                 if let Err(error) = editor.screen(&mut screen) {
                     screen.rows.clear();
                     screen.status = format!("F1 Help | View unavailable: {error}");
+                    screen.mode_span = None;
                     screen.suppress_cursor = true;
                 }
                 terminal.draw(&screen, editor.size)?;

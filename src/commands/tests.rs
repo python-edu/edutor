@@ -563,3 +563,102 @@ fn shared_operator_and_line_change_are_atomic() {
     run(&mut doc, &mut cursors, Command::Undo { count: 1 });
     assert_eq!(contents(&doc), source);
 }
+
+#[test]
+fn line_local_character_word_and_vertical_motion_never_split_crlf() {
+    let source = "abc\r\nż\r\nlong word\r\n";
+    let (mut doc, mut cursors) = setup(source, vec![caret(0)], 0);
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(
+            Motion::LineCharacter {
+                direction: Direction::Forward,
+                allow_end: false,
+            },
+            SelectionBehavior::Move,
+            99,
+        ),
+    );
+    assert_eq!(cursors.selections().primary(), caret(2));
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(
+            Motion::LineCaret(Direction::Forward),
+            SelectionBehavior::Move,
+            1,
+        ),
+    );
+    assert_eq!(cursors.selections().primary(), caret(5));
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(
+            Motion::LineCaret(Direction::Forward),
+            SelectionBehavior::Move,
+            1,
+        ),
+    );
+    assert_eq!(cursors.selections().primary(), caret(11)); // preferred column 2
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::DocumentStart, SelectionBehavior::Move, 1),
+    );
+    run(
+        &mut doc,
+        &mut cursors,
+        Command::DeleteMotion {
+            motion: Motion::WordOnLine,
+            count: 99,
+        },
+    );
+    assert_eq!(contents(&doc), "\r\nż\r\nlong word\r\n");
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    assert_eq!(contents(&doc), source);
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::LineLast, SelectionBehavior::Move, 1),
+    );
+    assert_eq!(cursors.selections().primary(), caret(2));
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(
+            Motion::LineCharacter {
+                direction: Direction::Forward,
+                allow_end: true,
+            },
+            SelectionBehavior::Move,
+            1,
+        ),
+    );
+    assert_eq!(cursors.selections().primary(), caret(3)); // before CRLF
+    run(
+        &mut doc,
+        &mut cursors,
+        Command::DeleteMotion {
+            motion: Motion::LineCharacter {
+                direction: Direction::Forward,
+                allow_end: true,
+            },
+            count: 1,
+        },
+    );
+    assert_eq!(contents(&doc), source);
+}
+
+#[test]
+fn characterwise_selection_cancel_and_last_occupied_line() {
+    let (mut doc, mut cursors) = setup("abc\r\nż\r\n", vec![sel(0, 2)], 0);
+    run(&mut doc, &mut cursors, Command::CancelInclusiveSelection);
+    assert_eq!(cursors.selections().primary(), caret(1));
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::LastLineStart, SelectionBehavior::Move, 1),
+    );
+    assert_eq!(cursors.selections().primary(), caret(5));
+}

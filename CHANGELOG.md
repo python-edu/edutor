@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.9
+
+- Quality-focused checkpoint; mandatory release tests and supported-scope gate.
+- Select is the new name for the selection-first profile formerly Helix2.
+- Active buffer name uses Flow Edu olive-gray, subdued olive help headings,
+  distinct modal status colors and block/bar cursor shapes.
+- Extended keyboard event request/reset, standalone Ctrl hints, direct Ctrl
+  dispatch from Classic F1, sorted prefix continuations, normalized shifted
+  Save As and palette shortcuts, and removed F2. Classic F3 remains the
+  portable palette fallback.
+- Tightened tested Vim character/line boundaries and explicitly withheld
+  unfinished Vim variants, :wq, and premature :w Tab picker behavior.
+- Automated catalog dispatch/collision checks and expanded PTY regressions.
+- No new third-party dependencies.
+
 ## 0.0.8
 
 - First shared key-sequence dispatcher for Classic, Helix2 and Vim; F4 cycles

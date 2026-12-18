@@ -96,6 +96,8 @@ class Terminal:
         assert self.process.returncode == 0, ESCAPE.sub(b"", self.output)[-500:]
         assert termios.tcgetattr(self.slave) == self.original_modes, "TTY modes not restored"
         assert b"\x1b[?1049l" in self.output, "alternate screen not restored"
+        assert b"\x1b[<1u" in self.output, "keyboard mode not popped"
+        assert b"\x1b[0 q" in self.output, "cursor style not reset"
         self.dispose()
 
     def dispose(self):
@@ -143,14 +145,14 @@ def normal_edit(binary, directory):
         terminal.resize(12, 42)
         terminal.expect(b"F1 Help")
         # Save As rebinds the document without changing the source.
-        terminal.action(b"\x1bOQ", b"Save As")
+        terminal.action(b"\x1b[115:83;6u", b"Save As")
         terminal.send(os.fsencode(target) + b"\r")
         terminal.expect(b"Saved")
         expected = "alpha βetaX!\r\n+\r\nsecond line\r\nthird line\r\n".encode()
         assert target.read_bytes() == expected, (target.read_bytes(), expected)
         assert source.read_bytes() == original
         # The original is now a distinct existing target, requiring confirmation.
-        terminal.action(b"\x1bOQ", b"Save As")
+        terminal.action(b"\x1b[115:83;6u", b"Save As")
         terminal.send(os.fsencode(source) + b"\r")
         terminal.expect(b"Replace existing file?")
         terminal.action(b"\x1b", b"F1 Help")
@@ -243,7 +245,7 @@ def large_early_edit(binary, directory, rows):
         terminal.expect(b"Classic | Ln 1", timeout=60)
         terminal.action(b"\x1a", b"1 00000000,123456")
         terminal.action(b"\x19", b"1 E00000000,123456")
-        terminal.action(b"\x1bOQ", b"Save As")
+        terminal.action(b"\x1b[115:83;6u", b"Save As")
         terminal.send(os.fsencode(target) + b"\r")
         terminal.expect("Saving…".encode(), timeout=20)
         terminal.send(b"F")
@@ -315,14 +317,14 @@ def external_changes(binary, directory):
         terminal.action(b"\x13", b"Save failed")
         assert path.read_text() == "external D\nsecond line\n"
         # Confirm overwrite of a distinct existing destination.
-        terminal.action(b"\x1bOQ", b"Save As")
+        terminal.action(b"\x1b[115:83;6u", b"Save As")
         terminal.send(os.fsencode(target) + b"\r")
         terminal.expect(b"Replace existing file?")
         assert target.read_text() == "distinct target\n"
         target.write_text("changed after confirmation\n")
         terminal.action(b"y", b"Save failed")
         assert target.read_text() == "changed after confirmation\n"
-        terminal.action(b"\x1bOQ", b"Save As")
+        terminal.action(b"\x1b[115:83;6u", b"Save As")
         terminal.send(os.fsencode(target) + b"\r")
         terminal.expect(b"Replace existing file?")
         terminal.action(b"y", b"Saved")
@@ -394,16 +396,16 @@ def profiles_and_buffers(binary, directory):
     try:
         terminal.expect(b"Classic | Ln 1")
         terminal.expect(b"profile-b.txt")
-        terminal.action(b"\x1bOS", b"Helix2 NORMAL")
+        terminal.action(b"\x1bOS", b"Select NORMAL")
         terminal.action(b"g", b"First non-whitespace")
-        terminal.action(b"\x1b", b"Helix2 NORMAL")
-        terminal.action(b"\x1bOP", b"Helix2 | Help")
+        terminal.action(b"\x1b", b"Select NORMAL")
+        terminal.action(b"\x1bOP", b"Select | Help")
         terminal.action(b"Undo", b"Search: Undo")
         terminal.expect(b"Undo")
-        terminal.action(b"\x1b", b"Helix2 NORMAL")
+        terminal.action(b"\x1b", b"Select NORMAL")
         terminal.action(b"xd", b"1 second row")
         terminal.action(b"u", b"1 alpha beta gamma")
-        terminal.action(b"\x1b", b"Helix2 NORMAL")
+        terminal.action(b"\x1b", b"Select NORMAL")
         terminal.action(b"ggiH\x1b", b"Halpha beta gamma")
         terminal.action(b"gn", b"one two three")
         terminal.action(b"\x1bOS", b"Vim NORMAL")
@@ -435,7 +437,7 @@ def profiles_and_buffers(binary, directory):
     except BaseException:
         terminal.dispose()
         raise
-    print("profiles_and_buffers: two startup buffers, F4, grouped prefix/help, Helix2 and Vim edits, independent history, palette save, duplicate target guard, inactive reload, mouse tab and quit OK")
+    print("profiles_and_buffers: two startup buffers, F4, grouped prefix/help, Select and Vim edits, independent history, palette save, duplicate target guard, inactive reload, mouse tab and quit OK")
 
 
 def dirty_buffers(binary, directory):
@@ -467,6 +469,167 @@ def dirty_buffers(binary, directory):
     print("dirty_buffers: all modified buffers prompted, Cancel retains both, selective Save/Discard OK")
 
 
+
+def keyboard_and_presentation(binary, directory):
+    first = directory / "keyboard-a.txt"
+    second = directory / "keyboard-b.txt"
+    target = directory / "keyboard-saved.txt"
+    first.write_text("alpha beta gamma\nsecond row\n")
+    second.write_text("other buffer\n")
+    terminal = Terminal(binary, [first, second], (28, 100))
+    try:
+        terminal.expect(b"Classic | Ln 1")
+        assert b"\x1b[>15u" in terminal.output, "extended keyboard request absent"
+        assert b"\x1b[38;2;169;170;146m" + "›keyboard-a.txt".encode() in terminal.output
+        assert b"\x1b[38;2;149;131;155m keyboard-b.txt" in terminal.output
+        assert b"\x1b[6 q" in terminal.output, "Classic insertion cursor absent"
+
+        # Kitty standalone left Ctrl, with a press and a release.
+        terminal.action(b"\x1b[57442;5:1u", b"Navigation and buffers")
+        assert b"Ctrl  " in ESCAPE.sub(b"", terminal.output)
+        terminal.action(b"\x1b[57442;1:3u", b"Classic | Ln 1")
+        terminal.drain(0.35)
+        assert b"Navigation and buffers" not in ESCAPE.sub(b"", terminal.output)
+        # Right Ctrl quick press and release should not open a delayed menu.
+        terminal.fresh()
+        terminal.send(b"\x1b[57448;5:1u\x1b[57448;1:3u")
+        terminal.drain(0.4)
+        assert b"Navigation and buffers" not in ESCAPE.sub(b"", terminal.output)
+        # Prefix remains usable while Ctrl is physically held, without waiting.
+        terminal.action(b"\x1b[57442;5:1u\x1b[103;5u\x1b[110;5u\x1b[57442;1:3u", b"other buffer")
+        terminal.action(b"\x07p", b"alpha beta gamma")
+
+        # F1 query, then Ctrl+A directly from menu, without Esc.
+        terminal.action(b"\x1bOP", b"Classic | Help")
+        assert b"\x1b[38;2;161;163;139m" in terminal.output, "olive heading absent"
+        terminal.action(b"select all", b"Search: select all")
+        terminal.expect(b"Ctrl+a")
+        terminal.action(b"\x01", b"Classic | Ln")
+        terminal.action(b"REPLACED", b"1 REPLACED")
+        terminal.action(b"\x1a" * 8, b"alpha beta gamma")
+        # No F2 shortcut; save-as available with both actual shifted encodings.
+        terminal.fresh()
+        terminal.send(b"\x1bOQ")
+        terminal.drain(0.35)
+        assert b"Save As" not in ESCAPE.sub(b"", terminal.output)
+        terminal.action(b"\x1b[115;6u", b"Save As")
+        terminal.action(b"\x1b", b"Classic | Ln")
+        terminal.action(b"\x1bOP", b"Classic | Help")
+        terminal.action(b"save as", b"Search: save as")
+        terminal.action(b"\x1b[115:83;6u", b"Save As")
+        terminal.send(os.fsencode(target) + b"\r")
+        terminal.expect(b"Saved")
+        assert target.read_text() == first.read_text()
+        # Actual Kitty colon forms, plus unshifted semicolon must not trigger.
+        for event in (b"\x1b[59:58;6u", b"\x1b[59;6u", b"\x1b[58;5u"):
+            terminal.action(event, b"Command: :")
+            terminal.action(b"\x1b", b"Classic | Ln")
+        terminal.fresh()
+        terminal.send(b"\x1b[59;5u")
+        terminal.drain(0.35)
+        assert b"Command: :" not in ESCAPE.sub(b"", terminal.output)
+        # Legacy fallback is still reachable and usable for Save As.
+        terminal.action(b"\x1bOR", b"Command: :")
+        terminal.action(b"saveas\r", b"Save As")
+        terminal.action(b"\x1b", b"Classic | Ln")
+        # Disable and reenable hold hints, no accidental delayed popup.
+        terminal.action(b"\x1b[58;5uhints off\r", b"Hints off")
+        terminal.fresh()
+        terminal.send(b"\x1b[57442;5:1u")
+        terminal.drain(0.4)
+        assert b"Navigation and buffers" not in ESCAPE.sub(b"", terminal.output)
+        terminal.send(b"\x1b[57442;1:3u")
+        terminal.action(b"\x1b[58;5uhints on\r", b"Hints on")
+        terminal.action(b"\x1bOS", b"Select NORMAL")
+        assert b"\x1b[38;2;151;171;181mSelect NORMAL" in terminal.output
+        assert b"\x1b[2 q" in terminal.output
+        terminal.action(b"g", b"First non-whitespace")
+        # Actual menu order is by the shortcut, independent of descriptions.
+        visible = ESCAPE.sub(b"", terminal.output)
+        positions = [visible.rfind(name) for name in (
+            b"Document end", b"Document start", b"Line start", b"Line end",
+            b"Next buffer", b"Previous buffer", b"First non-whitespace")]
+        assert all(p >= 0 for p in positions) and positions == sorted(positions), positions
+        terminal.action(b"\x1b", b"Select NORMAL")
+        terminal.action(b"i", b"Select INSERT")
+        assert b"\x1b[38;2;166;182;154mSelect INSERT" in terminal.output
+        assert b"\x1b[6 q" in terminal.output
+        # Release does not type twice; extended shifted letter types correctly.
+        terminal.action(b"\x1b[97:65;2u\x1b[97:65;2:3u", b"Aalpha beta gamma")
+        terminal.action(b"\x1b[27u", b"Select NORMAL")
+        terminal.action(b"\x1bOS", b"Vim NORMAL")
+        assert b"\x1b[2 q" in terminal.output
+        terminal.action(b"i", b"Vim INSERT")
+        assert b"\x1b[6 q" in terminal.output
+        terminal.action(b"\x1b[27u", b"Vim NORMAL")
+        terminal.action(b":qa\r", b"Unsaved edits")
+        terminal.fresh()
+        terminal.send(b"y")
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("keyboard_and_presentation: extended/legacy decoding, left/right Ctrl press/release, quick chords, direct F1 shortcuts, F2 absent, both Save As encodings, three colon encodings, hints toggle, sorted g popup, RGB tab/section/mode colors, cursor shapes and cleanup OK")
+
+
+
+def buffer_commands_and_numpad(binary, directory):
+    first = directory / "commands-a.txt"
+    second = directory / "commands-b.txt"
+    third = directory / "commands-c.txt"
+    target = directory / "commands-new.txt"
+    first.write_bytes(b"abc\r\nsecond word\r\nthird\r\n")
+    second.write_text("other\n")
+    third.write_text("third-file\n")
+    terminal = Terminal(binary, [first, second], (28, 100))
+    try:
+        terminal.expect(b"Classic | Ln 1")
+        # Keypad navigation is normalized to the corresponding main key.
+        terminal.action(b"\x1b[57420u", b"Classic | Ln 2")
+        terminal.action(b"\x1b[57423u", b"byte 1")
+        terminal.action(b"\x1b[57424u", b"byte 12")
+        terminal.action(b"\x1b[57419u", b"Classic | Ln 1")
+        terminal.action(b"\x1b[57405u", b"abc6")
+        terminal.action(b"\x1a", b"1 abc")
+        terminal.action(b"\x1bOS", b"Select NORMAL")
+        terminal.action(b"gg", b"Select NORMAL | Ln 1")
+        terminal.action(b"\x1b[57401uxd", b"1 third")
+        terminal.action(b"u", b"1 abc")
+        terminal.action(b"\x1bOS", b"Vim NORMAL")
+        terminal.action(b"gg$", b"byte 3")
+        terminal.action(b"a!\x1b", b"abc!")
+        terminal.action(b"l", b"byte 4")  # cannot cross CRLF
+        terminal.action(b"0h", b"byte 1")
+        terminal.action(b"X", b"1 abc!")
+        terminal.action(b"2dw", b"1 ")  # next line remains intact
+        terminal.action(b":w\r", b"Saved")
+        assert first.read_bytes() == b"\r\nsecond word\r\nthird\r\n"
+        terminal.action(b"G", b"Ln 3 / 4")
+        # Last visible line (not the empty line after final LF).
+        terminal.action(b"gg", b"Ln 1")
+        terminal.action(b":o " + os.fsencode(third) + b"\r", b"third-file")
+        terminal.action(b":o " + os.fsencode(first) + b"\r", b"second word")
+        terminal.action(b":new\r", b"[New file]")
+        terminal.action(b"iNEW\x1b", b"1 NEW")
+        terminal.action(b":w " + os.fsencode(target) + b"\r", b"Saved")
+        assert target.read_text() == "NEW"
+        terminal.action(b":q\r", b"third-file")
+        # close only one dirty buffer; other buffers stay available.
+        terminal.action(b"ggiZ\x1b", b"Zthird-file")
+        terminal.action(b":q\r", b"Unsaved edits")
+        terminal.action(b"\x1b", b"Vim NORMAL")
+        terminal.action(b":q\r", b"Unsaved edits")
+        terminal.action(b"y", b"other")
+        terminal.action(b":profile classic\r", b"Classic | Ln")
+        terminal.fresh()
+        terminal.send(b"\x11")
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("buffer_commands_and_numpad: actual keypad arrows/Home/End/number/count, line-local Vim movement/append/delete, G, open/reuse/new/direct Save As/close/cancel/discard/profile command OK")
+
+
 def main():
     binary = Path(sys.argv[1] if len(sys.argv)>1 else "target/release/edutor").resolve()
     with tempfile.TemporaryDirectory(prefix="edutor-terminal-test-",
@@ -476,6 +639,8 @@ def main():
         os.environ["EDUTOR_CACHE_DIR"] = str(cache)
         normal_edit(binary, directory)
         profiles_and_buffers(binary, directory)
+        keyboard_and_presentation(binary, directory)
+        buffer_commands_and_numpad(binary, directory)
         dirty_buffers(binary, directory)
         new_file(binary, directory)
         external_changes(binary, directory)

@@ -29,6 +29,7 @@ cargo fmt --check
 cargo check
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo test every_advertised_binding_reaches_its_operation_without_collisions -- --nocapture
 ```
 
 ## Release build
@@ -49,8 +50,10 @@ The program also accepts one file or no files (empty document).
 F4 cycles profiles; F1 opens centered help for the current profile.
 Classic Ctrl+Q or modal `:qa` exits, with an independent Save/Discard/Cancel
 decision for each dirty buffer.
-Ctrl+S saves the current path; Ctrl+Shift+S (when reported by terminal) or
-temporary F2 opens Save As. Existing targets require confirmation when
+In Classic, Ctrl+S saves the current path and Ctrl+Shift+S opens Save As
+(when reported by the terminal). F3 opens the legacy fallback palette,
+where `saveas` is available. The final file picker is pending.
+Existing targets require confirmation when
 distinct from the current file. Normal save streams an immutable revision
 to a private same-directory sibling, syncs file data and publishes it using
 rename or a no-clobber hard link. A normal overwrite refuses a changed,
@@ -83,8 +86,11 @@ python3 tests/terminal_smoke.py target/release/edutor 30000000
 
 The Python standard-library test drives an actual pseudo-terminal (PTY),
 checks visible terminal output and RGB theme codes, grouped help/filter,
-F4 switching, two startup buffers, independent histories and dirty-buffer
-exit decisions, ordinary save and Save As, terminal restoration, external in-place updates/rename/deletion, dirty
+F4 switching, keyboard enhancement request/reset, Kitty-format press/release
+and alternate shifted-key bytes, legacy keys, direct Ctrl commands from F1,
+modifier hints and sorted continuations, numeric keypad events, cursor styles,
+two startup buffers, independent histories and dirty-buffer exit decisions,
+ordinary save and Save As, terminal restoration, external changes, dirty
 conflicts and overwrite confirmation including a changed confirmed target.
 Normal interactive and large-file scenarios start with two buffers. The
 empty-file and real Git/IPython invocation tests intentionally exercise the
@@ -95,7 +101,7 @@ under the working directory; `EDUTOR_TEST_DIR` can select an existing
 disk-backed directory. Allow at least 9.6 GB free for 30 million rows (second save needs a temporary sibling),
 plus build files. PTY timings include process startup for the first view
 and polling; they are not physical screen refresh measurements. See
-[examples/terminal_results_008.txt](examples/terminal_results_008.txt).
+[examples/terminal_results_009.txt](examples/terminal_results_009.txt).
 
 ## Production text storage benchmark
 

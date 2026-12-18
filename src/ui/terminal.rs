@@ -1,9 +1,15 @@
 //! Single portable terminal adapter. Drop restores all modes on normal
 //! return, errors and unwinding; no terminal codes in the editor core.
-use super::layout::{Row, Size, fit};
+use super::{
+    input::Mode,
+    layout::{Row, Size, fit},
+};
 use crossterm::{
-    cursor::{Hide, MoveTo, Show},
-    event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
+    cursor::{Hide, MoveTo, SetCursorStyle, Show},
+    event::{
+        DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+        EnableFocusChange, EnableMouseCapture,
+    },
     execute, queue,
     style::{Print, ResetColor, SetBackgroundColor, SetForegroundColor},
     terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
@@ -17,6 +23,7 @@ use super::theme::*;
 pub(crate) struct Screen {
     pub tabs: Vec<Tab>,
     pub status: String,
+    pub mode_span: Option<(std::ops::Range<usize>, Mode)>,
     pub gutter: usize,
     pub rows: Vec<Row>,
     pub overlay: Option<Vec<String>>,
@@ -40,6 +47,8 @@ pub(super) fn overlay_capacity(size: Size) -> usize {
 
 pub(crate) struct Terminal {
     out: BufWriter<Stdout>,
+    #[cfg(unix)]
+    keyboard_pushed: bool,
 }
 
 impl Terminal {
@@ -54,14 +63,36 @@ impl Terminal {
         // are cleaned up as well.
         let mut guard = Self {
             out: BufWriter::new(io::stdout()),
+            #[cfg(unix)]
+            keyboard_pushed: false,
         };
         execute!(
             guard.out,
             EnterAlternateScreen,
             EnableMouseCapture,
             EnableBracketedPaste,
+            EnableFocusChange,
             Hide
         )?;
+        // Request extended events without a blocking capability query.
+        // Compatible terminals push their keyboard mode; legacy terminals
+        // ignore the private CSI sequence. Pop it when leaving the editor.
+        #[cfg(unix)]
+        {
+            use crossterm::event::{
+                KeyboardEnhancementFlags as Flags, PushKeyboardEnhancementFlags,
+            };
+            execute!(
+                guard.out,
+                PushKeyboardEnhancementFlags(
+                    Flags::DISAMBIGUATE_ESCAPE_CODES
+                        | Flags::REPORT_EVENT_TYPES
+                        | Flags::REPORT_ALTERNATE_KEYS
+                        | Flags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+                )
+            )?;
+            guard.keyboard_pushed = true;
+        }
         Ok(guard)
     }
 
@@ -91,9 +122,8 @@ impl Terminal {
             if tab.active {
                 queue!(
                     out,
-                    SetForegroundColor(ACCENT),
+                    SetForegroundColor(ACTIVE_FILENAME),
                     Print("›"),
-                    SetForegroundColor(FILENAME),
                     Print(&tab.text[1..])
                 )?;
             } else {
@@ -207,7 +237,7 @@ impl Terminal {
                 queue!(
                     out,
                     SetForegroundColor(if i == 0 || line.starts_with('[') && line.ends_with(']') {
-                        ACCENT
+                        SECTION
                     } else {
                         WIDGET_TEXT
                     }),
@@ -235,15 +265,42 @@ impl Terminal {
                 MoveTo(0, (size.height - 1) as u16),
                 SetBackgroundColor(BAR),
                 SetForegroundColor(TEXT),
-                Clear(ClearType::UntilNewLine),
-                Print(fit(&screen.status, size.width.saturating_sub(1)))
+                Clear(ClearType::UntilNewLine)
             )?;
+            let mut remaining = size.width.saturating_sub(1);
+            let mode_color = |mode: Mode| match mode {
+                Mode::Normal => NORMAL_MODE,
+                Mode::Insert => INSERT_MODE,
+                Mode::Visual => VISUAL_MODE,
+            };
+            let mut part = |value: &str, color| -> io::Result<()> {
+                let text = fit(value, remaining);
+                remaining = remaining.saturating_sub(UnicodeWidthStr::width(text.as_str()));
+                queue!(out, SetForegroundColor(color), Print(text))
+            };
+            if let Some((span, mode)) = &screen.mode_span
+                && let (Some(before), Some(label), Some(after)) = (
+                    screen.status.get(..span.start),
+                    screen.status.get(span.clone()),
+                    screen.status.get(span.end..),
+                )
+            {
+                part(before, TEXT)?;
+                part(label, mode_color(*mode))?;
+                part(after, TEXT)?;
+            } else {
+                part(&screen.status, TEXT)?;
+            }
         }
         if !screen.suppress_cursor
             && screen.overlay.is_none()
             && let Some((x, y)) = cursor
         {
-            queue!(out, MoveTo(x, y), Show)?;
+            let style = match screen.mode_span.as_ref().map(|(_, mode)| mode) {
+                Some(Mode::Normal | Mode::Visual) => SetCursorStyle::SteadyBlock,
+                _ => SetCursorStyle::SteadyBar,
+            };
+            queue!(out, style, MoveTo(x, y), Show)?;
         }
         queue!(out, ResetColor)?;
         out.flush()
@@ -252,11 +309,17 @@ impl Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        if self.keyboard_pushed {
+            let _ = execute!(self.out, crossterm::event::PopKeyboardEnhancementFlags);
+        }
         let _ = execute!(
             self.out,
+            SetCursorStyle::DefaultUserShape,
             ResetColor,
             Show,
             DisableBracketedPaste,
+            DisableFocusChange,
             DisableMouseCapture,
             LeaveAlternateScreen
         );

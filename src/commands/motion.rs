@@ -51,14 +51,25 @@ fn class(g: &mut Graphemes<'_>, at: ByteOffset, kind: WordKind) -> Result<Option
 
 /// First grapheme of the next run. Whitespace belongs to the range between
 /// word starts, but the next word's first grapheme is never selected by w.
-fn next_word(g: &mut Graphemes<'_>, mut at: ByteOffset, kind: WordKind) -> Result<ByteOffset> {
-    if let Some(initial) = class(g, at, kind)? {
+fn next_word(g: &mut Graphemes<'_>, at: ByteOffset, kind: WordKind) -> Result<ByteOffset> {
+    next_word_until(g, at, kind, ByteOffset::new(u64::MAX))
+}
+
+fn next_word_until(
+    g: &mut Graphemes<'_>,
+    mut at: ByteOffset,
+    kind: WordKind,
+    limit: ByteOffset,
+) -> Result<ByteOffset> {
+    if at < limit
+        && let Some(initial) = class(g, at, kind)?
+    {
         if initial != Class::Space {
-            while class(g, at, kind)? == Some(initial) {
+            while at < limit && class(g, at, kind)? == Some(initial) {
                 at = g.next(at)?;
             }
         }
-        while class(g, at, kind)? == Some(Class::Space) {
+        while at < limit && class(g, at, kind)? == Some(Class::Space) {
             at = g.next(at)?;
         }
     }
@@ -161,7 +172,48 @@ pub(super) fn target(
     let line = || text.line_of(head);
     let result = match motion {
         Motion::Character(direction) => g.advance(head, direction, count)?,
-        Motion::Line(direction) => {
+        Motion::LineCharacter {
+            direction,
+            allow_end,
+        } => {
+            let line = line()?;
+            let start = text.line_start(line)?;
+            let end = line_content_end(text, line)?;
+            let limit = if allow_end || start == end {
+                end
+            } else {
+                g.prev(end)?
+            };
+            // Clamp the origin as well as the target; never cross LF/CRLF.
+            let mut at = head.clamp(start, end);
+            for _ in 0..count {
+                match direction {
+                    Direction::Forward if at < limit => at = g.next(at)?,
+                    Direction::Backward if at > start => at = g.prev(at)?,
+                    _ => break,
+                }
+            }
+            at.clamp(start, limit)
+        }
+        Motion::LineLast => {
+            let line = line()?;
+            let start = text.line_start(line)?;
+            let end = line_content_end(text, line)?;
+            if start == end { end } else { g.prev(end)? }
+        }
+        Motion::WordOnLine => {
+            let end = line_content_end(text, line()?)?;
+            let mut at = head.min(end);
+            for _ in 0..count {
+                let next = next_word_until(g, at, WordKind::Word, end)?;
+                if next == at {
+                    break;
+                }
+                at = next;
+            }
+            at
+        }
+        Motion::Line(direction) | Motion::LineCaret(direction) => {
             let line = line()?;
             let start = text.line_start(line)?;
             let end = line_content_end(text, line)?;
@@ -177,14 +229,13 @@ pub(super) fn target(
                 Direction::Backward => line.get().saturating_sub(u64::from(count)),
             };
             let next = LineIndex::new(next);
-            return Ok(Some((
-                g.at_column(
-                    text.line_start(next)?,
-                    line_content_end(text, next)?,
-                    column,
-                )?,
-                Some(column),
-            )));
+            let start = text.line_start(next)?;
+            let end = line_content_end(text, next)?;
+            let mut target = g.at_column(start, end, column)?;
+            if matches!(motion, Motion::LineCaret(_)) && target == end && start != end {
+                target = g.prev(end)?;
+            }
+            return Ok(Some((target, Some(column))));
         }
         Motion::LineStart => text.line_start(line()?)?,
         Motion::LineEnd => line_content_end(text, line()?)?,
@@ -199,6 +250,15 @@ pub(super) fn target(
         }
         Motion::DocumentStart => offset(0),
         Motion::DocumentEnd => offset(text.byte_len()),
+        Motion::LastLineStart => {
+            let mut last = LineIndex::new(text.line_count() - 1);
+            // A final LF terminates the prior row; it does not add a visible
+            // occupied line for a character-position navigation command.
+            if last.get() > 0 && text.line_start(last)? == offset(text.byte_len()) {
+                last = LineIndex::new(last.get() - 1);
+            }
+            text.line_start(last)?
+        }
         Motion::GoToLine(number) => {
             text.line_start(LineIndex::new(number.min(text.line_count() - 1)))?
         }

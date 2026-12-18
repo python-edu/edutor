@@ -7,8 +7,8 @@ Rust. It is the authoritative functional and non-functional specification, not a
 description of an existing implementation.
 
 The project is named **Edutor**. Its executable and repository name use the
-lowercase form `edutor` (Windows: `edutor.exe`). `Helix2` is a working name
-for the custom modal interaction profile.
+lowercase form `edutor` (Windows: `edutor.exe`). `Select` is the proposed short name (formerly Helix2)
+for the custom selection-first modal interaction profile.
 
 Requirements describe the intended behavior. Proposed defaults and outstanding
 key bindings are identified explicitly. Do not write specialized functionality
@@ -324,7 +324,7 @@ not a later add-on.
 | Profile | Purpose |
 |---|---|
 | Classic | Non-modal editing with familiar Windows/editor-style shortcuts |
-| Helix2 | Custom, optimized selection-first modal editing inspired by Helix, without compatibility constraints |
+| Select | Custom, optimized selection-first modal editing inspired by Helix, without compatibility constraints |
 | Vim | Familiar Vim-style modal operations, operator/motion conventions and visual selection |
 
 All three expose the same functionality. A profile is a technical way to invoke
@@ -332,8 +332,12 @@ the shared operations, not a different editor or a different feature set.
 Implement a practical subset of Vim conventions, not Vimscript or every Vim
 feature. Do not offer a separate original Helix profile.
 
-F4 cycles through Helix2, Vim, Classic and back; preserve documents, views,
+F4 cycles through Select, Vim, Classic and back; preserve documents, views,
 positions, selections, history and clipboards. Display the profile and mode.
+In modal profiles, use distinct restrained palette-matched status colors for
+Normal, Insert and Visual (if supported), and a steady block cursor for Normal
+versus a steady vertical bar for Insert. Use the same bar in Classic. Restore
+the terminal's configured cursor style when leaving Edutor.
 First-launch profile is Classic (proposed default from the discussion); persist
 profile preference in TOML. F1 opens help; `F1 Help` is always visible on the
 bottom bar and clickable.
@@ -361,7 +365,8 @@ bottom bar and clickable.
 - Provide a key-event diagnostic tool to show received key and modifier events.
 - Classic: when a terminal supports standalone modifier events, holding Ctrl
   displays relevant shortcuts after the hints delay; release dismisses them.
-  Quickly executing a shortcut must not require waiting for a hint.
+  Quickly executing a shortcut must not require waiting for a hint. Ctrl+g
+  and Ctrl+k are continuations/subgroups, not replacements for the Ctrl menu.
 - For chord prefixes such as Ctrl+k, allow a following key without needing to
   release Ctrl where unambiguous. Recognizing that as the same chord is not
   adding another command.
@@ -393,12 +398,16 @@ canonical entry.
 - F1 help shows the five groups and their subgroups. The menu and all
   submenus show the full shortcut beside each command (if assigned), and
   execute the selected command. No forced menu traversal for direct bindings.
-- Command palette opens with `:` in Helix2 and Vim, and preferably Ctrl+:
+  In Classic, a recognized Ctrl shortcut executes through the normal dispatcher
+  directly from open F1 help (without a preceding Esc); unmodified character
+  input continues to filter help.
+- Command palette opens with `:` in Select and Vim, and preferably Ctrl+:
   in Classic, with terminal-portable access required. It lists/filter all
   commands with descriptions and current bindings.
 - A prefix hint displays only available continuations, grouped consistently
   using the same functional taxonomy. Same layout and behavior for every
-  profile; only relevant bindings change.
+  profile; only relevant bindings change. Within a prefix popup, order entries
+  alphabetically by the displayed shortcut, not the command description.
 - Show contextual hints after a prefix automatically; default delay 250 ms.
   Accept the next key immediately even before the hints render. Nested
   prefixes update the list, Esc dismisses or goes back appropriately.
@@ -419,7 +428,7 @@ not supplementary external documentation.
   Tutorial entry in F1 Help. No network connection, external program or
   manually downloaded file is required.
 - Provide the same carefully structured learning objectives for Classic,
-  Helix2 and Vim. Instructions and shown shortcuts must match the selected
+  Select and Vim. Instructions and shown shortcuts must match the selected
   profile and effective keymap; reuse the command catalog rather than
   maintaining three independent descriptions of commands. Respect customized
   bindings using a clear menu instruction if no binding exists.
@@ -459,7 +468,7 @@ and hands-on tests. The initial implementation should reuse the existing
 document, command, metadata and view infrastructure instead of introducing
 an elaborate lesson engine.
 
-## 5.4 Helix2 semantics (normative)
+## 5.4 Select semantics (normative)
 
 NORMAL supports both pure movement and movement combined with selection.
 Do not require a separate SELECT-mode prefix for normal selection-producing
@@ -530,7 +539,7 @@ proposals conflicted, keep the operation available and defer the binding rather
 than duplicate a shortcut. Formalize the final context-sensitive keymap in
 TOML before implementation and generate the complete table from it.
 
-| Operation | Classic | Helix2 | Vim |
+| Operation | Classic | Select | Vim |
 |---|---|---|---|
 | Movement by character/line | Arrow keys | h/j/k/l | h/j/k/l |
 | Beginning/end line | Home/End * | gh/gl (with selection) | 0/$ |
@@ -664,7 +673,7 @@ Text objects available via shared inside/around operations:
 - argument, function/method, class and code block when language analysis permits;
 - CSV field and Markdown section when semantic structure is available.
 
-Helix2 default grammar of object commands: miw/maw, miW/maW, mi(/ma(,
+Select default grammar of object commands: miw/maw, miW/maW, mi(/ma(,
 mi[/ma[, mi{/ma{, mi"/ma", mi'/ma', backtick equivalents, mip/map,
 mit/mat, mia/maa (argument), mif/maf, mic/mac, mib/mab. Opening and closing
 bracket keys can identify the same object. Match nesting and support expansion
@@ -734,12 +743,12 @@ Use two clipboards and a common history; **no named registers**.
 
 | Operation | Internal clipboard | System clipboard |
 |---|---|---|
-| Explicit copy (Classic Ctrl+c, Helix2/Vim y) | Updated | Updated |
+| Explicit copy (Classic Ctrl+c, Select/Vim y) | Updated | Updated |
 | Explicit cut (Classic Ctrl+x) | Updated | Updated |
-| Delete/change (Helix2/Vim d/D/c; ordinary Delete) | Updated | Unchanged |
+| Delete/change (Select/Vim d/D/c; ordinary Delete) | Updated | Unchanged |
 | Copy outside editor | Unchanged | Updated by OS |
-| Internal paste (Helix2 p/P) | Read | — |
-| System paste (Classic Ctrl+v, Helix2 Space p/P) | — | Read |
+| Internal paste (Select p/P) | Read | — |
+| System paste (Classic Ctrl+v, Select Space p/P) | — | Read |
 
 Deletion must not destroy the last external clipboard content. For example:
 copy row A in editor, copy text B in browser, delete five rows C. Internal paste
@@ -1008,7 +1017,7 @@ not finally required. Do not delay the picker in order to implement a tree.
 
 ## 10.3 Saving and closing
 
-Colon commands (Helix2 canonical spellings; same operations available via
+Colon commands (Select canonical spellings; same operations available via
 Classic palette and Vim conventions):
 
 | Invocation | Behavior |
@@ -1049,7 +1058,7 @@ split closing must leave a usable editor or follow explicit quit semantics.
   independent scroll and selections, cyclic split navigation.
 - `:close` closes current view; `:only` removes all other splits while
   retaining all open documents as ordinary buffers, including their unsaved
-  edits. `:vs` and `:hs` create splits in Helix2.
+  edits. `:vs` and `:hs` create splits in Select.
 - Keyboard and mouse create/select/resize/close views. Auto-balance split
   dimensions on creation by default.
 - No restoration of previous editor sessions on application start. Open
@@ -1079,7 +1088,7 @@ engine: search, create selections and perform ordinary common change/edit.
   Enter accepts and closes input, retaining highlighting. n/N navigate cyclically
   and select corresponding match in active document. s selects all matches
   for editing in matching scope; without prior query it can prompt then select.
-- Example Helix2 replacement: / query Enter, s, c, replacement text, Esc.
+- Example Select replacement: / query Enter, s, c, replacement text, Esc.
   Replace one chosen match with n/N then c. Classic Ctrl+h is a convenience
   frontend for the same search/selection/edit flow, not a separate text engine.
 - Esc in search input cancels and restores prior state. Outside input,
@@ -1382,7 +1391,7 @@ separate built-in Markdown browser view.
 - Navigate headings/sections and select section including its content.
 - Open links as appropriate documents or external URLs, not a Markdown
   rendering system. Do so by explicit action.
-- `align` / Helix2 & recognizes a Markdown table around cursor and aligns its
+- `align` / Select & recognizes a Markdown table around cursor and aligns its
   columns and Markdown header delimiter row automatically with one action.
   For regular multiple-selections align corresponding starts; for an ordinary
   selected block allow specified separator-based alignment.
@@ -1585,11 +1594,16 @@ the licenses of third-party resources remain applicable.
 
 # 20. Development workflow, testing and quality
 
+**Release quality has priority over feature count and development speed.**
+A smaller, reliable checkpoint is preferable to a larger one with unreliable
+behavior. The user evaluates ergonomics and actual usefulness, not routine
+functional correctness on behalf of the development process.
+
 ## 20.1 Ownership and working process
 
 User maintains the authoritative local Git repository and connected public
-GitHub repository (using gh as desired), named `edutor`; the owner and remote
-URL are not yet established.
+GitHub repository (using gh as desired), named `edutor`:
+`https://github.com/python-edu/edutor`.
 
 Initial rapid development loop:
 1. Agree on a small next implementation scope from this specification.
@@ -1610,7 +1624,43 @@ full multi-platform builds, tests and packaging. Continue local verification
 of changes; CI complements, not replaces, local testing. User controls
 commits/pushes. Release checked packages via GitHub when appropriate.
 
-## 20.2 Testing policy
+## 20.2 Testing policy and release gate (mandatory)
+
+- Q01. Highest practical quality of architecture, code, algorithms, data
+  integrity, responsiveness and interactions takes precedence over delivering
+  additional features. Keep the implementation minimal, readable, documented
+  and modular. Avoid shortcuts, hidden workarounds and duplicated logic.
+- Q02. Distinguish specification, internal implementation, tested functionality
+  and released user-visible functionality. Expose a feature only after its
+  supported behavior passes its acceptance and regression tests. Incomplete
+  implementations may remain internal; do not advertise or activate them as
+  working commands. Withhold premature behavior from keymaps, help and palettes
+  until correct rather than ship a misleading partial implementation.
+- Q03. Test at three levels: shared operation semantics and edge cases, profile
+  bindings and collisions, and end-to-end execution of the actual release
+  binary (including real terminal-protocol input, visible UI state, cursor
+  and mode changes, and saved file bytes). Check supported shortcuts against
+  the actual binding catalog; merely testing a function is not sufficient.
+- Q04. Every reported defect must gain a reproducible regression test before
+  delivery, including negative cases when relevant. Exercise both supported
+  extended and legacy keyboard encodings, press/repeat/release, and
+  modifier/prefix combinations. Test multiple buffers from launch by default;
+  keep separate entry-point tests for single-file and empty documents.
+- Q05. A release must pass formatting, compile checks, strict Clippy, unit and
+  integration tests, the relevant end-to-end regression suite and release
+  build. Run large-file regressions after changes that can affect responsiveness
+  or data integrity. Verify the actual packaged source and binary, not just
+  the working tree. A failure blocks delivery until resolved or the affected
+  feature is explicitly withdrawn. Never weaken a valid test to conceal a bug.
+- Q06. State the tested OS, terminal/protocol, supported subset and remaining
+  limitations accurately. A PTY sending Kitty protocol bytes verifies decoding
+  and behavior but does not prove a specific graphical terminal, OS, keyboard
+  layout or key interception works. Where input cannot reach the application,
+  provide a reliable alternative through the palette/menu; do not claim that
+  inaccessible physical keys work. Keep platform validation explicitly open.
+- Q07. User reviews real usage and ergonomics; routine correctness checks are
+  the developer's responsibility. Continue improving test coverage and test
+  quality before expanding the released feature set.
 
 Use standard Rust tooling: cargo fmt, cargo check, cargo clippy, cargo test.
 Unit tests separate from UI where possible, integration tests for shared
@@ -1622,7 +1672,7 @@ Important acceptance cases:
 - text storage edits, boundaries, LF/CRLF, Unicode graphemes/width and tab;
 - repeat x/X and count selection over lines, empty line, last line; w/b/e
   and W/B/E boundaries; no extra next-word character;
-- pure h/j/k/l vs selection-producing Helix2 commands, Esc/i/a/c/d/D semantics;
+- pure h/j/k/l vs selection-producing Select commands, Esc/i/a/c/d/D semantics;
 - multi-cursor, rectangular selections, mouse coordinate mapping, overlap,
   one undo for multi-edit and search/c/replace;
 - numpad counts, Ctrl+prefix choices, Kitty detection, legacy fallback and
@@ -1692,7 +1742,7 @@ small and testable:
    positions, transactions and essential tests. Prototype on large file inputs
    early so storage/layout design remains viable.
 2. TUI foundation and normalized input, single-document editing, independent
-   selection model, Classic and Helix2 core behavior; validate Vim semantics
+   selection model, Classic and Select core behavior; validate Vim semantics
    against same shared operations.
 3. Document lifecycle, safe I/O, monitor, undo, views/buffers/splits and picker.
 4. Shared lists, command catalog, generated hints/help and config editing.
@@ -1755,3 +1805,18 @@ implemented through the shared mechanisms whenever possible.
 - From the first multi-buffer milestone, perform ordinary interactive and
   large-file tests with at least two open buffers. Test the single-file and
   empty-start entry points separately, especially when called by Git/IPython.
+
+---
+
+## Clarifications after interactive checkpoint 0.0.8
+
+- Active buffer name uses Flow Edu's muted olive-gray foreground #A9AA92;
+  inactive names retain #95839B. No bold or extra background highlighting.
+- Help section headings should be distinct but subdued, in a muted
+  olive-gray, initially #A1A38B; do not reuse warning yellow.
+- Save As has one canonical Classic shortcut Ctrl+Shift+S; remove F2.
+  Ctrl+: opens the Classic palette where the terminal can report it; a
+  clearly documented portable palette access remains available. Do not
+  pretend that a terminal can distinguish a combination it never sends.
+- The full file picker remains a requirement. A temporary text path input
+  must not be presented as the final browsable picker.

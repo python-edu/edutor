@@ -18,4 +18,10 @@ pub(super) const FILENAME: Color = rgb(0x95839B);
 pub(super) const WIDGET: Color = rgb(0x282D35);
 pub(super) const BORDER: Color = rgb(0x49515F);
 pub(super) const WIDGET_TEXT: Color = rgb(0xAAB3C0);
-pub(super) const ACCENT: Color = rgb(0xE5C07B);
+// Flow Edu tab_active foreground; the inactive label stays muted violet.
+pub(super) const ACTIVE_FILENAME: Color = rgb(0xA9AA92);
+// Muted olive, not the warning-yellow accent.
+pub(super) const SECTION: Color = rgb(0xA1A38B);
+pub(super) const NORMAL_MODE: Color = rgb(0x97ABB5);
+pub(super) const INSERT_MODE: Color = rgb(0xA6B69A);
+pub(super) const VISUAL_MODE: Color = rgb(0xB29FB8);
