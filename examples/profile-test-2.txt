@@ -1,0 +1,11 @@
+Edutor — second buffer
+
+Each open buffer has its own cursor and editing history.
+
+Python-like text for testing:
+    measurements = [12.5, 15.75, 17.25]
+    total = sum(measurements)
+
+Unicode: Zażółć gęślą jaźń — α β γ — café
+
+Change the profile with F4 and switch the active buffer.

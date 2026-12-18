@@ -4,26 +4,29 @@ use std::{path::PathBuf, process::ExitCode};
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let path = match args.as_slice() {
-        [] => None,
+    let paths = match args.as_slice() {
         [argument] if argument == "--version" => {
             println!("Edutor {}", edutor::VERSION);
             return ExitCode::SUCCESS;
         }
         [argument] if argument == "--help" || argument == "-h" => {
-            println!("Usage: edutor [FILE | --version | --help]");
-            println!("Open a file or start a new document. F1 Help, Ctrl+Q Quit.");
-            println!("Preview: Ctrl+S saves, Ctrl+Shift+S (or temporary F2) saves as.");
+            println!("Usage: edutor [FILE ... | --version | --help]");
+            println!("Open one or more files, or a new document. F1 Help, F4 profile, F3 palette.");
             return ExitCode::SUCCESS;
         }
-        [argument] if !argument.to_string_lossy().starts_with('-') => Some(PathBuf::from(argument)),
-        [separator, argument] if separator == "--" => Some(PathBuf::from(argument)),
+        [separator, rest @ ..] if separator == "--" => rest.iter().map(PathBuf::from).collect(),
+        args if args
+            .iter()
+            .all(|arg| !arg.to_string_lossy().starts_with('-')) =>
+        {
+            args.iter().map(PathBuf::from).collect()
+        }
         _ => {
             eprintln!("Unknown arguments. Run edutor --help.");
             return ExitCode::FAILURE;
         }
     };
-    match ui::run(path) {
+    match ui::run(paths) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Edutor: {error}");

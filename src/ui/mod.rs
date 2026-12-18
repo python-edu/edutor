@@ -1,24 +1,27 @@
-//! First interactive terminal frontend. One provisional Classic keymap,
-//! independent cell layout, and asynchronous opening/handoff.
+//! Buffer-local state and file lifecycle. Editor coordination, profile input,
+//! help, theme and terminal drawing are separate modules.
+mod editor;
 mod file_io;
+mod help;
+mod theme;
+pub(crate) use editor::run;
 mod input;
 mod layout;
 mod opening;
 mod terminal;
 
 use crossterm::event::{
-    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
-    MouseEventKind,
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use edutor::{
     commands::{self, Command},
-    document::{Selection, SelectionSet},
+    document::{DocumentId, Selection, SelectionSet, ViewId},
     text::{ByteOffset, ByteRange, LineIndex, SourceStamp, TextBuffer},
 };
 use file_io::{Saved, Target, Watch};
-use input::Action;
+use input::{Input, Profile};
 use layout::Size;
-use opening::{OpeningView, Ready, VIEW_ID};
+use opening::{OpeningView, Ready};
 use std::{
     collections::VecDeque,
     fs::{self, OpenOptions},
@@ -29,7 +32,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use terminal::{Screen, Terminal};
+use terminal::Screen;
 
 const MAX_DEFERRED_ACTIONS: usize = 4096;
 const MAX_DEFERRED_BYTES: usize = 8 * 1024 * 1024;
@@ -63,7 +66,7 @@ enum Prompt {
     Recovery(String),
 }
 
-struct App {
+struct Buffer {
     state: Option<State>,
     path: Option<PathBuf>,
     size: Size,
@@ -85,14 +88,14 @@ struct App {
     running: bool,
 }
 
-impl App {
-    fn new(path: Option<PathBuf>, size: Size) -> layout::Result<Self> {
+impl Buffer {
+    fn new(path: Option<PathBuf>, size: Size, id: DocumentId) -> layout::Result<Self> {
         let path = path.map(std::path::absolute).transpose()?;
         let state = match &path {
             Some(path) if !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) => {
-                State::Opening(Box::new(OpeningView::start(path.clone())?))
+                State::Opening(Box::new(OpeningView::start(path.clone(), id)?))
             }
-            _ => State::Ready(Box::new(Ready::empty())),
+            _ => State::Ready(Box::new(Ready::empty(id))),
         };
         Ok(Self {
             state: Some(state),
@@ -129,6 +132,31 @@ impl App {
             }
     }
 
+    fn name(&self) -> String {
+        self.path.as_ref().map_or_else(
+            || "[New file]".into(),
+            |path| {
+                path.file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            },
+        )
+    }
+    fn needs_decision(&self) -> bool {
+        self.dirty() || self.orphaned
+    }
+    fn busy(&self) -> bool {
+        matches!(self.state(), State::Handoff(_)) || self.export.is_some() || self.save.is_some()
+    }
+    fn idle(&self) -> bool {
+        matches!(self.state(), State::Ready(_))
+            && self.export.is_none()
+            && self.save.is_none()
+            && self.watch.is_none()
+            && (self.deferred.is_empty() || self.deferred_failed)
+    }
+
     fn defer(&mut self, action: Deferred) {
         let bytes = action.bytes();
         if self.deferred.len() >= MAX_DEFERRED_ACTIONS
@@ -154,7 +182,7 @@ impl App {
         commands::execute(
             &mut ready.document,
             version,
-            VIEW_ID,
+            ViewId(version.document.0),
             &mut ready.view.cursors,
             command,
         )?;
@@ -325,11 +353,15 @@ impl App {
         Ok(changed)
     }
 
-    fn screen(&self, previous: &mut Screen) -> layout::Result<()> {
+    fn screen(&self, previous: &mut Screen, input: &Input) -> layout::Result<()> {
         let (rows, gutter, status) = match self.state() {
             State::Opening(opening) => {
                 let (rows, gutter) = opening.rows(self.size)?;
-                (Some(rows), gutter, opening.status())
+                (
+                    Some(rows),
+                    gutter,
+                    format!("{} | {}", input.status(), opening.status()),
+                )
             }
             State::Ready(ready) => {
                 let text = ready.document.text();
@@ -338,7 +370,8 @@ impl App {
                     Some(ready.view.rows(text, self.size, Some(0))?),
                     self.size.gutter(text.line_count()),
                     format!(
-                        "Classic | Ln {} / {} | byte {}",
+                        "{} | Ln {} / {} | byte {}",
+                        input.status(),
                         pos.line.get() + 1,
                         text.line_count(),
                         pos.byte_column + 1
@@ -348,25 +381,13 @@ impl App {
             State::Handoff(_) => (
                 None,
                 previous.gutter,
-                "Preparing final document…".to_owned(),
+                format!("{} | Preparing final document…", input.status()),
             ),
         };
         if let Some(rows) = rows {
             previous.rows = rows;
         }
         previous.gutter = gutter.min(self.size.width.saturating_sub(1));
-        let name = self.path.as_ref().map_or_else(
-            || "[New file]".to_owned(),
-            |path| {
-                path.file_name()
-                    .unwrap_or(path.as_os_str())
-                    .to_string_lossy()
-                    .into_owned()
-            },
-        );
-        let mark = if self.dirty() { " *" } else { "" };
-        let name = layout::fit(&name, self.size.width.saturating_sub(mark.len() + 2));
-        previous.title = format!(" {name}{mark}");
         let extra = if self.save.is_some() {
             "Saving…".to_owned()
         } else if self.export.is_some() {
@@ -384,7 +405,9 @@ impl App {
             format!(" F1 Help | {extra} | {status}")
         };
         previous.overlay = match &self.prompt {
-            Some(Prompt::Help { query, top }) => Some(help_lines(query, *top, self.size)),
+            Some(Prompt::Help { query, top }) => {
+                Some(help::lines(query, *top, input.profile, self.size))
+            }
             Some(Prompt::Quit) => Some(vec![
                 if self.orphaned {
                     "File removed; only local text remains".into()
@@ -503,8 +526,11 @@ impl App {
     }
 
     fn start_save(&mut self, target: Target) -> layout::Result<()> {
-        if self.save.is_some() {
-            return Err("Save already running".into());
+        if self.save.is_some() || self.export.is_some() {
+            return Err("Background save or export already running".into());
+        }
+        if !self.deferred.is_empty() {
+            return Err("Wait for queued edits to finish, then save".into());
         }
         let State::Ready(ready) = self.state.as_mut().unwrap() else {
             return Err("Wait for the document to finish opening".into());
@@ -652,7 +678,7 @@ impl App {
         Ok(())
     }
 
-    fn prompt_key(&mut self, key: KeyEvent) -> layout::Result<bool> {
+    fn prompt_key(&mut self, key: KeyEvent, profile: Profile) -> layout::Result<bool> {
         if key.kind == KeyEventKind::Release {
             return Ok(true);
         }
@@ -663,13 +689,13 @@ impl App {
             Prompt::Help { query, top } => match key.code {
                 KeyCode::F(1) | KeyCode::Esc => self.prompt = None,
                 KeyCode::Up => *top = top.saturating_sub(1),
-                KeyCode::Down => *top = (*top + 1).min(help_max_top(query, self.size)),
+                KeyCode::Down => *top = (*top + 1).min(help::max_top(query, profile, self.size)),
                 KeyCode::PageUp => {
                     *top = top.saturating_sub(terminal::overlay_capacity(self.size).max(1))
                 }
                 KeyCode::PageDown => {
                     *top = (*top + terminal::overlay_capacity(self.size))
-                        .min(help_max_top(query, self.size))
+                        .min(help::max_top(query, profile, self.size))
                 }
                 KeyCode::Backspace => {
                     query.pop();
@@ -746,13 +772,18 @@ impl App {
         Ok(true)
     }
 
-    fn mouse(&mut self, event: MouseEvent, screen: &Screen) -> layout::Result<()> {
+    fn mouse(
+        &mut self,
+        event: MouseEvent,
+        screen: &Screen,
+        profile: Profile,
+    ) -> layout::Result<()> {
         if let Some(prompt) = &mut self.prompt {
             if let Prompt::Help { query, top } = prompt {
                 match event.kind {
                     MouseEventKind::ScrollUp => *top = top.saturating_sub(3),
                     MouseEventKind::ScrollDown => {
-                        *top = (*top + 3).min(help_max_top(query, self.size))
+                        *top = (*top + 3).min(help::max_top(query, profile, self.size))
                     }
                     _ => {}
                 }
@@ -808,7 +839,7 @@ impl App {
         Ok(())
     }
 
-    fn event(&mut self, event: Event, screen: &Screen) -> layout::Result<()> {
+    fn event(&mut self, event: Event, screen: &Screen, input: &Input) -> layout::Result<()> {
         match event {
             Event::Resize(width, height) => {
                 self.size = Size {
@@ -820,22 +851,7 @@ impl App {
                 }
             }
             Event::Key(key) => {
-                if self.prompt_key(key)? {
-                    return Ok(());
-                }
-                match input::key(key, self.size.rows(), self.newline) {
-                    Some(Action::Command(command)) => self.command(command)?,
-                    Some(Action::Quit) => self.quit(),
-                    Some(Action::Help) => {
-                        self.prompt = Some(Prompt::Help {
-                            query: String::new(),
-                            top: 0,
-                        })
-                    }
-                    Some(Action::Save) => self.request_save(false)?,
-                    Some(Action::SaveAs) => self.request_save(true)?,
-                    None => {}
-                }
+                self.prompt_key(key, input.profile)?;
             }
             Event::Paste(text) => match &mut self.prompt {
                 Some(Prompt::SaveAs(path) | Prompt::Recovery(path)) => {
@@ -843,12 +859,12 @@ impl App {
                 }
                 Some(_) => {}
                 None => {
-                    if let Action::Command(command) = input::paste(text) {
-                        self.command(command)?;
+                    if input.profile == Profile::Classic || input.mode == input::Mode::Insert {
+                        self.command(Command::InsertText { text, group: None })?;
                     }
                 }
             },
-            Event::Mouse(mouse) => self.mouse(mouse, screen)?,
+            Event::Mouse(mouse) => self.mouse(mouse, screen, input.profile)?,
             _ => {}
         }
         Ok(())
@@ -876,50 +892,6 @@ impl App {
             let _ = export.recv();
         }
     }
-}
-
-const HELP: &[&str] = &[
-    "Arrows, Home/End, PgUp/PgDn  Move",
-    "Ctrl+Left/Right  Word; Ctrl+Home/End  Document",
-    "Shift+movement / mouse drag  Select",
-    "Ctrl+A  Select all; Esc  Deselect",
-    "Type / Enter / Tab / Backspace / Delete  Edit",
-    "Ctrl+Z / Ctrl+Y  Undo / Redo",
-    "Mouse wheel  Scroll; left click  Move caret",
-    "Ctrl+S  Save",
-    "Ctrl+Shift+S / F2 (temporary)  Save As",
-    "Ctrl+Q  Quit",
-];
-
-fn help_matches(query: &str) -> Vec<&'static str> {
-    let query = query.to_lowercase();
-    HELP.iter()
-        .copied()
-        .filter(|line| line.to_lowercase().contains(&query))
-        .collect()
-}
-fn help_max_top(query: &str, size: Size) -> usize {
-    help_matches(query)
-        .len()
-        .saturating_sub(terminal::overlay_capacity(size).saturating_sub(2).max(1))
-}
-fn help_lines(query: &str, top: usize, size: Size) -> Vec<String> {
-    let matches = help_matches(query);
-    let capacity = terminal::overlay_capacity(size).saturating_sub(2).max(1);
-    let top = top.min(help_max_top(query, size));
-    let mut lines = vec![format!("Edutor — Classic (preview) | Search: {query}")];
-    lines.extend(
-        matches
-            .iter()
-            .skip(top)
-            .take(capacity)
-            .map(|line| (*line).to_owned()),
-    );
-    if matches.is_empty() {
-        lines.push("No matching commands".into());
-    }
-    lines.push("Type to filter   ↑↓ Scroll   Esc Close".into());
-    lines
 }
 
 fn reload_ready(
@@ -1033,73 +1005,4 @@ fn append_deferred(output: &mut Vec<u8>, deferred: &VecDeque<Deferred>) -> std::
         }
     }
     Ok(())
-}
-
-pub(crate) fn run(path: Option<PathBuf>) -> layout::Result<()> {
-    let mut terminal = Terminal::enter()?;
-    let mut app = App::new(path, Terminal::size()?)?;
-    let mut screen = Screen::default();
-    let result: layout::Result<()> = (|| {
-        let mut redraw = true;
-        while app.running {
-            redraw |= app.tick()?;
-            if !app.running {
-                break;
-            }
-            if redraw {
-                if let Err(error) = app.screen(&mut screen) {
-                    screen.rows.clear();
-                    screen.status = format!("F1 Help | View unavailable: {error}");
-                    screen.suppress_cursor = true;
-                }
-                terminal.draw(&screen, app.size)?;
-                redraw = false;
-            }
-            let timeout = if matches!(app.state(), State::Ready(_))
-                && app.export.is_none()
-                && app.save.is_none()
-                && app.watch.is_none()
-                && (app.deferred.is_empty() || app.deferred_failed)
-            {
-                Duration::from_millis(100)
-            } else {
-                Duration::from_millis(5)
-            };
-            if event::poll(timeout)? {
-                for index in 0..128 {
-                    if index != 0 && !event::poll(Duration::from_millis(1))? {
-                        break;
-                    }
-                    let event = event::read()?;
-                    if redraw
-                        && matches!(
-                            event,
-                            Event::Mouse(MouseEvent {
-                                kind: MouseEventKind::Down(_) | MouseEventKind::Drag(_),
-                                ..
-                            })
-                        )
-                    {
-                        if let Err(error) = app.screen(&mut screen) {
-                            screen.rows.clear();
-                            screen.status = format!("F1 Help | View unavailable: {error}");
-                        }
-                        terminal.draw(&screen, app.size)?;
-                    }
-                    if let Err(error) = app.event(event, &screen) {
-                        app.message = error.to_string();
-                    }
-                    redraw = true;
-                    if !app.running {
-                        break;
-                    }
-                }
-            }
-        }
-        Ok(())
-    })();
-    // In particular, never remain in raw mode while waiting for disk workers.
-    drop(terminal);
-    app.shutdown();
-    result
 }

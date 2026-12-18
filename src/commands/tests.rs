@@ -539,3 +539,27 @@ fn select_all_replaces_multiple_selections_without_mutating_text() {
     assert_eq!(doc.undo_depth(), 0);
     assert!(!doc.is_modified());
 }
+
+#[test]
+fn shared_operator_and_line_change_are_atomic() {
+    let source = "alpha βeta\r\nsecond\r\nthird";
+    let (mut doc, mut cursors) = setup(source, vec![caret(0)], 0);
+    run(
+        &mut doc,
+        &mut cursors,
+        Command::DeleteMotion {
+            motion: Motion::Word {
+                kind: WordKind::Word,
+                direction: Direction::Forward,
+            },
+            count: 1,
+        },
+    );
+    assert_eq!(contents(&doc), "βeta\r\nsecond\r\nthird");
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    assert_eq!(contents(&doc), source);
+    run(&mut doc, &mut cursors, Command::ChangeLines { count: 2 });
+    assert_eq!(contents(&doc), "\r\nthird");
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    assert_eq!(contents(&doc), source);
+}

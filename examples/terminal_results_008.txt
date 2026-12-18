@@ -1,0 +1,9 @@
+normal_edit: keyboard, selection, Undo/Redo, mouse, CRLF, F1, resize, overlay/filter, Save As, ordinary save, quit, TTY restore OK
+profiles_and_buffers: two startup buffers, F4, grouped prefix/help, Helix2 and Vim edits, independent history, palette save, duplicate target guard, inactive reload, mouse tab and quit OK
+dirty_buffers: all modified buffers prompted, Cancel retains both, selective Save/Discard OK
+new_file: empty launch, bracketed UTF-8 paste, Save As, clean exit OK
+external_changes: in-place reload, rename, delete, reappear, dirty conflict, checked overwrite, rebind OK
+caller_git: real git commit with Edutor, saved message OK
+caller_ipython: real %ed -x, same Classic behavior and literal Tab OK
+large_preview: rows=30000000 first_view_ms=14.166 preview_before_ready=True burst_1000_ms=10.810 ready_cursor_ms=3542.697 full_ready_and_terminal_restore=true
+large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_during_save_and_full_byte_match=true

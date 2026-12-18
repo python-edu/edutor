@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.8
+
+- First shared key-sequence dispatcher for Classic, Helix2 and Vim; F4 cycles
+  profiles without replacing document state. Grouped searchable help aligns
+  shortcut and description columns; delayed prefix hints can be disabled.
+- Multiple buffers with their own document/view identity, cursor, selection,
+  history and background file lifecycle; startup accepts multiple filenames.
+  Tab labels, mouse switching, command palette, close and guarded quit-all.
+- Built-in Edu Dark UI palette using the user-approved Flow Edu color values
+  (independent rendering implementation). No syntax highlighting yet.
+- Shared atomic operator and line-change commands, first Vim visual selection.
+- New PTY scenarios exercise two documents, profile switching, independent
+  edits, inactive external reload, and cancel/save/discard during quit-all.
+- No new third-party dependencies. Profiles, picker and configuration are
+  still incomplete; F2/F3 and some chords are provisional.
+
 ## 0.0.7
 
 - Ordinary background Save and Save As with exact saved-revision tracking,

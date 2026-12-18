@@ -1,0 +1,12 @@
+Edutor — first buffer
+
+alpha beta gamma delta
+red green blue
+one two three four five
+
+001  12.50  201
+002  15.75  202
+003  17.25  203
+
+Use this document to test movement, selection, deletion,
+undo and switching buffers. You can safely edit this example.

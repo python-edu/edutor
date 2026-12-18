@@ -38,9 +38,17 @@ cargo build --release
 ./target/release/edutor --version
 ```
 
-The first interactive preview requires a terminal. Run
-`./target/release/edutor [FILE]`, or omit the filename for an empty document.
-F1 opens centered help; Ctrl+Q exits (Save/Discard/Cancel for dirty text).
+Run the interactive editor in a terminal. Test at least two open files from
+the start:
+
+```bash
+./target/release/edutor examples/profile-test-1.txt examples/profile-test-2.txt
+```
+
+The program also accepts one file or no files (empty document).
+F4 cycles profiles; F1 opens centered help for the current profile.
+Classic Ctrl+Q or modal `:qa` exits, with an independent Save/Discard/Cancel
+decision for each dirty buffer.
 Ctrl+S saves the current path; Ctrl+Shift+S (when reported by terminal) or
 temporary F2 opens Save As. Existing targets require confirmation when
 distinct from the current file. Normal save streams an immutable revision
@@ -74,17 +82,20 @@ python3 tests/terminal_smoke.py target/release/edutor 30000000
 ```
 
 The Python standard-library test drives an actual pseudo-terminal (PTY),
-checks visible terminal output, centered help/filter, ordinary save and Save
-As, terminal restoration, external in-place updates/rename/deletion, dirty
+checks visible terminal output and RGB theme codes, grouped help/filter,
+F4 switching, two startup buffers, independent histories and dirty-buffer
+exit decisions, ordinary save and Save As, terminal restoration, external in-place updates/rename/deletion, dirty
 conflicts and overwrite confirmation including a changed confirmed target.
-When installed, Git and IPython are exercised as actual caller processes.
+Normal interactive and large-file scenarios start with two buffers. The
+empty-file and real Git/IPython invocation tests intentionally exercise the
+single-document entry points.
 Optional large-file tests check first viewport, the 1,000-arrow burst,
 early edits, edits during background save, and full output byte equality. Large fixtures and cache are isolated in a temporary directory
 under the working directory; `EDUTOR_TEST_DIR` can select an existing
 disk-backed directory. Allow at least 9.6 GB free for 30 million rows (second save needs a temporary sibling),
 plus build files. PTY timings include process startup for the first view
 and polling; they are not physical screen refresh measurements. See
-[examples/terminal_results_007.txt](examples/terminal_results_007.txt).
+[examples/terminal_results_008.txt](examples/terminal_results_008.txt).
 
 ## Production text storage benchmark
 

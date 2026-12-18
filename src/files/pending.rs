@@ -219,6 +219,8 @@ impl EarlyEdits {
                 | Command::Redo { .. }
                 | Command::SelectAll
                 | Command::DeleteLines { .. }
+                | Command::DeleteMotion { .. }
+                | Command::ChangeLines { .. }
                 | Command::Move {
                     motion: Motion::DocumentStart | Motion::DocumentEnd | Motion::GoToLine(_),
                     ..

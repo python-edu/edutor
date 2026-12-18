@@ -111,10 +111,14 @@ def normal_edit(binary, directory):
     original = "alpha βeta\r\nsecond line\r\nthird line\r\n".encode()
     source.write_bytes(original)
     target = directory / "edited.txt"
-    terminal = Terminal(binary, [source])
+    companion = directory / "companion.txt"
+    companion.write_text("secondary buffer text\n")
+    terminal = Terminal(binary, [source, companion])
     try:
         terminal.expect(b"Classic | Ln 1")
         terminal.expect("alpha βeta".encode())
+        terminal.expect(b"companion.txt")
+        assert b"\x1b[48;2;32;36;43m" in terminal.output, "Edu Dark background missing"
         terminal.action(b"\x1b[F", b"byte 12")
         terminal.action(b"XYZ", "alpha βetaXYZ".encode())
         terminal.action(b"\x7f", "alpha βetaXY".encode())
@@ -126,14 +130,14 @@ def normal_edit(binary, directory):
         # 1-based x=4 after gutter (three cells), 1-based y=3.
         terminal.action(b"\x1b[<0;4;3M\x1b[<0;4;3m+", b"+second line")
         terminal.action(b"\r", b"second line")
-        terminal.action(b"\x1bOP", b"Classic (preview)")
+        terminal.action(b"\x1bOP", b"Classic | Help")
         # Background document must still be rendered while help is visible.
         assert "alpha βetaX!".encode() in ESCAPE.sub(b"", terminal.output)
         terminal.action(b"redo", b"Search: redo")
-        terminal.expect(b"Undo / Redo")
+        terminal.expect(b"Ctrl+y")
         terminal.action(b"\x1b", b"Classic | Ln")
         # Click the visible status-bar help label (1-based terminal row 24).
-        terminal.action(b"\x1b[<0;4;24M\x1b[<0;4;24m", b"Classic (preview)")
+        terminal.action(b"\x1b[<0;4;24M\x1b[<0;4;24m", b"Classic | Help")
         terminal.action(b"\x1b", b"Classic | Ln")
         terminal.fresh()
         terminal.resize(12, 42)
@@ -201,7 +205,7 @@ def large_preview(binary, directory, rows):
             file.write(block)
         file.write(row * (rows % 100_000))
     start = time.monotonic()
-    terminal = Terminal(binary, [source], (24, 100))
+    terminal = Terminal(binary, [source, directory / "companion.txt"], (24, 100))
     try:
         terminal.expect(row[:40])
         first_view_ms = (time.monotonic()-start)*1000
@@ -230,7 +234,7 @@ def large_preview(binary, directory, rows):
 def large_early_edit(binary, directory, rows):
     source = directory / "large.csv"
     target = directory / "large-edited.csv"
-    terminal = Terminal(binary, [source], (24, 100))
+    terminal = Terminal(binary, [source, directory / "companion.txt"], (24, 100))
     try:
         terminal.expect(b"00000000,123456")
         terminal.send(b"E")
@@ -277,7 +281,7 @@ def external_changes(binary, directory):
     path.write_text("first line\nsecond line\n")
     target = directory / "recovered.txt"
     target.write_text("distinct target\n")
-    terminal = Terminal(binary, [path], (24, 100))
+    terminal = Terminal(binary, [path, directory / "companion.txt"], (24, 100))
     try:
         terminal.expect(b"Classic | Ln 1")
         terminal.action(b"\x1b[B", b"Classic | Ln 2")
@@ -380,6 +384,89 @@ def callers(binary, directory):
         print("caller_ipython: SKIPPED (IPython unavailable)")
 
 
+
+def profiles_and_buffers(binary, directory):
+    first = directory / "profile-a.txt"
+    second = directory / "profile-b.txt"
+    first.write_text("alpha beta gamma\nsecond row\nthird row\n")
+    second.write_text("one two three\nlast row\n")
+    terminal = Terminal(binary, [first, second], (28, 100))
+    try:
+        terminal.expect(b"Classic | Ln 1")
+        terminal.expect(b"profile-b.txt")
+        terminal.action(b"\x1bOS", b"Helix2 NORMAL")
+        terminal.action(b"g", b"First non-whitespace")
+        terminal.action(b"\x1b", b"Helix2 NORMAL")
+        terminal.action(b"\x1bOP", b"Helix2 | Help")
+        terminal.action(b"Undo", b"Search: Undo")
+        terminal.expect(b"Undo")
+        terminal.action(b"\x1b", b"Helix2 NORMAL")
+        terminal.action(b"xd", b"1 second row")
+        terminal.action(b"u", b"1 alpha beta gamma")
+        terminal.action(b"\x1b", b"Helix2 NORMAL")
+        terminal.action(b"ggiH\x1b", b"Halpha beta gamma")
+        terminal.action(b"gn", b"one two three")
+        terminal.action(b"\x1bOS", b"Vim NORMAL")
+        terminal.action(b"dd", b"1 last row")
+        terminal.action(b"u", b"1 one two three")
+        terminal.action(b"dw", b"1 two three")
+        terminal.action(b"u", b"1 one two three")
+        terminal.action(b"vld", b"1 e two three")
+        terminal.action(b":w\r", b"Saved")
+        assert second.read_text() == "e two three\nlast row\n"
+        terminal.action(b":bp\r", b"Halpha beta gamma")
+        terminal.action(b"\x1bOS", b"Classic | Ln")
+        terminal.action(b"\x1a", b"1 alpha beta gamma")
+        terminal.action(b"\x19", b"1 Halpha beta gamma")
+        # Save As cannot overwrite a file open in the second buffer.
+        terminal.action(b"\x1bOR", b"Command: :")
+        terminal.action(b"w " + os.fsencode(second) + b"\r", b"Target already open")
+        terminal.action(b"\x13", b"Saved")
+        assert first.read_text() == "Halpha beta gamma\nsecond row\nthird row\n"
+        # Watch the inactive file, then switch to it by clicking its tab.
+        terminal.fresh()
+        second.write_text("external buffer\nlast row\n")
+        terminal.drain(1)
+        terminal.action(b"\x1b[<0;24;1M\x1b[<0;24;1m", b"external buffer")
+        terminal.action(b"\x07p", b"Halpha beta gamma")
+        terminal.fresh()
+        terminal.send(b"\x11")
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("profiles_and_buffers: two startup buffers, F4, grouped prefix/help, Helix2 and Vim edits, independent history, palette save, duplicate target guard, inactive reload, mouse tab and quit OK")
+
+
+def dirty_buffers(binary, directory):
+    first = directory / "dirty-a.txt"
+    second = directory / "dirty-b.txt"
+    first.write_text("first\n")
+    second.write_text("second\n")
+    terminal = Terminal(binary, [first, second], (24, 100))
+    try:
+        terminal.expect(b"Classic | Ln 1")
+        terminal.action(b"A", b"Afirst")
+        terminal.action(b"\x07n", b"second")
+        terminal.action(b"B", b"Bsecond")
+        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.action(b"y", b"Afirst")
+        terminal.action(b"\x1b", b"Classic | Ln")
+        terminal.action(b"\x07n", b"Bsecond")
+        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.action(b"s", b"Afirst")
+        terminal.expect(b"Unsaved edits")
+        terminal.fresh()
+        terminal.send(b"y")
+        terminal.close()
+        assert first.read_text() == "first\n"
+        assert second.read_text() == "Bsecond\n"
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("dirty_buffers: all modified buffers prompted, Cancel retains both, selective Save/Discard OK")
+
+
 def main():
     binary = Path(sys.argv[1] if len(sys.argv)>1 else "target/release/edutor").resolve()
     with tempfile.TemporaryDirectory(prefix="edutor-terminal-test-",
@@ -388,6 +475,8 @@ def main():
         cache = directory / "snapshots"
         os.environ["EDUTOR_CACHE_DIR"] = str(cache)
         normal_edit(binary, directory)
+        profiles_and_buffers(binary, directory)
+        dirty_buffers(binary, directory)
         new_file(binary, directory)
         external_changes(binary, directory)
         callers(binary, directory)

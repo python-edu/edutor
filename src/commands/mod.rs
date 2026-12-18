@@ -33,6 +33,8 @@ pub enum SelectionBehavior {
     FromHead,
     /// Retain the old anchor and move the active endpoint.
     Extend,
+    /// An inclusive character selection represented by half-open endpoints.
+    Inclusive,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +84,13 @@ pub enum Command {
         group: Option<UndoGroup>,
     },
     DeleteToLineEnd,
+    DeleteMotion {
+        motion: Motion,
+        count: u32,
+    },
+    ChangeLines {
+        count: u32,
+    },
     DeleteLines {
         count: u32,
     },
@@ -170,6 +179,8 @@ impl Command {
                 ..
             } => "edit.text.delete_backward",
             Self::DeleteToLineEnd => "edit.text.delete_to_line_end",
+            Self::DeleteMotion { .. } => "edit.text.delete_motion",
+            Self::ChangeLines { .. } => "edit.lines.change",
             Self::DeleteLines { .. } => "edit.lines.delete",
             Self::Undo { .. } => "edit.history.undo",
             Self::Redo { .. } => "edit.history.redo",
@@ -182,6 +193,8 @@ impl Command {
             | Self::SelectLines { count: 0, .. }
             | Self::Delete { count: 0, .. }
             | Self::DeleteLines { count: 0 }
+            | Self::DeleteMotion { count: 0, .. }
+            | Self::ChangeLines { count: 0 }
             | Self::Undo { count: 0 }
             | Self::Redo { count: 0 } => Err(CommandError::ZeroCount),
             _ => Ok(()),
@@ -319,7 +332,11 @@ pub fn execute(
             }
             combined
         }
-        Command::Delete { .. } | Command::DeleteToLineEnd | Command::DeleteLines { .. } => {
+        Command::Delete { .. }
+        | Command::DeleteToLineEnd
+        | Command::DeleteLines { .. }
+        | Command::DeleteMotion { .. }
+        | Command::ChangeLines { .. } => {
             let text = doc.text();
             let mut g = Graphemes::new(text)?;
             let mut ranges = Vec::new();
@@ -339,6 +356,32 @@ pub fn execute(
                         Selection::new(start, start.max(end))
                     }
                     Command::DeleteLines { count } => motion::delete_lines(text, selection, count)?,
+                    Command::DeleteMotion { motion, count } => {
+                        let head = selection.head;
+                        let end = motion::target(text, &mut g, head, motion, count, None)?
+                            .map_or(head, |(at, _)| at);
+                        Selection::new(head, end)
+                    }
+                    Command::ChangeLines { count } => {
+                        let selected = motion::select_lines(
+                            text,
+                            selection,
+                            Direction::Forward,
+                            count,
+                            false,
+                        )?;
+                        let range = selected.range();
+                        let mut last = text.line_of(range.end())?.get();
+                        if !range.is_empty()
+                            && range.end() == text.line_start(crate::text::LineIndex::new(last))?
+                        {
+                            last -= 1;
+                        }
+                        Selection::new(
+                            range.start(),
+                            motion::line_content_end(text, crate::text::LineIndex::new(last))?,
+                        )
+                    }
                     _ => unreachable!(),
                 };
                 ranges.push(next);
@@ -377,10 +420,20 @@ pub fn execute(
             let primary = cursors.selections.primary_index();
             for (index, &selection) in cursors.selections.as_slice().iter().enumerate() {
                 let preferred = cursors.preferred.get(index).copied().flatten();
+                let (visual_anchor, visual_head) =
+                    if behavior == SelectionBehavior::Inclusive && !selection.is_caret() {
+                        if selection.is_backward() {
+                            (g.prev(selection.anchor)?, selection.head)
+                        } else {
+                            (selection.anchor, g.prev(selection.head)?)
+                        }
+                    } else {
+                        (selection.anchor, selection.head)
+                    };
                 let (next, column) = match motion::target(
                     doc.text(),
                     &mut g,
-                    selection.head,
+                    visual_head,
                     motion,
                     count,
                     preferred,
@@ -390,6 +443,12 @@ pub fn execute(
                             SelectionBehavior::Move => Selection::caret(target),
                             SelectionBehavior::FromHead => Selection::new(selection.head, target),
                             SelectionBehavior::Extend => Selection::new(selection.anchor, target),
+                            SelectionBehavior::Inclusive if target >= visual_anchor => {
+                                Selection::new(visual_anchor, g.next(target)?)
+                            }
+                            SelectionBehavior::Inclusive => {
+                                Selection::new(g.next(visual_anchor)?, target)
+                            }
                         };
                         (next, column)
                     }

@@ -5,46 +5,17 @@ use crossterm::{
     cursor::{Hide, MoveTo, Show},
     event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
     execute, queue,
-    style::{Color, Print, ResetColor, SetBackgroundColor, SetForegroundColor},
+    style::{Print, ResetColor, SetBackgroundColor, SetForegroundColor},
     terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use std::io::{self, BufWriter, IsTerminal, Stdout, Write};
 use unicode_width::UnicodeWidthStr;
 
-const BACKGROUND: Color = Color::Rgb {
-    r: 28,
-    g: 31,
-    b: 36,
-};
-const CURRENT: Color = Color::Rgb {
-    r: 38,
-    g: 42,
-    b: 49,
-};
-const TEXT: Color = Color::Rgb {
-    r: 214,
-    g: 218,
-    b: 224,
-};
-const MUTED: Color = Color::Rgb {
-    r: 129,
-    g: 140,
-    b: 151,
-};
-const SELECTED: Color = Color::Rgb {
-    r: 55,
-    g: 79,
-    b: 109,
-};
-const BAR: Color = Color::Rgb {
-    r: 44,
-    g: 49,
-    b: 56,
-};
+use super::theme::*;
 
 #[derive(Default)]
 pub(crate) struct Screen {
-    pub title: String,
+    pub tabs: Vec<Tab>,
     pub status: String,
     pub gutter: usize,
     pub rows: Vec<Row>,
@@ -52,8 +23,19 @@ pub(crate) struct Screen {
     pub suppress_cursor: bool,
 }
 
+pub(super) struct Tab {
+    pub index: usize,
+    pub x: usize,
+    pub text: String,
+    pub active: bool,
+}
+impl Tab {
+    pub fn width(&self) -> usize {
+        UnicodeWidthStr::width(self.text.as_str())
+    }
+}
 pub(super) fn overlay_capacity(size: Size) -> usize {
-    size.rows().saturating_sub(2).max(1).min(size.rows())
+    size.rows().saturating_sub(4).max(1).min(size.rows())
 }
 
 pub(crate) struct Terminal {
@@ -66,6 +48,8 @@ impl Terminal {
             return Err(io::Error::other("Edutor needs an interactive terminal"));
         }
         terminal::enable_raw_mode()?;
+        // Edutor owns its theme; caller environment must not silently disable it.
+        crossterm::style::force_color_output(true);
         // Construct guard before fallible setup so partially applied modes
         // are cleaned up as well.
         let mut guard = Self {
@@ -98,11 +82,24 @@ impl Terminal {
             out,
             Hide,
             SetForegroundColor(TEXT),
-            SetBackgroundColor(BAR),
+            SetBackgroundColor(BACKGROUND),
             MoveTo(0, 0),
-            Clear(ClearType::UntilNewLine),
-            Print(fit(&screen.title, size.width.saturating_sub(1)))
+            Clear(ClearType::UntilNewLine)
         )?;
+        for tab in &screen.tabs {
+            queue!(out, MoveTo(tab.x as u16, 0), SetForegroundColor(FILENAME))?;
+            if tab.active {
+                queue!(
+                    out,
+                    SetForegroundColor(ACCENT),
+                    Print("›"),
+                    SetForegroundColor(FILENAME),
+                    Print(&tab.text[1..])
+                )?;
+            } else {
+                queue!(out, Print(&tab.text))?;
+            }
+        }
         let mut cursor = None;
         for i in 0..size.rows() {
             let y = (i + 1) as u16;
@@ -177,23 +174,58 @@ impl Terminal {
                 .map(|line| UnicodeWidthStr::width(line.as_str()))
                 .max()
                 .unwrap_or(1)
-                .saturating_add(4)
+                .saturating_add(6)
                 .min(size.width.saturating_sub(4).max(1));
+            let border = width >= 8 && size.rows() >= 4;
             let height = lines.len().min(overlay_capacity(size));
+            let frame = usize::from(border);
             let x = size.width.saturating_sub(width) / 2;
-            let y = 1 + size.rows().saturating_sub(height) / 2;
-            for (i, line) in lines.iter().take(height).enumerate() {
-                let padding = (width > 4) as usize;
-                let visible = fit(line, width.saturating_sub(2 * padding));
-                let used = UnicodeWidthStr::width(visible.as_str());
+            let y = 1 + size.rows().saturating_sub(height + 2 * frame) / 2;
+            if border {
                 queue!(
                     out,
-                    MoveTo(x as u16, (y + i) as u16),
-                    SetForegroundColor(TEXT),
-                    SetBackgroundColor(BAR),
+                    MoveTo(x as u16, y as u16),
+                    SetBackgroundColor(WIDGET),
+                    SetForegroundColor(BORDER),
+                    Print(format!("┌{}┐", "─".repeat(width - 2)))
+                )?;
+            }
+            for (i, line) in lines.iter().take(height).enumerate() {
+                let padding = if border { 2 } else { 0 };
+                let visible = fit(line, width.saturating_sub(2 * (frame + padding)));
+                let used = UnicodeWidthStr::width(visible.as_str());
+                let rest = width.saturating_sub(2 * frame + padding + used);
+                queue!(
+                    out,
+                    MoveTo(x as u16, (y + frame + i) as u16),
+                    SetBackgroundColor(WIDGET),
+                    SetForegroundColor(BORDER)
+                )?;
+                if border {
+                    queue!(out, Print("│"))?;
+                }
+                queue!(
+                    out,
+                    SetForegroundColor(if i == 0 || line.starts_with('[') && line.ends_with(']') {
+                        ACCENT
+                    } else {
+                        WIDGET_TEXT
+                    }),
                     Print(" ".repeat(padding)),
                     Print(visible),
-                    Print(" ".repeat(width.saturating_sub(padding + used)))
+                    Print(" ".repeat(rest))
+                )?;
+                if border {
+                    queue!(out, SetForegroundColor(BORDER), Print("│"))?;
+                }
+            }
+            if border {
+                queue!(
+                    out,
+                    MoveTo(x as u16, (y + height + 1) as u16),
+                    SetBackgroundColor(WIDGET),
+                    SetForegroundColor(BORDER),
+                    Print(format!("└{}┘", "─".repeat(width - 2)))
                 )?;
             }
         }

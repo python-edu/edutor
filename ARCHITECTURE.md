@@ -1001,3 +1001,45 @@ leave a defective storage layer to later checkpoints.
 Open decisions: final crates and versions, app license/resource audits, precise
 keymap collision resolution, exact Flow Edu diagnostic glyphs, final storage
 backend, platform launch/keyboard support and distribution feasibility.
+
+
+---
+
+## Implemented profile and multi-buffer boundary (0.0.8)
+
+The terminal frontend is decomposed into an editor coordinator, a buffer
+lifecycle and a profile input adapter:
+
+- `src/ui/editor.rs`: owns the active buffer index, stable document IDs,
+  global profile, command palette and explicit close/quit workflow.
+- `src/ui/mod.rs` and `opening.rs`: per-buffer document, view, private
+  snapshot, pending actions, save/reload state. Distinct buffers receive
+  distinct document/view identities. Buffer changes do not replace the text
+  backing or command engine; background opening and watching continue even
+  when a different buffer is active.
+- `src/ui/input.rs`: one binding catalog and sequence state machine, with
+  profile-specific key sequences resolved into shared commands. Modal state
+  resets to Normal when changing profile or active buffer; actual document
+  selections, cursor coordinates and history remain per buffer. The command
+  engine receives shared motion/selection/transaction parameters; it does not
+  import the profiles. Operator deletions and line changes are atomic.
+- `src/ui/help.rs`: searchable, scrollable grouped help and aligned prefix
+  hints. The implemented binding catalog is the source of the shortcut rows;
+  command-palette aliases and temporary keys also appear in help. Unknown
+  feature entries are not advertised as implemented. Prefix hints are delayed
+  250 ms and toggled for the current runtime.
+- `src/ui/theme.rs`: built-in Edu Dark UI roles; the color values come from
+  the user's own Flow Edu palette (`src/tui/science_theme.json`, commit
+  6ff7a9a), not from its code. Crossterm color output is explicitly enabled
+  so a caller's NO_COLOR does not silently override the chosen theme.
+  Syntax roles and TOML-configurable theme definitions are future work.
+- `src/ui/terminal.rs`: portable cell painting, top buffer strip, status
+  bar and centered framed overlay. Layout and shared command logic stay
+  separate from terminal colors.
+
+A quit-all decision does not remove any buffer before the last dirty-buffer
+decision is accepted; cancelling leaves all open documents (already saved
+documents remain saved). Save As to a name already open in another buffer
+is rejected, including known canonical and Unix inode aliases. One
+viewport per buffer is implemented; splits and a full buffer/file picker
+are not implemented yet.

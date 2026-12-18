@@ -282,10 +282,48 @@ old history, and coarse metadata checks cannot guarantee protection from
 arbitrary concurrent writers in every filesystem race. See ARCHITECTURE.md.
 No Windows/macOS runtime tests. No new dependencies.
 
+## Version 0.0.8 verification
+
+Base GitHub commit: cfbf755009b951a08faa0ebbf5e92a509cc25f0f.
+
+- First usable subset of Classic, Helix2 and Vim with F4 cycle, shared command
+  engine, grouped aligned F1 help, and delayed prefix hints. F3 is a temporary
+  terminal-portable palette key; F2 is a temporary Save As fallback.
+- Multiple actual open buffers from the command line, per-buffer state and
+  independent Undo/Redo, external reload while inactive, dirty indicators,
+  title-strip mouse switching and guarded close/quit-all.
+- Edu Dark UI colors based on the user's existing Flow Edu palette; explicit
+  color output takes precedence over caller NO_COLOR. No syntax coloring yet.
+- Linux x86_64 Rust 1.100.1: fmt, check, strict Clippy, release build and 73
+  Rust tests (64 library, 6 UI, 3 CLI). Real PTY tests passed with two startup
+  buffers, independent edit history, profile cycle, aligned/help filtering,
+  save-as target protection, multiple dirty documents and Cancel, and actual
+  Git and IPython callers. Single-file/empty launch remain separately tested.
+- The 1M- and 30M-row PTY tests passed with the large file and a second small
+  file open. The 30M-row / 2.37 GB fixture produced its first viewport after
+  14.166 ms and row 1001 after a 1000-arrow burst in 10.810 ms. The prepared
+  cursor was observed after 3542.697 ms from the burst. Early edits, Undo/
+  Redo, edits during asynchronous save and full-byte saved equality passed.
+  Timings include process startup or test polling as applicable; cache state
+  was uncontrolled. See [30M results](examples/terminal_results_008.txt)
+  and [1M results](examples/terminal_results_008_1m.txt).
+- Centered help layout inspected from real PTY output at 42×12, 80×24 and
+  100×28 cells; ordinary rows align, narrower layouts wrap/scroll.
+
+Limitations: Classic is still provisional and does not have the full
+selection-first shortcut parity; Helix2 and Vim have their initial motion,
+selection, edit and history subset rather than all final behaviors. Vim uses
+the shared half-open caret model: end-of-line/word motions, find endpoints,
+visual line reversal and some operators are not yet fully Vim-compatible.
+No clipboard history, search, syntax, dictionaries, splits, complete picker,
+TOML settings or persistent theme/profile selection yet. Save As is still a
+typed path rather than a browsable file picker. Some key combinations depend
+on the terminal protocol; numpad and Windows/macOS have not been tested.
+No new dependencies.
+
 ## Next checkpoint
 
-Implement shared command catalog and key-sequence dispatch for Classic,
-Helix2 and Vim; generate grouped help and build the reusable picker/overlay
-components. Add configuration precedence and caller-invariance regression
-coverage as actual settings become available.
+Complete the common picker and palette interaction, add TOML-backed settings
+and themes, then audit initial profile mappings against the requirements.
+Keep checking all profiles, two-buffer behavior and caller invariance.
 Resource licensing and the final project license remain open decisions.

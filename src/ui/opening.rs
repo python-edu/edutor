@@ -47,9 +47,6 @@ pub(super) fn cache_directory() -> io::Result<PathBuf> {
     Ok(path)
 }
 
-pub(crate) const VIEW_ID: ViewId = ViewId(1);
-pub(crate) const DOC_ID: DocumentId = DocumentId(1);
-
 pub(crate) struct Ready {
     pub document: Document,
     pub view: View,
@@ -57,9 +54,9 @@ pub(crate) struct Ready {
 }
 
 impl Ready {
-    pub fn empty() -> Self {
+    pub fn empty(id: DocumentId) -> Self {
         Self {
-            document: Document::new(DOC_ID, TextBuffer::default(), HistoryLimits::default()),
+            document: Document::new(id, TextBuffer::default(), HistoryLimits::default()),
             view: View::default(),
             source: None,
         }
@@ -72,6 +69,7 @@ struct Region {
 }
 
 pub(crate) struct OpeningView {
+    id: DocumentId,
     task: Opening,
     journal: EarlyEdits,
     frame: Option<Frame>,
@@ -85,10 +83,11 @@ pub(crate) struct OpeningView {
 }
 
 impl OpeningView {
-    pub fn start(source: PathBuf) -> layout::Result<Self> {
+    pub fn start(source: PathBuf, id: DocumentId) -> layout::Result<Self> {
         let task = Opening::start(source, cache_directory()?)?;
         let journal = EarlyEdits::new(&task);
         Ok(Self {
+            id,
             task,
             journal,
             frame: None,
@@ -331,7 +330,7 @@ impl OpeningView {
         let region = self.active.as_mut().expect("activated region");
         match self.journal.execute(
             region.anchor,
-            VIEW_ID,
+            ViewId(self.id.0),
             &mut region.view.cursors,
             command.clone(),
         ) {
@@ -401,7 +400,7 @@ impl OpeningView {
         let prepared = self.prepared.as_ref().ok_or("snapshot not ready")?;
         let document = self
             .journal
-            .adopt(prepared, DOC_ID, HistoryLimits::default())?;
+            .adopt(prepared, self.id, HistoryLimits::default())?;
         let text = document.text();
         let mut view = View::default();
         if let Some(region) = &self.active {

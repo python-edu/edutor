@@ -1740,3 +1740,18 @@ or implementation; do not treat them as silently settled defaults:
 
 Any future change in requirements should be recorded here explicitly, and
 implemented through the shared mechanisms whenever possible.
+
+
+---
+
+## Clarifications after interactive checkpoint 0.0.7
+
+- Help and prefix-hint menus must use readable, consistently aligned shortcut
+  and description columns; group headings are separated visually. Narrow
+  windows may wrap rather than overlap descriptions.
+- Edu Dark should use the already approved Flow Edu color values for the same
+  UI roles, with Edutor's own rendering and future independent TOML theme
+  definition. External caller environment must not silently change the theme.
+- From the first multi-buffer milestone, perform ordinary interactive and
+  large-file tests with at least two open buffers. Test the single-file and
+  empty-start entry points separately, especially when called by Git/IPython.

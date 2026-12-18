@@ -1,0 +1,559 @@
+//! Multi-buffer coordination. Buffers own their document, viewport, pending
+//! opening, save and watch lifecycles; profile and command dispatch are global.
+use super::{
+    Buffer, Prompt, help,
+    input::{Action, Input, Mode, Profile},
+    layout::{self, Size},
+    terminal::{Screen, Tab, Terminal},
+};
+use crossterm::event::{
+    self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use edutor::{commands::Direction, document::DocumentId};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+use unicode_width::UnicodeWidthStr;
+
+enum PendingExit {
+    Close,
+    Quit(VecDeque<usize>),
+}
+
+struct Editor {
+    buffers: Vec<Buffer>,
+    active: usize,
+    next_id: u64,
+    size: Size,
+    input: Input,
+    palette: Option<String>,
+    pending_exit: Option<PendingExit>,
+    cleanup: Vec<thread::JoinHandle<()>>,
+    running: bool,
+    prefix: String,
+    prefix_at: Instant,
+    hint_visible: bool,
+    hints: bool,
+    screen_buffer: usize,
+}
+fn same_path(a: &Path, b: &Path) -> bool {
+    if a == b
+        || std::path::absolute(a)
+            .ok()
+            .zip(std::path::absolute(b).ok())
+            .is_some_and(|(a, b)| a == b)
+        || std::fs::canonicalize(a)
+            .ok()
+            .zip(std::fs::canonicalize(b).ok())
+            .is_some_and(|(a, b)| a == b)
+    {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Some((a, b)) = std::fs::metadata(a).ok().zip(std::fs::metadata(b).ok()) {
+            return a.dev() == b.dev() && a.ino() == b.ino();
+        }
+    }
+    false
+}
+impl Editor {
+    fn new(paths: Vec<PathBuf>, size: Size) -> layout::Result<Self> {
+        let mut editor = Self {
+            buffers: Vec::new(),
+            active: 0,
+            next_id: 1,
+            size,
+            input: Input::default(),
+            palette: None,
+            pending_exit: None,
+            cleanup: Vec::new(),
+            running: true,
+            prefix: String::new(),
+            prefix_at: Instant::now(),
+            hint_visible: false,
+            hints: true,
+            screen_buffer: usize::MAX,
+        };
+        if paths.is_empty() {
+            editor.open(None)?;
+        } else {
+            for path in paths {
+                editor.open(Some(path))?;
+            }
+            editor.active = 0;
+        }
+        Ok(editor)
+    }
+    fn open(&mut self, path: Option<PathBuf>) -> layout::Result<()> {
+        if let Some(path) = &path
+            && let Some(index) = self
+                .buffers
+                .iter()
+                .position(|b| b.path.as_ref().is_some_and(|p| same_path(p, path)))
+        {
+            self.switch(index);
+            return Ok(());
+        }
+        let id = self.next_id;
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or("document identity exhausted")?;
+        self.buffers
+            .push(Buffer::new(path, self.size, DocumentId(id))?);
+        self.switch(self.buffers.len() - 1);
+        Ok(())
+    }
+    fn buffer(&self) -> &Buffer {
+        &self.buffers[self.active]
+    }
+    fn buffer_mut(&mut self) -> &mut Buffer {
+        &mut self.buffers[self.active]
+    }
+    fn switch(&mut self, index: usize) {
+        if index >= self.buffers.len() {
+            return;
+        }
+        self.active = index;
+        self.input.reset_sequence();
+        if self.input.profile != Profile::Classic {
+            self.input.mode = Mode::Normal;
+        }
+        self.screen_buffer = usize::MAX;
+    }
+    fn cycle(&mut self, direction: Direction) {
+        let n = self.buffers.len();
+        self.switch(if direction == Direction::Forward {
+            (self.active + 1) % n
+        } else {
+            (self.active + n - 1) % n
+        });
+    }
+    fn target_available(&self, path: &Path) -> bool {
+        !self
+            .buffers
+            .iter()
+            .enumerate()
+            .any(|(i, b)| i != self.active && b.path.as_ref().is_some_and(|p| same_path(p, path)))
+    }
+    fn begin_exit(&mut self, close: bool) {
+        if close && self.buffers.len() > 1 {
+            if self.buffer().busy() {
+                self.buffer_mut().message =
+                    "Wait for the background operation before closing".into();
+                return;
+            }
+            self.pending_exit = Some(PendingExit::Close);
+            self.buffer_mut().quit();
+            self.advance_exit();
+            return;
+        }
+        if self.buffers.iter().any(Buffer::busy) {
+            self.buffer_mut().message = "Wait for background operations before quitting".into();
+            return;
+        }
+        let mut dirty: VecDeque<_> = (0..self.buffers.len())
+            .map(|n| (self.active + n) % self.buffers.len())
+            .filter(|&i| self.buffers[i].needs_decision())
+            .collect();
+        if let Some(index) = dirty.pop_front() {
+            self.switch(index);
+            self.pending_exit = Some(PendingExit::Quit(dirty));
+            self.buffer_mut().quit();
+        } else {
+            self.running = false;
+        }
+    }
+    fn advance_exit(&mut self) {
+        if self.pending_exit.is_none() {
+            return;
+        }
+        if self.buffer().running {
+            if self.buffer().prompt.is_none() && !self.buffer().quit_after_save {
+                self.pending_exit = None; // Escape or failed Save; retain all buffers
+            }
+            return;
+        }
+        match self.pending_exit.take().unwrap() {
+            PendingExit::Close => {
+                let old = self.buffers.remove(self.active);
+                self.cleanup.push(thread::spawn(move || old.shutdown()));
+                self.switch(self.active.min(self.buffers.len() - 1));
+            }
+            PendingExit::Quit(mut remaining) => {
+                self.buffer_mut().running = true;
+                self.buffer_mut().prompt = None;
+                if let Some(index) = remaining.pop_front() {
+                    self.switch(index);
+                    self.pending_exit = Some(PendingExit::Quit(remaining));
+                    self.buffer_mut().quit();
+                } else {
+                    self.running = false;
+                }
+            }
+        }
+    }
+    fn tick(&mut self) -> layout::Result<bool> {
+        let mut changed = false;
+        for buf in &mut self.buffers {
+            changed |= buf.tick()?;
+        }
+        self.advance_exit();
+        let pending = self.input.pending();
+        if self.prefix != pending {
+            self.prefix = pending;
+            self.prefix_at = Instant::now();
+            self.hint_visible = false;
+            changed = true;
+        }
+        let visible = self.hints
+            && !self.input.continuations().is_empty()
+            && self.prefix_at.elapsed() >= Duration::from_millis(250);
+        if visible != self.hint_visible {
+            self.hint_visible = visible;
+            changed = true;
+        }
+        Ok(changed)
+    }
+    fn tabs(&self) -> Vec<Tab> {
+        let n = self.buffers.len();
+        let available = self.size.width.saturating_sub(1);
+        if available == 0 {
+            return Vec::new();
+        }
+        // Keep the active buffer visible, even when many names overflow.
+        let visible = n.min((available / 8).max(1));
+        let start = self.active.saturating_sub(visible - 1).min(n - visible);
+        let mut tabs = Vec::new();
+        let mut x = 0;
+        for (index, b) in self.buffers.iter().enumerate().skip(start).take(visible) {
+            let limit = (available - x) / (start + visible - index);
+            let mark = if b.dirty() { " *" } else { "" };
+            let name = layout::fit(&b.name(), limit.saturating_sub(3 + mark.len()));
+            let text = layout::fit(&format!(" {name}{mark}  "), limit);
+            if text.is_empty() {
+                break;
+            }
+            let width = UnicodeWidthStr::width(text.as_str());
+            tabs.push(Tab {
+                index,
+                x,
+                text,
+                active: index == self.active,
+            });
+            x += width;
+        }
+        tabs
+    }
+    fn screen(&mut self, screen: &mut Screen) -> layout::Result<()> {
+        if self.screen_buffer != self.active {
+            screen.rows.clear();
+            screen.gutter = 0;
+            self.screen_buffer = self.active;
+        }
+        self.buffer().screen(screen, &self.input)?;
+        screen.tabs = self.tabs();
+        if !self.prefix.is_empty() {
+            screen.status = format!("{} | {}", screen.status, self.prefix);
+        }
+        if let Some(query) = &self.palette {
+            screen.overlay = Some(palette_lines(query, self.size));
+        } else if screen.overlay.is_none() && self.hint_visible {
+            screen.overlay = Some(help::prefix(
+                &self.prefix,
+                self.input.continuations(),
+                self.size,
+            ));
+        }
+        Ok(())
+    }
+    fn dispatch(&mut self, action: Action) -> layout::Result<()> {
+        match action {
+            Action::Commands(cmds) => {
+                for command in cmds {
+                    self.buffer_mut().command(command)?;
+                }
+            }
+            Action::Quit => self.begin_exit(false),
+            Action::Close => self.begin_exit(true),
+            Action::Help => {
+                self.buffer_mut().prompt = Some(Prompt::Help {
+                    query: String::new(),
+                    top: 0,
+                });
+            }
+            Action::Save => self.buffer_mut().request_save(false)?,
+            Action::SaveAs => self.buffer_mut().request_save(true)?,
+            Action::New => self.open(None)?,
+            Action::Buffer(d) => self.cycle(d),
+            Action::Palette => self.palette = Some(String::new()),
+            Action::Notice(msg) => self.buffer_mut().message = msg.into(),
+        }
+        Ok(())
+    }
+    fn palette_execute(&mut self, command: String) -> layout::Result<()> {
+        let command = command.trim();
+        let (name, arg) = command
+            .split_once(' ')
+            .map_or((command, ""), |(a, b)| (a, b.trim()));
+        match name {
+            "w" if arg.is_empty() => self.dispatch(Action::Save)?,
+            "w" | "saveas" if !arg.is_empty() => {
+                let path = PathBuf::from(arg);
+                if !self.target_available(&path) {
+                    return Err("Target already open in another buffer".into());
+                }
+                self.buffer_mut().choose_save_path(path)?;
+            }
+            "saveas" => self.dispatch(Action::SaveAs)?,
+            "q" | "bd" => self.dispatch(Action::Close)?,
+            "qa" => self.dispatch(Action::Quit)?,
+            "wq" => {
+                self.begin_exit(true);
+                if self.pending_exit.is_some() && matches!(self.buffer().prompt, Some(Prompt::Quit))
+                {
+                    self.buffer_mut().prompt = None;
+                    self.buffer_mut().quit_after_save = true;
+                    if let Err(error) = self.buffer_mut().request_save(false) {
+                        self.buffer_mut().quit_after_save = false;
+                        self.pending_exit = None;
+                        return Err(error);
+                    }
+                }
+            }
+            "new" | "enew" => self.dispatch(Action::New)?,
+            "o" | "e" if !arg.is_empty() => self.open(Some(PathBuf::from(arg)))?,
+            "bn" | "bnext" => self.dispatch(Action::Buffer(Direction::Forward))?,
+            "bp" | "bprevious" => self.dispatch(Action::Buffer(Direction::Backward))?,
+            "profile" => {
+                let p = match arg.to_ascii_lowercase().as_str() {
+                    "classic" => Profile::Classic,
+                    "helix2" => Profile::Helix2,
+                    "vim" => Profile::Vim,
+                    _ => return Err("profile classic | helix2 | vim".into()),
+                };
+                self.input.set_profile(p);
+            }
+            "hints" => {
+                self.hints = match arg {
+                    "on" => true,
+                    "off" => false,
+                    "" => !self.hints,
+                    _ => return Err("hints on | off".into()),
+                };
+                self.buffer_mut().message =
+                    format!("Hints {}", if self.hints { "on" } else { "off" });
+            }
+            "" => {}
+            _ => return Err("Unknown or not yet implemented command".into()),
+        }
+        Ok(())
+    }
+    fn event(&mut self, event: Event, screen: &Screen) -> layout::Result<()> {
+        if let Event::Resize(w, h) = event {
+            self.size = Size {
+                width: usize::from(w),
+                height: usize::from(h),
+            };
+            for b in &mut self.buffers {
+                b.event(Event::Resize(w, h), screen, &self.input)?;
+            }
+            return Ok(());
+        }
+        if let Some(query) = &mut self.palette {
+            match event {
+                Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
+                    KeyCode::Esc => self.palette = None,
+                    KeyCode::Backspace => {
+                        query.pop();
+                    }
+                    KeyCode::Enter => {
+                        let cmd = self.palette.take().unwrap();
+                        self.palette_execute(cmd)?;
+                    }
+                    KeyCode::Tab if query.trim() == "w" || query.starts_with("w ") => {
+                        let path = query
+                            .trim()
+                            .strip_prefix('w')
+                            .unwrap_or("")
+                            .trim()
+                            .to_owned();
+                        self.palette = None;
+                        self.buffer_mut().request_save(true)?;
+                        if let Some(Prompt::SaveAs(field)) = &mut self.buffer_mut().prompt {
+                            *field = path;
+                        }
+                    }
+                    KeyCode::Char(c)
+                        if !c.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+                    {
+                        query.push(c)
+                    }
+                    _ => {}
+                },
+                Event::Paste(text) => query.extend(text.chars().filter(|c| !c.is_control())),
+                _ => {}
+            }
+            return Ok(());
+        }
+        if let Event::Key(key) = event
+            && key.kind == KeyEventKind::Press
+            && key.code == KeyCode::F(4)
+            && (self.buffer().prompt.is_none()
+                || matches!(self.buffer().prompt, Some(Prompt::Help { .. })))
+            && self.pending_exit.is_none()
+        {
+            self.input.cycle();
+            if let Some(Prompt::Help { top, .. }) = &mut self.buffer_mut().prompt {
+                *top = 0;
+            }
+            return Ok(());
+        }
+        if self.buffer().prompt.is_some() {
+            if let Event::Key(key) = event
+                && key.code == KeyCode::Enter
+                && key.kind != KeyEventKind::Release
+                && let Some(Prompt::SaveAs(path)) = &self.buffer().prompt
+                && !path.is_empty()
+                && !self.target_available(Path::new(path))
+            {
+                return Err("Target already open in another buffer".into());
+            }
+            let active = self.active;
+            self.buffers[active].event(event, screen, &self.input)?;
+            self.advance_exit();
+            return Ok(());
+        }
+        if self.pending_exit.is_some() {
+            return Ok(());
+        }
+        if let Event::Mouse(mouse) = event
+            && mouse.row == 0
+            && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+        {
+            if let Some(tab) = screen.tabs.iter().find(|t| {
+                usize::from(mouse.column) >= t.x && usize::from(mouse.column) < t.x + t.width()
+            }) {
+                self.switch(tab.index);
+            }
+            return Ok(());
+        }
+        match event {
+            Event::Key(key) => {
+                let newline = self.buffer().newline;
+                if let Some(action) = self.input.key(key, self.size.rows(), newline) {
+                    self.dispatch(action)?;
+                }
+            }
+            other => {
+                let active = self.active;
+                self.buffers[active].event(other, screen, &self.input)?;
+            }
+        }
+        Ok(())
+    }
+    fn shutdown(self) {
+        // Restore terminal before waiting on any background cleanup.
+        for b in self.buffers {
+            b.shutdown();
+        }
+        for handle in self.cleanup {
+            let _ = handle.join();
+        }
+    }
+}
+const PALETTE: &[(&str, &str)] = &[
+    ("w", "Save"),
+    ("w filename", "Save As"),
+    ("w Tab", "Save As dialog"),
+    ("saveas", "Save As"),
+    ("new", "New document"),
+    ("o path", "Open document"),
+    ("q", "Close document"),
+    ("qa", "Quit editor"),
+    ("wq", "Save and close"),
+    ("bn", "Next buffer"),
+    ("bp", "Previous buffer"),
+    ("profile classic / helix2 / vim", "Change profile"),
+    ("hints on / off", "Prefix hints"),
+];
+fn palette_lines(query: &str, size: Size) -> Vec<String> {
+    let mut rows = vec![format!("Command: :{query}")];
+    let needle = query.to_lowercase();
+    rows.extend(
+        PALETTE
+            .iter()
+            .filter(|(cmd, desc)| {
+                cmd.contains(needle.as_str()) || desc.to_lowercase().contains(needle.as_str())
+            })
+            .take(help::capacity(size))
+            .map(|(cmd, desc)| format!("{cmd:<28}  {desc}")),
+    );
+    rows.push("Enter Execute   Esc Cancel".into());
+    rows
+}
+
+pub(crate) fn run(paths: Vec<PathBuf>) -> layout::Result<()> {
+    let mut terminal = Terminal::enter()?;
+    let mut editor = Editor::new(paths, Terminal::size()?)?;
+    let mut screen = Screen::default();
+    let result: layout::Result<()> = (|| {
+        let mut redraw = true;
+        while editor.running {
+            redraw |= editor.tick()?;
+            if !editor.running {
+                break;
+            }
+            if redraw {
+                if let Err(error) = editor.screen(&mut screen) {
+                    screen.rows.clear();
+                    screen.status = format!("F1 Help | View unavailable: {error}");
+                    screen.suppress_cursor = true;
+                }
+                terminal.draw(&screen, editor.size)?;
+                redraw = false;
+            }
+            let timeout = if editor.buffers.iter().all(Buffer::idle) && editor.prefix.is_empty() {
+                Duration::from_millis(100)
+            } else {
+                Duration::from_millis(5)
+            };
+            if event::poll(timeout)? {
+                for index in 0..128 {
+                    if index != 0 && !event::poll(Duration::from_millis(1))? {
+                        break;
+                    }
+                    let event = event::read()?;
+                    if redraw
+                        && matches!(
+                            event,
+                            Event::Mouse(MouseEvent {
+                                kind: MouseEventKind::Down(_) | MouseEventKind::Drag(_),
+                                ..
+                            })
+                        )
+                    {
+                        editor.screen(&mut screen)?;
+                        terminal.draw(&screen, editor.size)?;
+                    }
+                    if let Err(error) = editor.event(event, &screen) {
+                        editor.buffer_mut().message = error.to_string();
+                    }
+                    redraw = true;
+                    if !editor.running {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    drop(terminal);
+    editor.shutdown();
+    result
+}
