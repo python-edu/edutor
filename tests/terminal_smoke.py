@@ -1,0 +1,401 @@
+"""Linux/macOS PTY integration tests for the actual release executable.
+
+Run after cargo build --release:
+    python3 tests/terminal_smoke.py [target/release/edutor]
+
+Uses only the Python standard library. No interactive user's terminal,
+external editor, or real user files are changed.
+"""
+import errno
+import fcntl
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+# Strip CSI and OS control operations, but not visible document text.
+ESCAPE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]")
+
+
+class Terminal:
+    def __init__(self, binary, args, size=(24, 80), env=None):
+        self.master, self.slave = pty.openpty()
+        self.original_modes = termios.tcgetattr(self.slave)
+        self.resize(*size, notify=False)
+
+        def controlling_terminal():
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        self.process = subprocess.Popen(
+            [str(binary), *map(str, args)],
+            stdin=self.slave, stdout=self.slave, stderr=self.slave,
+            preexec_fn=controlling_terminal,
+            env={**os.environ, "TERM": "xterm-256color", **(env or {})},
+        )
+        self.output = bytearray()
+
+    def resize(self, rows, columns, notify=True):
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+        if notify:
+            self.process.send_signal(signal.SIGWINCH)
+
+    def send(self, data):
+        remaining = memoryview(data)
+        while remaining:
+            remaining = remaining[os.write(self.master, remaining):]
+
+    def drain(self, duration=0.03):
+        end = time.monotonic() + duration
+        while time.monotonic() < end:
+            readable, _, _ = select.select([self.master], [], [], max(0, end-time.monotonic()))
+            if not readable:
+                break
+            try:
+                data = os.read(self.master, 65536)
+            except OSError as error:
+                if error.errno == errno.EIO:
+                    break
+                raise
+            if not data:
+                break
+            self.output.extend(data)
+
+    def expect(self, value, timeout=10):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if value in ESCAPE.sub(b"", self.output):
+                return
+            self.drain(0.01)
+            if self.process.poll() is not None:
+                break
+        raise AssertionError(f"missing {value!r} in {ESCAPE.sub(b'', self.output)[-900:]!r}")
+
+    def fresh(self):
+        self.drain()
+        self.output.clear()
+
+    def action(self, data, expected):
+        self.fresh()
+        self.send(data)
+        self.expect(expected)
+
+    def close(self):
+        try:
+            self.process.wait(timeout=10)
+        finally:
+            self.drain()
+        assert self.process.returncode == 0, ESCAPE.sub(b"", self.output)[-500:]
+        assert termios.tcgetattr(self.slave) == self.original_modes, "TTY modes not restored"
+        assert b"\x1b[?1049l" in self.output, "alternate screen not restored"
+        self.dispose()
+
+    def dispose(self):
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+        os.close(self.master)
+        os.close(self.slave)
+
+
+def normal_edit(binary, directory):
+    source = directory / "source.txt"
+    original = "alpha βeta\r\nsecond line\r\nthird line\r\n".encode()
+    source.write_bytes(original)
+    target = directory / "edited.txt"
+    terminal = Terminal(binary, [source])
+    try:
+        terminal.expect(b"Classic | Ln 1")
+        terminal.expect("alpha βeta".encode())
+        terminal.action(b"\x1b[F", b"byte 12")
+        terminal.action(b"XYZ", "alpha βetaXYZ".encode())
+        terminal.action(b"\x7f", "alpha βetaXY".encode())
+        terminal.action(b"\x1a", "alpha βetaXYZ".encode())
+        terminal.action(b"\x19", "alpha βetaXY".encode())
+        # Shift+Left selects the last Y, replace it by !.
+        terminal.action(b"\x1b[1;2D!", "alpha βetaX!".encode())
+        # Click in the second row, at first letter; then type prefix.
+        # 1-based x=4 after gutter (three cells), 1-based y=3.
+        terminal.action(b"\x1b[<0;4;3M\x1b[<0;4;3m+", b"+second line")
+        terminal.action(b"\r", b"second line")
+        terminal.action(b"\x1bOP", b"Classic (preview)")
+        # Background document must still be rendered while help is visible.
+        assert "alpha βetaX!".encode() in ESCAPE.sub(b"", terminal.output)
+        terminal.action(b"redo", b"Search: redo")
+        terminal.expect(b"Undo / Redo")
+        terminal.action(b"\x1b", b"Classic | Ln")
+        # Click the visible status-bar help label (1-based terminal row 24).
+        terminal.action(b"\x1b[<0;4;24M\x1b[<0;4;24m", b"Classic (preview)")
+        terminal.action(b"\x1b", b"Classic | Ln")
+        terminal.fresh()
+        terminal.resize(12, 42)
+        terminal.expect(b"F1 Help")
+        # Save As rebinds the document without changing the source.
+        terminal.action(b"\x1bOQ", b"Save As")
+        terminal.send(os.fsencode(target) + b"\r")
+        terminal.expect(b"Saved")
+        expected = "alpha βetaX!\r\n+\r\nsecond line\r\nthird line\r\n".encode()
+        assert target.read_bytes() == expected, (target.read_bytes(), expected)
+        assert source.read_bytes() == original
+        # The original is now a distinct existing target, requiring confirmation.
+        terminal.action(b"\x1bOQ", b"Save As")
+        terminal.send(os.fsencode(source) + b"\r")
+        terminal.expect(b"Replace existing file?")
+        terminal.action(b"\x1b", b"F1 Help")
+        assert source.read_bytes() == original
+        # Ordinary save updates only the rebound path.
+        terminal.action(b"X", b"Xsecond line")
+        terminal.action(b"\x13", b"Saved")
+        assert target.read_bytes() == expected.replace(b"second line", b"Xsecond line")
+        assert source.read_bytes() == original
+        # Undo from the saved revision is dirty; cancel and then discard.
+        terminal.action(b"\x1a", b"second line")
+        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.action(b"\x1b", b"F1 Help")
+        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.fresh()
+        terminal.send(b"y")
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("normal_edit: keyboard, selection, Undo/Redo, mouse, CRLF, F1, resize, overlay/filter, Save As, ordinary save, quit, TTY restore OK")
+
+
+def new_file(binary, directory):
+    target = directory / "new.txt"
+    terminal = Terminal(binary, [])
+    try:
+        terminal.expect(b"[New file]")
+        terminal.action(b"\x1b[200~hello \xf0\x9f\x98\x8a\nworld\x1b[201~", b"world")
+        terminal.action(b"\x13", b"Save As")
+        terminal.send(os.fsencode(target) + b"\r")
+        terminal.expect(b"Saved")
+        assert target.read_bytes() == "hello 😊\nworld".encode()
+        terminal.fresh()
+        terminal.send(b"\x11")
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("new_file: empty launch, bracketed UTF-8 paste, Save As, clean exit OK")
+
+
+def large_preview(binary, directory, rows):
+    source = directory / "large.csv"
+    # Exactly 79 bytes per physical row. Repeated values keep fixture
+    # generation fast; row positions are independently checked in the gutter.
+    row = b"00000000,123456.123456,234567.234567,345678.345678,456789.456789,567890.567890\n"
+    assert len(row) == 79
+    block = row * 100_000
+    with source.open("wb") as file:
+        for _ in range(rows // 100_000):
+            file.write(block)
+        file.write(row * (rows % 100_000))
+    start = time.monotonic()
+    terminal = Terminal(binary, [source], (24, 100))
+    try:
+        terminal.expect(row[:40])
+        first_view_ms = (time.monotonic()-start)*1000
+        early = b"Opening preview" in terminal.output
+        # Send rapid relative movement through actual terminal escape codes.
+        # 1000 down arrows from original row zero; no intervening render needed.
+        terminal.fresh()
+        burst = time.monotonic()
+        terminal.send(b"\x1b[B" * 1000)
+        terminal.expect(b"1001 00000000", timeout=20)
+        burst_ms = (time.monotonic()-burst)*1000
+        terminal.expect(b"Classic | Ln 1001 /", timeout=60)
+        ready_cursor_ms = (time.monotonic()-burst)*1000
+        # Rapid scroll via actual SGR mouse events on the prepared buffer.
+        terminal.action(b"\x1b[<65;10;10M" * 10, b"00000000")
+        terminal.fresh()
+        terminal.send(b"\x11")
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print(f"large_preview: rows={rows} first_view_ms={first_view_ms:.3f} preview_before_ready={early} "
+          f"burst_1000_ms={burst_ms:.3f} ready_cursor_ms={ready_cursor_ms:.3f} full_ready_and_terminal_restore=true")
+
+
+def large_early_edit(binary, directory, rows):
+    source = directory / "large.csv"
+    target = directory / "large-edited.csv"
+    terminal = Terminal(binary, [source], (24, 100))
+    try:
+        terminal.expect(b"00000000,123456")
+        terminal.send(b"E")
+        terminal.expect(b"E00000000,123456", timeout=30)
+        accepted_early = b"Early edit" in terminal.output
+        terminal.expect(b"Classic | Ln 1", timeout=60)
+        terminal.action(b"\x1a", b"1 00000000,123456")
+        terminal.action(b"\x19", b"1 E00000000,123456")
+        terminal.action(b"\x1bOQ", b"Save As")
+        terminal.send(os.fsencode(target) + b"\r")
+        terminal.expect("Saving…".encode(), timeout=20)
+        terminal.send(b"F")
+        terminal.expect(b"EF00000000,123456", timeout=20)
+        terminal.expect(b"Saved", timeout=90)
+        assert target.stat().st_size == rows * 79 + 1
+        with target.open("rb") as file:
+            assert file.read(16) == b"E00000000,123456"
+        with source.open("rb") as file:
+            assert file.read(16) == b"00000000,123456."
+        assert source.stat().st_size == rows * 79
+        # A newer edit remains dirty after the older snapshot is saved.
+        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.action(b"\x1b", b"F1 Help")
+        terminal.action(b"\x13", b"Saving")
+        terminal.expect(b"Saved", timeout=90)
+        assert target.stat().st_size == rows * 79 + 2
+        # Compare every output byte to the source with the two inserted bytes.
+        with source.open("rb") as orig, target.open("rb") as saved:
+            assert saved.read(2) == b"EF"
+            while chunk := orig.read(4 * 1024 * 1024):
+                assert saved.read(len(chunk)) == chunk
+            assert not saved.read(1)
+        terminal.fresh()
+        terminal.send(b"\x11")
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print(f"large_early_edit: rows={rows} early_mode_observed={accepted_early} history_save_as_edit_during_save_and_full_byte_match=true")
+
+
+def external_changes(binary, directory):
+    path = directory / "watched.txt"
+    path.write_text("first line\nsecond line\n")
+    target = directory / "recovered.txt"
+    target.write_text("distinct target\n")
+    terminal = Terminal(binary, [path], (24, 100))
+    try:
+        terminal.expect(b"Classic | Ln 1")
+        terminal.action(b"\x1b[B", b"Classic | Ln 2")
+        terminal.fresh()
+        path.write_text("external A\nsecond line\n")
+        terminal.expect(b"Reloaded external change")
+        terminal.expect(b"external A")
+        terminal.expect(b"Classic | Ln 2")
+        # Same length replaced by rename.
+        other = directory / "replacement.txt"
+        other.write_text("external B\nsecond line\n")
+        terminal.fresh()
+        os.replace(other, path)
+        terminal.expect(b"external B")
+        terminal.expect(b"Reloaded external change")
+        terminal.fresh()
+        path.unlink()
+        terminal.expect(b"File removed; text retained")
+        terminal.expect(b"external B")
+        terminal.action(b"\x11", b"only local text remains")
+        terminal.action(b"\x1b", b"F1 Help")
+        terminal.fresh()
+        path.write_text("external C\nsecond line\n")
+        terminal.expect(b"external C")
+        terminal.expect(b"Reloaded external change")
+        terminal.action(b"L", b"Lsecond line")
+        terminal.fresh()
+        path.write_text("external D\nsecond line\n")
+        terminal.expect(b"Disk conflict")
+        terminal.expect(b"Lsecond line")
+        terminal.action(b"\x13", b"Save failed")
+        assert path.read_text() == "external D\nsecond line\n"
+        # Confirm overwrite of a distinct existing destination.
+        terminal.action(b"\x1bOQ", b"Save As")
+        terminal.send(os.fsencode(target) + b"\r")
+        terminal.expect(b"Replace existing file?")
+        assert target.read_text() == "distinct target\n"
+        target.write_text("changed after confirmation\n")
+        terminal.action(b"y", b"Save failed")
+        assert target.read_text() == "changed after confirmation\n"
+        terminal.action(b"\x1bOQ", b"Save As")
+        terminal.send(os.fsencode(target) + b"\r")
+        terminal.expect(b"Replace existing file?")
+        terminal.action(b"y", b"Saved")
+        assert target.read_text() == "external C\nLsecond line\n"
+        assert path.read_text() == "external D\nsecond line\n"
+        terminal.fresh()
+        terminal.send(b"\x11")
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("external_changes: in-place reload, rename, delete, reappear, dirty conflict, checked overwrite, rebind OK")
+
+
+def callers(binary, directory):
+    import shutil
+    import importlib.util
+    git = shutil.which("git")
+    if git:
+        repo = directory / "caller-git"
+        repo.mkdir()
+        subprocess.run([git, "init", "-q", str(repo)], check=True)
+        for key, value in [("user.name", "Edutor tests"), ("user.email", "test@example.invalid")]:
+            subprocess.run([git, "-C", str(repo), "config", key, value], check=True)
+        terminal = Terminal(git, ["-C", repo, "commit", "--allow-empty"], env={"GIT_EDITOR": str(binary)})
+        try:
+            terminal.expect(b"Classic | Ln 1")
+            terminal.action(b"Edutor Git test", b"Edutor Git test")
+            terminal.action(b"\x13", b"Saved")
+            terminal.fresh()
+            terminal.send(b"\x11")
+            terminal.close()
+        except BaseException:
+            terminal.dispose()
+            raise
+        subject = subprocess.check_output([git, "-C", str(repo), "log", "-1", "--format=%s"])
+        assert subject.strip() == b"Edutor Git test"
+        print("caller_git: real git commit with Edutor, saved message OK")
+    else:
+        print("caller_git: SKIPPED (git unavailable)")
+    if importlib.util.find_spec("IPython"):
+        path = directory / "caller.py"
+        path.write_text("value = 1\n")
+        terminal = Terminal(sys.executable, ["-m", "IPython", "--simple-prompt", "-c", f"%ed -x {path}"],
+                            env={"EDITOR": str(binary), "IPYTHONDIR": str(directory / "ipython")})
+        try:
+            terminal.expect(b"Classic | Ln 1", timeout=20)
+            terminal.action(b"\t", b"    value = 1")
+            terminal.action(b"\x13", b"Saved")
+            terminal.fresh()
+            terminal.send(b"\x11")
+            terminal.close()
+        except BaseException:
+            terminal.dispose()
+            raise
+        assert path.read_bytes() == b"\tvalue = 1\n"
+        print("caller_ipython: real %ed -x, same Classic behavior and literal Tab OK")
+    else:
+        print("caller_ipython: SKIPPED (IPython unavailable)")
+
+
+def main():
+    binary = Path(sys.argv[1] if len(sys.argv)>1 else "target/release/edutor").resolve()
+    with tempfile.TemporaryDirectory(prefix="edutor-terminal-test-",
+                                     dir=os.environ.get("EDUTOR_TEST_DIR", str(Path.cwd()))) as directory:
+        directory = Path(directory)
+        cache = directory / "snapshots"
+        os.environ["EDUTOR_CACHE_DIR"] = str(cache)
+        normal_edit(binary, directory)
+        new_file(binary, directory)
+        external_changes(binary, directory)
+        callers(binary, directory)
+        if len(sys.argv) > 2:
+            large_preview(binary, directory, int(sys.argv[2]))
+            large_early_edit(binary, directory, int(sys.argv[2]))
+        assert not any(cache.iterdir()), "snapshot directory not cleaned up"
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,233 @@
+//! Single portable terminal adapter. Drop restores all modes on normal
+//! return, errors and unwinding; no terminal codes in the editor core.
+use super::layout::{Row, Size, fit};
+use crossterm::{
+    cursor::{Hide, MoveTo, Show},
+    event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
+    execute, queue,
+    style::{Color, Print, ResetColor, SetBackgroundColor, SetForegroundColor},
+    terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use std::io::{self, BufWriter, IsTerminal, Stdout, Write};
+use unicode_width::UnicodeWidthStr;
+
+const BACKGROUND: Color = Color::Rgb {
+    r: 28,
+    g: 31,
+    b: 36,
+};
+const CURRENT: Color = Color::Rgb {
+    r: 38,
+    g: 42,
+    b: 49,
+};
+const TEXT: Color = Color::Rgb {
+    r: 214,
+    g: 218,
+    b: 224,
+};
+const MUTED: Color = Color::Rgb {
+    r: 129,
+    g: 140,
+    b: 151,
+};
+const SELECTED: Color = Color::Rgb {
+    r: 55,
+    g: 79,
+    b: 109,
+};
+const BAR: Color = Color::Rgb {
+    r: 44,
+    g: 49,
+    b: 56,
+};
+
+#[derive(Default)]
+pub(crate) struct Screen {
+    pub title: String,
+    pub status: String,
+    pub gutter: usize,
+    pub rows: Vec<Row>,
+    pub overlay: Option<Vec<String>>,
+    pub suppress_cursor: bool,
+}
+
+pub(super) fn overlay_capacity(size: Size) -> usize {
+    size.rows().saturating_sub(2).max(1).min(size.rows())
+}
+
+pub(crate) struct Terminal {
+    out: BufWriter<Stdout>,
+}
+
+impl Terminal {
+    pub fn enter() -> io::Result<Self> {
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            return Err(io::Error::other("Edutor needs an interactive terminal"));
+        }
+        terminal::enable_raw_mode()?;
+        // Construct guard before fallible setup so partially applied modes
+        // are cleaned up as well.
+        let mut guard = Self {
+            out: BufWriter::new(io::stdout()),
+        };
+        execute!(
+            guard.out,
+            EnterAlternateScreen,
+            EnableMouseCapture,
+            EnableBracketedPaste,
+            Hide
+        )?;
+        Ok(guard)
+    }
+
+    pub fn size() -> io::Result<Size> {
+        let (width, height) = terminal::size()?;
+        Ok(Size {
+            width: usize::from(width),
+            height: usize::from(height),
+        })
+    }
+
+    pub fn draw(&mut self, screen: &Screen, size: Size) -> io::Result<()> {
+        if size.width == 0 || size.height == 0 {
+            return Ok(());
+        }
+        let out = &mut self.out;
+        queue!(
+            out,
+            Hide,
+            SetForegroundColor(TEXT),
+            SetBackgroundColor(BAR),
+            MoveTo(0, 0),
+            Clear(ClearType::UntilNewLine),
+            Print(fit(&screen.title, size.width.saturating_sub(1)))
+        )?;
+        let mut cursor = None;
+        for i in 0..size.rows() {
+            let y = (i + 1) as u16;
+            let row = screen.rows.get(i);
+            let current = row.is_some_and(|r| r.current);
+            let bg = if current { CURRENT } else { BACKGROUND };
+            queue!(
+                out,
+                MoveTo(0, y),
+                SetBackgroundColor(bg),
+                SetForegroundColor(TEXT),
+                Clear(ClearType::UntilNewLine)
+            )?;
+            if let Some(row) = row {
+                if screen.gutter > 0 {
+                    let digits = screen.gutter.saturating_sub(1);
+                    let label = row.number.map_or_else(|| "".into(), |n| n.to_string());
+                    let label = fit(&label, digits);
+                    queue!(
+                        out,
+                        SetForegroundColor(MUTED),
+                        Print(format!("{label:>digits$} ")),
+                        SetForegroundColor(TEXT)
+                    )?;
+                }
+                let mut x = 0;
+                let mut selected = false;
+                for glyph in &row.glyphs {
+                    if screen
+                        .gutter
+                        .saturating_add(glyph.x)
+                        .saturating_add(glyph.width)
+                        > size.width
+                    {
+                        break;
+                    }
+                    if glyph.x != x {
+                        queue!(out, MoveTo((screen.gutter + glyph.x) as u16, y))?;
+                    }
+                    if glyph.selected != selected {
+                        selected = glyph.selected;
+                        queue!(
+                            out,
+                            SetBackgroundColor(if selected { SELECTED } else { bg })
+                        )?;
+                    }
+                    queue!(out, Print(&glyph.text))?;
+                    x = glyph.x + glyph.width;
+                }
+                if selected {
+                    queue!(out, SetBackgroundColor(bg))?;
+                }
+                if row.clipped && x < size.width.saturating_sub(screen.gutter) {
+                    queue!(
+                        out,
+                        MoveTo((size.width - 1) as u16, y),
+                        SetForegroundColor(MUTED),
+                        Print("›"),
+                        SetForegroundColor(TEXT)
+                    )?;
+                }
+                if let Some(x) = row.cursor_x
+                    && screen.gutter + x < size.width
+                {
+                    cursor = Some(((screen.gutter + x) as u16, y));
+                }
+            }
+        }
+        if let Some(lines) = &screen.overlay {
+            let width = lines
+                .iter()
+                .map(|line| UnicodeWidthStr::width(line.as_str()))
+                .max()
+                .unwrap_or(1)
+                .saturating_add(4)
+                .min(size.width.saturating_sub(4).max(1));
+            let height = lines.len().min(overlay_capacity(size));
+            let x = size.width.saturating_sub(width) / 2;
+            let y = 1 + size.rows().saturating_sub(height) / 2;
+            for (i, line) in lines.iter().take(height).enumerate() {
+                let padding = (width > 4) as usize;
+                let visible = fit(line, width.saturating_sub(2 * padding));
+                let used = UnicodeWidthStr::width(visible.as_str());
+                queue!(
+                    out,
+                    MoveTo(x as u16, (y + i) as u16),
+                    SetForegroundColor(TEXT),
+                    SetBackgroundColor(BAR),
+                    Print(" ".repeat(padding)),
+                    Print(visible),
+                    Print(" ".repeat(width.saturating_sub(padding + used)))
+                )?;
+            }
+        }
+        if size.height > 1 {
+            queue!(
+                out,
+                MoveTo(0, (size.height - 1) as u16),
+                SetBackgroundColor(BAR),
+                SetForegroundColor(TEXT),
+                Clear(ClearType::UntilNewLine),
+                Print(fit(&screen.status, size.width.saturating_sub(1)))
+            )?;
+        }
+        if !screen.suppress_cursor
+            && screen.overlay.is_none()
+            && let Some((x, y)) = cursor
+        {
+            queue!(out, MoveTo(x, y), Show)?;
+        }
+        queue!(out, ResetColor)?;
+        out.flush()
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        let _ = execute!(
+            self.out,
+            ResetColor,
+            Show,
+            DisableBracketedPaste,
+            DisableMouseCapture,
+            LeaveAlternateScreen
+        );
+        let _ = terminal::disable_raw_mode();
+    }
+}

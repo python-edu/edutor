@@ -106,20 +106,6 @@ impl PrivateSnapshot {
 /// Metadata comparison detects normal concurrent writes, replacement and
 /// truncation. It is not a transactional filesystem snapshot guarantee.
 pub(super) fn verify_source(file: &File, path: &Path, initial: &Metadata) -> Result<()> {
-    fn same(a: &Metadata, b: &Metadata) -> io::Result<bool> {
-        let equal = a.len() == b.len() && a.modified()? == b.modified()?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            Ok(equal
-                && a.dev() == b.dev()
-                && a.ino() == b.ino()
-                && a.ctime() == b.ctime()
-                && a.ctime_nsec() == b.ctime_nsec())
-        }
-        #[cfg(not(unix))]
-        Ok(equal)
-    }
     let current = fs::metadata(path).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
             TextError::SourceChanged
@@ -127,15 +113,30 @@ pub(super) fn verify_source(file: &File, path: &Path, initial: &Metadata) -> Res
             e.into()
         }
     })?;
-    if !same(initial, &file.metadata()?)? || !same(initial, &current)? {
+    if !same_metadata(initial, &file.metadata()?)? || !same_metadata(initial, &current)? {
         return Err(TextError::SourceChanged);
     }
     Ok(())
 }
 
+fn same_metadata(a: &Metadata, b: &Metadata) -> io::Result<bool> {
+    let equal = a.len() == b.len() && a.modified()? == b.modified()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(equal
+            && a.dev() == b.dev()
+            && a.ino() == b.ino()
+            && a.ctime() == b.ctime()
+            && a.ctime_nsec() == b.ctime_nsec())
+    }
+    #[cfg(not(unix))]
+    Ok(equal)
+}
+
 /// Shared source identity for independently opened handles. The preview and
 /// preparation worker must see the same source, not two versions of a path.
-pub(crate) struct SourceStamp {
+pub struct SourceStamp {
     path: PathBuf,
     initial: Metadata,
 }
@@ -156,6 +157,36 @@ impl SourceStamp {
         let stamp = Self { path, initial };
         stamp.verify(&file)?;
         Ok((stamp, file))
+    }
+
+    /// Capture the current regular-file identity for later conflict checks.
+    pub fn capture(path: &Path) -> Result<Self> {
+        Self::open(path).map(|(stamp, _)| stamp)
+    }
+
+    /// Tie a published name to the actual handle that wrote its contents.
+    pub fn from_published_file(path: &Path, file: &File) -> Result<Self> {
+        let initial = file.metadata()?;
+        let stamp = Self {
+            path: path.to_owned(),
+            initial,
+        };
+        stamp.verify(file)?;
+        Ok(stamp)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Check the exact source identity used by opening, without reading data.
+    /// Missing paths and other I/O errors remain distinguishable.
+    pub fn check_current(&self) -> Result<()> {
+        if same_metadata(&self.initial, &fs::metadata(&self.path)?)? {
+            Ok(())
+        } else {
+            Err(TextError::SourceChanged)
+        }
     }
 
     pub(crate) fn len(&self) -> u64 {

@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.0.7
+
+- Ordinary background Save and Save As with exact saved-revision tracking,
+  checked overwrite, non-destructive conflict handling and explicit Save /
+  Discard / Cancel on quit.
+- Background external-change polling and clean reload; dirty documents and
+  removed files are retained. Reload preserves document identity and advances
+  revision, with current checkpoint resetting old edit history.
+- Centered searchable F1 help with background document visible, keyboard/
+  mouse scrolling, and clickable status-bar label.
+- Documented caller-independent settings and verified real Git commit and
+  IPython %ed invocation with the same provisional Classic behavior.
+- No new third-party dependencies. Final profiles, full picker and general
+  TOML configuration remain pending.
+
+## 0.0.6
+
+- Added the first interactive terminal frontend over the existing production
+  text, document, command and progressive opening APIs.
+- Added provisional Classic bindings, Unicode cell layout, line numbers,
+  selection, mouse, resize, F1 help and guarded exit.
+- Integrated early edit and prepared-document handoff without replacing
+  accepted changes, and added non-overwriting background export.
+- Chose Crossterm for portable terminal events/operations and unicode-width
+  for display widths; no editor framework.
+- Added real PTY integration tests, including large-file opening and rapid
+  input; moved snapshot storage to the user-local cache.
+- Ordinary Save/Save As, final profiles and platform runtime validation
+  remain pending.
+
 ## 0.0.5
 
 - Integrated progressive opening into the production text and document cores.

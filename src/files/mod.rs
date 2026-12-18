@@ -90,6 +90,10 @@ impl Prepared {
     pub fn text(&self) -> &TextBuffer {
         &self.text
     }
+
+    pub fn source_stamp(&self) -> Arc<SourceStamp> {
+        self.source.clone()
+    }
 }
 
 type FrameResult = (u64, Result<Frame>);
@@ -113,6 +117,7 @@ pub struct Opening {
     id: u64,
     shared: Arc<Shared>,
     sender: SyncSender<(u64, Motion)>,
+    worker: Option<thread::JoinHandle<()>>,
 }
 impl Opening {
     pub fn start(source: PathBuf, cache_root: PathBuf) -> Result<Self> {
@@ -125,7 +130,7 @@ impl Opening {
         let shared = Arc::new(Shared::default());
         let (sender, receiver) = mpsc::sync_channel(QUEUE);
         let worker = shared.clone();
-        thread::Builder::new()
+        let handle = thread::Builder::new()
             .name("edutor-viewport".into())
             .spawn(move || {
                 if let Err(error) = open_worker(id, source, cache_root, &worker, receiver) {
@@ -135,7 +140,12 @@ impl Opening {
                     *worker.prepared.lock().unwrap() = Some(Err(error));
                 }
             })?;
-        Ok(Self { id, shared, sender })
+        Ok(Self {
+            id,
+            shared,
+            sender,
+            worker: Some(handle),
+        })
     }
 
     pub fn request(&mut self, motion: Motion) -> Result<u64> {
@@ -207,6 +217,15 @@ impl Opening {
     pub fn cancel(&self) {
         self.shared.cancelled.store(true, Ordering::Release);
     }
+
+    /// Wait for both workers to release partial snapshots. Do this only off
+    /// the UI thread, or after the terminal has been restored on process exit.
+    pub fn shutdown(mut self) {
+        self.cancel();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 impl Drop for Opening {
     fn drop(&mut self) {
@@ -276,7 +295,7 @@ fn open_worker(
 
     let copy_source = source.clone();
     let copy = shared.clone();
-    thread::Builder::new()
+    let copy_worker = thread::Builder::new()
         .name("edutor-prepare".into())
         .spawn(move || {
             let result = (|| {
@@ -326,6 +345,7 @@ fn open_worker(
         *shared.frame.lock().unwrap() = Some((request, result));
         shared.completed.store(request, Ordering::Release);
     }
+    let _ = copy_worker.join();
     Ok(())
 }
 

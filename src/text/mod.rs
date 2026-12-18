@@ -10,7 +10,7 @@ pub use types::{
     ByteOffset, BytePosition, ByteRange, Edit, LineIndex, Result, SnapshotProgress, TextError,
 };
 
-pub(crate) use backing::SourceStamp;
+pub use backing::SourceStamp;
 use backing::{Backing, PrivateSnapshot};
 use std::{
     fs::File,
@@ -53,6 +53,17 @@ impl TextBuffer {
     ) -> Result<Self> {
         let (source, input) = SourceStamp::open(source)?;
         Self::snapshot_verified(&source, input, cache_root, progress)
+    }
+
+    /// Prepare a replacement document and return the exact checked source
+    /// identity, for the external-change lifecycle.
+    pub fn snapshot_with_stamp(
+        source: &Path,
+        cache_root: &Path,
+    ) -> Result<(Self, Arc<SourceStamp>)> {
+        let (stamp, input) = SourceStamp::open(source)?;
+        let text = Self::snapshot_verified(&stamp, input, cache_root, |_| true)?;
+        Ok((text, Arc::new(stamp)))
     }
 
     /// Both opening workers are tied to the same checked source identity.

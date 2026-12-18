@@ -424,6 +424,26 @@ impl EarlyEdits {
         Ok(shifted)
     }
 
+    /// If this source position belongs to a frozen region, map it through
+    /// accepted local edits. Half-open regions keep adjacent captures distinct.
+    pub fn captured_position(&self, source: u64) -> Result<Option<(u64, ByteOffset)>> {
+        let Some((&anchor, region)) = self.regions.range(..=source).next_back() else {
+            return Ok(None);
+        };
+        let len = region.original.len() as u64;
+        if source >= anchor + len && !(len == 0 && source == anchor) {
+            return Ok(None);
+        }
+        let mut local = ByteOffset::new(source - anchor);
+        for action in self.actions[..self.applied]
+            .iter()
+            .filter(|a| a.anchor == anchor)
+        {
+            local = action.changes.map(local, Affinity::Before)?;
+        }
+        Ok(Some((anchor, local)))
+    }
+
     /// Transfer the latest completed provisional frame anchor into the
     /// adopted document, following early changes before/inside its region.
     /// Call immediately after adoption, before subsequent normal edits.

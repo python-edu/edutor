@@ -1,8 +1,15 @@
 [package]
 name = "edutor"
-version = "0.0.5"
+version = "0.0.7"
 edition = "2024"
 description = "An independent terminal text editor"
 
 [dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["events", "windows", "bracketed-paste"] }
 unicode-segmentation = "1.14"
+unicode-width = { version = "0.2", default-features = false }
+
+# Use level-triggered polling on Unix; the mio backend can strand bytes
+# after a large terminal input burst (see PTY regression test).
+[target.'cfg(unix)'.dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["use-dev-tty"] }

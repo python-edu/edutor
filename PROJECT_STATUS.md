@@ -1,6 +1,6 @@
 # Project status
 
-## Version 0.0.5 — progressive opening and early edit handoff
+## Version 0.0.7 — ordinary save, external changes and centered help
 
 - [x] Project named Edutor.
 - [x] Consolidated requirements and proposed modular architecture.
@@ -23,10 +23,14 @@
   stable operation IDs, Unicode extended-grapheme boundaries and counted history.
 - [x] Production progressive opening, bounded provisional browsing, early
   local edits and chronological history handoff into the ordinary document.
-- [ ] Interactive terminal UI and opening-state coordination, ordinary save/watch
-  lifecycle, key sequence dispatch, display-coordinate mapping and rendered views.
+- [x] First interactive terminal UI, opening-state coordination, basic layout,
+  provisional Classic keys, mouse, resize, F1, guarded exit and safe export.
+- [x] First ordinary Save/Save As lifecycle, checked external reload/conflict,
+  centered help overlay and real Git/IPython invocation tests.
+- [ ] Final key sequence dispatch, full display-coordinate rules, shared
+  picker, TOML configuration, multi-view support and cross-platform tests.
 
-## Verification
+## Verification of 0.0.5 (historical)
 
 Base commit for 0.0.5: 3e458c1.
 
@@ -236,13 +240,52 @@ not a timed typing group. Recovery export is explicit and lossless for the
 captured current text; recovery import UI and crash-durable auto-recovery
 are not yet implemented.
 
+## Interactive terminal preview (0.0.6)
+
+Base commit: 4073f16374ded4e2a8c79d5fba7f69520ec1e285.
+
+Linux x86_64, Rust 1.100.1: formatting, offline check, strict Clippy, 69 Rust
+tests (62 library, 4 UI, 3 CLI), native release build and PTY smoke tests passed.
+Real-terminal escape events are decoded through Crossterm; input is batched
+without dropping accepted commands. The first implementation of the default
+event source failed the 1,000-arrow test; the Unix use-dev-tty backend fixed
+that regression. See [PTY measurements](examples/terminal_results.txt).
+Only Linux was executed; Windows/macOS remain unverified. For the 30M-row
+(2.37 GB) fixture the first viewport was observed after 17.790 ms, row 1,001
+appeared in output 10.322 ms after sending 1,000 Down events, and the final
+prepared document reported cursor line 1,001 after 9,806.403 ms from that
+burst. Early editing was observed, Undo/Redo worked after handoff, and export
+size and prefix matched. These PTY measurements include test polling and are
+not a physical display latency guarantee.
+
+In 0.0.6 Ctrl+S was export to a new file, not ordinary Save. The original
+is unchanged; exported copies do not clear the dirty indicator. The
+first UI has no final profiles, clipboard integration, visual wrap,
+multi-view, file picker, language or configuration features. Opening may
+defer edits outside safe captured context. Crash-durable recovery and
+recovery import remain pending. Large document snapshots need disk space.
+
+## Version 0.0.7 verification
+
+The delivered 0.0.6 archive was applied to GitHub commit 4073f16 (0.0.5);
+the 0.0.7 update includes cumulative changed paths from that commit.
+Linux x86_64 Rust 1.100.1: fmt, check, strict Clippy, release build and 71
+Rust tests (63 library, 5 UI, 3 CLI) passed. See the PTY results in
+[examples/terminal_results_007.txt](examples/terminal_results_007.txt).
+The first real Git and IPython %ed -x invocation tests passed; the tests
+compare current Classic behavior and actual files, not future TOML options.
+
+Save As is currently a typed path with Tab to reuse the current name.
+The full picker and final colon commands are pending. Ctrl+Shift+S depends
+on terminal support; F2 is a temporary fallback. External reload resets
+old history, and coarse metadata checks cannot guarantee protection from
+arbitrary concurrent writers in every filesystem race. See ARCHITECTURE.md.
+No Windows/macOS runtime tests. No new dependencies.
+
 ## Next checkpoint
 
-Build a minimal interactive terminal frontend using production opening,
-viewport and document/command interfaces. Wire opening-state handoff,
-rendering, resize, basic keyboard and mouse input and safe terminal exit.
-Implement ordinary safe save/watch lifecycle and profile keymaps in
-subsequent checkpoints. Native clone fast paths and cross-platform runtime
-validation remain pending; keep the persistent text tree unchanged.
-
+Implement shared command catalog and key-sequence dispatch for Classic,
+Helix2 and Vim; generate grouped help and build the reusable picker/overlay
+components. Add configuration precedence and caller-invariance regression
+coverage as actual settings become available.
 Resource licensing and the final project license remain open decisions.

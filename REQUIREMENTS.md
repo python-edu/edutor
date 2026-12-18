@@ -1,6 +1,6 @@
 # Edutor requirements
 
-Status: initial specification, agreed in the design discussion of 16 December 2026.
+Status: specification agreed on 16 December 2026, supplemented on 18 December 2026.
 
 This document defines an independent, open-source terminal text editor written in
 Rust. It is the authoritative functional and non-functional specification, not a
@@ -48,6 +48,14 @@ implemented or tested simply because it appears here.
 - F12. Maintain a public open-source project that other programmers can build,
   understand, modify and contribute to. English is the language of source code,
   comments, technical documentation and UI labels.
+- F13. Preserve editing behavior regardless of the invoking program. Launch
+  from a terminal, applications menu, file manager, Git or IPython must not
+  implicitly change profile, keys, indentation, line numbering, theme, mouse,
+  completion, ruler or scrolling settings. Caller-specific changes require an
+  explicit, documented Edutor option or a deliberate user configuration.
+  Normal language-specific rules still apply. The actual terminal can limit
+  which key events reach Edutor; do not silently change editor semantics to
+  imitate the caller.
 
 The target is a compact editor, not an IDE, spreadsheet, Git client, language
 server manager or Markdown viewer. Implement the operations that yield the most
@@ -783,6 +791,15 @@ Resources for custom dictionaries are not necessarily TOML. Exact resource
 directories and optional template generation for auxiliary files depend on the
 platform and implementation. Main configuration template is mandatory.
 
+Settings precedence, highest to lowest: explicit changes made by the user
+during the current run; explicit documented Edutor command-line overrides;
+user TOML (including intentional language or view-specific settings);
+embedded defaults. Use the same user configuration regardless of caller
+or launch directory. Neither Git nor IPython may implicitly change the
+active profile or language/view settings. Environment variables needed for
+terminal capability, user paths or a deliberately documented Edutor setting
+are distinct from implicit caller-based editing overrides.
+
 ## 8.2 Main config template
 
 At installation (and if a configuration is deliberately created), generate a
@@ -898,6 +915,11 @@ providers do not duplicate list UI.
 
 - Main selection windows centered, proposed default width 60% of viewport;
   adapt dimensions to terminal size and content.
+- F1 help is a centered, content-sized overlay, not a replacement of the
+  document view. Keep the document visible around it whenever terminal size
+  permits; allow keyboard/mouse scrolling and filtering. Close with Esc,
+  restoring cursor, selections, and viewport without altering the document.
+  Apply the same overlay principles to the other selection dialogs.
 - Completion popup at cursor; diagnostic summary near affected line without
   disrupting editing; command-prefix hints automatically displayed as configured.
 - One independent active overlay at a time; opening another independent overlay
@@ -1613,6 +1635,11 @@ Important acceptance cases:
   exact/prefix/substring, no matches, cyclic Tab/Shift+Tab, indentation priority,
   parentheses deduplication;
 - correct Enter and o/O indentation for Python and TOML, independent of LSP;
+- launch Edutor directly and via real Git commit and IPython %ed; compare
+  effective editing behavior and settings for equivalent file types, including
+  indentation, Tab, line numbers, keyboard/mouse and configured profile;
+- centered F1 overlay with background visible, query, scroll, resize, Esc and
+  unchanged cursor/selection/viewport;
 - external file reload, external modification conflict, atomic replace/remove,
   safe save-as and unsaved change protection;
 - :w Enter vs :w Tab, direct filename, overwrite and save failure scenarios;

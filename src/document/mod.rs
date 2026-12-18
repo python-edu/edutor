@@ -57,6 +57,7 @@ pub enum DocumentError {
     StaleRevision,
     RevisionExhausted,
     ReadOnly,
+    ModifiedDocument,
     InvalidSelections,
     InvalidSelectionOutcome,
 }
@@ -70,6 +71,7 @@ impl fmt::Display for DocumentError {
             Self::StaleRevision => write!(out, "operation targets an outdated revision"),
             Self::RevisionExhausted => write!(out, "document revision counter exhausted"),
             Self::ReadOnly => write!(out, "document is read-only"),
+            Self::ModifiedDocument => write!(out, "unsaved changes prevent external reload"),
             Self::InvalidSelections => {
                 write!(out, "a selection set needs one valid primary selection")
             }
@@ -240,6 +242,25 @@ impl Document {
     pub fn snapshot_for_save(&mut self) -> DocumentSnapshot {
         self.break_group();
         self.snapshot()
+    }
+
+    /// Adopt a verified disk revision only while clean. Keep document
+    /// identity and monotonic revisions, but clear old history at this
+    /// explicit external replacement boundary.
+    pub fn reload_clean(&mut self, text: TextBuffer) -> Result<()> {
+        if self.is_modified() {
+            return Err(DocumentError::ModifiedDocument);
+        }
+        let revision = self.next_revision()?;
+        self.current = State {
+            identity: revision,
+            text,
+        };
+        self.revision = revision;
+        self.saved = revision;
+        self.undo.clear();
+        self.redo.clear();
+        Ok(())
     }
 
     pub fn is_modified(&self) -> bool {

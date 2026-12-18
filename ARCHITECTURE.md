@@ -690,6 +690,46 @@ palette. Restart creates a new copy rather than modifying the bundled resource
 or unexpectedly resetting a currently edited tutorial. Test lesson commands
 against the implemented command catalog.
 
+## 9.2 First interactive terminal frontend (0.0.6)
+
+The binary-level `src/ui/` modules form a replaceable adapter to the
+terminal. The library-level text, document and shared commands remain
+independent of terminal crates. Responsibilities:
+
+- `input.rs`: provisional Classic key events to shared command IDs; future
+  profile/key sequence dispatch belongs here, not in text storage.
+- `layout.rs`: bounded visible-row layout, grapheme/cell widths, real-text
+  selections, horizontal viewport, mouse position mapping and scroll margin.
+- `opening.rs`: provisional viewport, captured complete rows, early command
+  journal and transition to the normal document; no terminal events.
+- `terminal.rs`: terminal session guard, drawing, event batching and cleanup.
+- `mod.rs`: app state, command dispatch, prompts, deferred commands and
+  background non-overwriting export.
+
+Crossterm provides terminal mechanics only; layout, editor state, operation
+semantics and visual style are Edutor's own. The Unix level-triggered event
+source is enabled after a real PTY burst exposed unread input with the
+default event source. unicode-width is only used for cell-width measurement.
+Neither dependency decides editor commands or document structure.
+
+The opening view shows verified source rows, not an empty blocking wait.
+Commands requiring unprepared context are deferred. Captured region bytes
+are not replaced with stale source bytes. During handoff, pending commands
+are replayed in bounded batches. Export works from a snapshot on a worker;
+existing paths are never overwritten. The dirty flag remains true after
+export because the original document has not been saved. Snapshot storage
+uses the user-local cache or EDUTOR_CACHE_DIR rather than a potentially
+RAM-backed temporary directory.
+
+This is a checkpoint, not a finished rendering/interaction subsystem:
+single document/view, provisional keymap, no styling language providers,
+no visual wrapping, logical grapheme-column vertical movement, bounded
+long-line presentation and no final configuration or navigation picker.
+Ordinary safe save, external file watching, all profiles, system clipboard
+and final display-coordinate rules remain separate work.
+
+---
+
 # 10. Files and document lifecycle
 
 Use shared file service for open/save, picker index and external change
@@ -775,6 +815,56 @@ Picker index starts with shallow entries and traverses progressively. Reuse
 index rather than rerunning filesystem scan for every character. Limit work
 when no search is active, avoid watcher/resource explosion for recursive Home
 search, honor filters and avoid cycles.
+
+---
+
+## 10.2 Ordinary file lifecycle (0.0.7)
+
+The isolated file I/O worker adapter (`src/ui/file_io.rs`) consumes the
+immutable document snapshot and original verified source stamp. No terminal
+event or profile logic is involved. The app serializes saves and marks the
+specific saved snapshot, not an arbitrary current text revision. Edits
+made while writing remain dirty. Save As rebinds the current document
+without rebuilding its edit history or modifying the previous source.
+
+For an existing target, check regular-file status, writable access, sampled
+source identity and permissions before streaming and immediately before
+replacement. Use a private temporary directory in the same parent; write
+and sync exact text bytes, copy ordinary permissions, rename the file, and
+verify the published name using the writing handle. For a new name, publish
+with a same-filesystem no-clobber hard link. Do not silently fall back to
+truncating the target. An unsupported filesystem reports failure. Symlink
+and multiple-hard-link overwrite are deliberately refused at this checkpoint.
+Ownership, ACLs and extended attributes are not yet fully preserved. On
+Unix, directory sync is best effort. Metadata checking is optimistic: a
+portable stat-then-rename cannot exclude an arbitrary writer in the final
+race window or detect all metadata-preserving writes. Windows/macOS
+runtime and advanced filesystem semantics still require verification.
+
+A background check compares the exact last loaded/saved stamp every
+500 ms plus work/scheduling time. If clean, prepare the changed disk
+revision without replacing the displayed text until success. If local text
+is dirty, or becomes dirty during reload, discard the candidate, retain
+local edits, and report a persistent conflict. Removal retains the old
+buffer and quitting requires Save/Discard/Cancel even without local edits.
+A removed name can be restored through explicit Save As with no-clobber
+publication. A successful reload preserves document identity and increments its
+revision, clamps the old logical selection endpoints and scroll location
+to the new document, and resets old Undo/Redo history (future improvement).
+Save results invalidate in-flight watcher results; each revision's backing
+lifetime remains governed by the unchanged persistent text tree.
+
+F1 now uses the same centered terminal overlay geometry as save and quit
+prompts. The document is drawn first; overlays are drawn over only their
+content-sized area, keeping the status bar and surrounding document visible.
+Help supports filtering and scrolling. Fully shared command-catalog-derived
+help, complete file picker, and final key sequences are future checkpoints.
+
+Invocation context is not a settings provider. Git commit messages, IPython
+temporary Python files and ordinary launch use one input/command/setting
+path. The configuration layer will have the precedence defined in
+REQUIREMENTS.md, not caller-specific hidden overrides. Only currently
+implemented Classic behavior has been validated through those callers.
 
 ---
 

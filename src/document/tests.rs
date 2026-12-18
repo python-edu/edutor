@@ -610,3 +610,26 @@ fn randomized_multiselection_transactions_and_history_match_string_oracle() {
         }
     }
 }
+
+#[test]
+fn external_reload_preserves_identity_advances_revision_and_rejects_dirty() {
+    let mut doc = Document::new(
+        DocumentId(42),
+        TextBuffer::from("first"),
+        HistoryLimits::default(),
+    );
+    let before = doc.version();
+    doc.reload_clean(TextBuffer::from("other")).unwrap();
+    assert_eq!(doc.version().document, before.document);
+    assert_ne!(doc.version().revision, before.revision);
+    assert!(!doc.is_modified());
+    let selections =
+        SelectionSet::single(doc.text(), Selection::caret(ByteOffset::new(0))).unwrap();
+    let tx = Transaction::replace_selections(doc.version(), VIEW, selections, "X", None);
+    doc.commit(tx).unwrap();
+    assert!(matches!(
+        doc.reload_clean(TextBuffer::from("external")),
+        Err(DocumentError::ModifiedDocument)
+    ));
+    assert!(doc.is_modified());
+}

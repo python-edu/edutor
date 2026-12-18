@@ -2,12 +2,22 @@
 
 ## Requirements
 
-Rust and Cargo. The production text and document modules remain independent of
-third-party libraries. The shared command layer uses the single locked dependency
-`unicode-segmentation` 1.14.0 (MIT OR Apache-2.0, no normal dependencies of its own).
-It performs Unicode grapheme segmentation only; no external editor or runtime
-service is required. Its source includes LICENSE-MIT, LICENSE-APACHE and COPYRIGHT.
-Include applicable notices/licenses when distributing Edutor binaries.
+Rust and Cargo. Text storage and document modules remain independent of
+third-party libraries. Three direct dependencies are locked:
+
+| Crate | Version | Purpose | License |
+|---|---|---|---|
+| unicode-segmentation | 1.14.0 | Grapheme navigation | MIT OR Apache-2.0 |
+| unicode-width | 0.2.3 | Terminal cell widths | MIT OR Apache-2.0 |
+| crossterm | 0.29.0 | Terminal events and operations | MIT |
+
+Unicode crates do not bring normal dependencies of their own. Crossterm
+has transitive and platform-specific dependencies (28 resolved third-party
+packages for the current Linux target, including build-time dependencies). The Unix build enables
+`use-dev-tty` because the default event source left some buffered input
+unread during a 1,000-arrow PTY burst. The same test reaches exactly line
+1,001 with the replacement backend. Include applicable licenses and notices
+when distributing binaries; inspect `cargo tree --locked` for the target.
 
 Download locked build dependencies once using `cargo fetch --locked`; cached
 dependencies permit all subsequent checks and builds with `--offline`.
@@ -28,14 +38,53 @@ cargo build --release
 ./target/release/edutor --version
 ```
 
-The executable still provides a development status message, version and help.
-The library has the persistent text, document, command and progressive opening cores; interactive editing
-is not yet wired to the executable.
+The first interactive preview requires a terminal. Run
+`./target/release/edutor [FILE]`, or omit the filename for an empty document.
+F1 opens centered help; Ctrl+Q exits (Save/Discard/Cancel for dirty text).
+Ctrl+S saves the current path; Ctrl+Shift+S (when reported by terminal) or
+temporary F2 opens Save As. Existing targets require confirmation when
+distinct from the current file. Normal save streams an immutable revision
+to a private same-directory sibling, syncs file data and publishes it using
+rename or a no-clobber hard link. A normal overwrite refuses a changed,
+deleted, read-only, symlink or multiply linked target. New names require
+hard-link support in the destination filesystem. No unsafe truncate-in-place
+fallback. See ARCHITECTURE.md for metadata and concurrency limitations.
 
-The checks and native Linux x86_64 release build were verified with Rust 1.100.1.
-Other platforms have not been tested. All checks for 0.0.5 were run offline
-after fetching the locked Unicode dependency.
+Clean documents reload external changes in the background. Dirty text and
+deleted-file contents are retained. The metadata polling interval is 500 ms
+plus filesystem and scheduler latency; opening/reload/save work is not
+performed inside the terminal event handler. Recovery export still exists
+for failed opening/deferred edit handoff.
 
+Opening stores private disk snapshots in the user cache: Linux
+`$XDG_CACHE_HOME/edutor` or `~/.cache/edutor`, macOS
+`~/Library/Caches/Edutor`, Windows `%LOCALAPPDATA%/Edutor/cache`.
+`EDUTOR_CACHE_DIR` can choose another directory, preferably on a disk with
+sufficient free space. If no platform cache base is available the system
+temporary directory is used. Normal exit cleans up private snapshots.
+
+The checks and native Linux x86_64 release build were verified with Rust
+1.100.1. Windows and macOS runtime behavior has not been tested.
+
+## Interactive terminal test
+
+```bash
+python3 tests/terminal_smoke.py target/release/edutor
+python3 tests/terminal_smoke.py target/release/edutor 30000000
+```
+
+The Python standard-library test drives an actual pseudo-terminal (PTY),
+checks visible terminal output, centered help/filter, ordinary save and Save
+As, terminal restoration, external in-place updates/rename/deletion, dirty
+conflicts and overwrite confirmation including a changed confirmed target.
+When installed, Git and IPython are exercised as actual caller processes.
+Optional large-file tests check first viewport, the 1,000-arrow burst,
+early edits, edits during background save, and full output byte equality. Large fixtures and cache are isolated in a temporary directory
+under the working directory; `EDUTOR_TEST_DIR` can select an existing
+disk-backed directory. Allow at least 9.6 GB free for 30 million rows (second save needs a temporary sibling),
+plus build files. PTY timings include process startup for the first view
+and polling; they are not physical screen refresh measurements. See
+[examples/terminal_results_007.txt](examples/terminal_results_007.txt).
 
 ## Production text storage benchmark
 

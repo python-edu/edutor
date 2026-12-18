@@ -1,0 +1,447 @@
+//! Coordinate verified provisional frames, early edit regions and stable
+//! document handoff. No terminal event handling or rendering.
+use super::layout::{self, Row, Size, View};
+use edutor::{
+    commands::{Command, CursorState, Direction, Motion, SelectionBehavior},
+    document::{Document, DocumentId, HistoryLimits, Selection, SelectionSet, ViewId},
+    files::{EarlyEdits, EarlyError, Frame, Motion as FileMotion, Opening, Prepared},
+    text::{ByteOffset, LineIndex, SourceStamp, TextBuffer, TextError},
+};
+use std::{io, path::PathBuf, sync::Arc};
+
+/// Snapshots can be several gigabytes: prefer persistent user-local storage
+/// to the system temporary directory (which may be a small RAM filesystem).
+pub(super) fn cache_directory() -> io::Result<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|p| p.join("Edutor").join("cache"));
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|p| p.join("Library").join("Caches").join("Edutor"));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|p| p.join(".cache"))
+        })
+        .map(|p| p.join("edutor"));
+    #[cfg(not(any(unix, windows)))]
+    let base: Option<PathBuf> = None;
+    let path = std::env::var_os("EDUTOR_CACHE_DIR")
+        .map(PathBuf::from)
+        .or(base)
+        .unwrap_or_else(std::env::temp_dir);
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&path)?;
+    Ok(path)
+}
+
+pub(crate) const VIEW_ID: ViewId = ViewId(1);
+pub(crate) const DOC_ID: DocumentId = DocumentId(1);
+
+pub(crate) struct Ready {
+    pub document: Document,
+    pub view: View,
+    pub source: Option<Arc<SourceStamp>>,
+}
+
+impl Ready {
+    pub fn empty() -> Self {
+        Self {
+            document: Document::new(DOC_ID, TextBuffer::default(), HistoryLimits::default()),
+            view: View::default(),
+            source: None,
+        }
+    }
+}
+
+struct Region {
+    anchor: u64,
+    view: View,
+}
+
+pub(crate) struct OpeningView {
+    task: Opening,
+    journal: EarlyEdits,
+    frame: Option<Frame>,
+    latest: u64,
+    waiting: bool,
+    active: Option<Region>,
+    prepared: Option<Prepared>,
+    pub failure: Option<String>,
+    viewport_error: Option<String>,
+    last_percent: u64,
+}
+
+impl OpeningView {
+    pub fn start(source: PathBuf) -> layout::Result<Self> {
+        let task = Opening::start(source, cache_directory()?)?;
+        let journal = EarlyEdits::new(&task);
+        Ok(Self {
+            task,
+            journal,
+            frame: None,
+            latest: 0,
+            waiting: true,
+            active: None,
+            prepared: None,
+            failure: None,
+            viewport_error: None,
+            last_percent: u64::MAX,
+        })
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.journal.undo_depth() != 0
+    }
+    pub fn has_early_history(&self) -> bool {
+        self.journal.undo_depth() != 0 || self.journal.redo_depth() != 0
+    }
+
+    pub fn progress(&self) -> u64 {
+        let p = self.task.progress();
+        if p.total_bytes == 0 {
+            0
+        } else {
+            ((u128::from(p.copied_bytes) * 100) / u128::from(p.total_bytes)) as u64
+        }
+    }
+
+    pub fn newline(&self) -> Option<&'static str> {
+        let frame = self.frame.as_ref()?;
+        if frame.anchor() != 0 {
+            return None;
+        }
+        frame.rows().first().filter(|r| r.is_complete()).map(|r| {
+            if r.bytes().ends_with(b"\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            }
+        })
+    }
+
+    pub fn status(&self) -> String {
+        if let Some(error) = &self.failure {
+            return format!("Opening failed: {error} | Ctrl+S recovery");
+        }
+        if let Some(error) = &self.viewport_error {
+            return format!("Viewport unavailable: {error}");
+        }
+        let status = if self.waiting {
+            "Loading viewport"
+        } else if self.active.is_some() {
+            "Early edit"
+        } else {
+            "Opening preview"
+        };
+        format!("{status} {}%", self.progress())
+    }
+
+    /// The caller must not relabel an old frame as the newly requested one.
+    pub fn rows(&self, size: Size) -> layout::Result<(Vec<Row>, usize)> {
+        if (self.waiting || self.viewport_error.is_some()) && self.failure.is_none() {
+            return Ok((Vec::new(), 3.min(size.width.saturating_sub(1))));
+        }
+        if let Some(region) = &self.active {
+            let text = self.journal.text(region.anchor)?;
+            return Ok((
+                region.view.rows(text, size, None)?,
+                size.gutter(text.line_count()),
+            ));
+        }
+        let Some(frame) = &self.frame else {
+            return Ok((Vec::new(), 0));
+        };
+        // Provisional row numbers are exact only while there are no edits and
+        // the worker knows the original line number.
+        let known = (!self.has_early_history())
+            .then_some(frame.known_line())
+            .flatten();
+        let gutter = size.gutter(known.unwrap_or(0) + frame.rows().len() as u64);
+        let width = size.width.saturating_sub(gutter);
+        let mut rows = Vec::new();
+        for (i, row) in frame.rows().iter().take(size.rows()).enumerate() {
+            let number = known.map(|n| n + i as u64 + 1);
+            if self.journal.captured_position(row.start())?.is_some() {
+                // Don't present original bytes as current text after a region
+                // has been edited. Clicking this row opens its frozen version.
+                let mut marker = layout::raw_row(b"[captured region]", number, width, true);
+                marker.editable = false;
+                rows.push(marker);
+            } else {
+                rows.push(layout::raw_row(
+                    row.bytes(),
+                    number,
+                    width,
+                    row.is_complete(),
+                ));
+            }
+        }
+        Ok((rows, gutter))
+    }
+
+    fn select_region(&mut self, anchor: u64, position: u64, size: Size) -> layout::Result<()> {
+        let text = self.journal.text(anchor)?;
+        let mut view = View::default();
+        view.set_caret(text, position, false)?;
+        view.top = text.line_of(ByteOffset::new(position))?.get();
+        view.reveal(text, size)?;
+        self.active = Some(Region { anchor, view });
+        Ok(())
+    }
+
+    /// Capture contiguous complete rows around the hit; existing edits are
+    /// revisited by original offset, not overwritten with live source bytes.
+    fn activate(&mut self, row_idx: usize, byte: u64, size: Size) -> layout::Result<()> {
+        let frame = self.frame.as_ref().ok_or("waiting for first viewport")?;
+        let row = frame.rows().get(row_idx).ok_or("row not available")?;
+        if let Some((anchor, position)) = self.journal.captured_position(row.start())? {
+            return self.select_region(anchor, position.get(), size);
+        }
+        if !row.is_complete() || std::str::from_utf8(row.bytes()).is_err() {
+            return Err("row is clipped or invalid; wait for stable document".into());
+        }
+        let mut first = row_idx;
+        while first > 0 {
+            let previous = &frame.rows()[first - 1];
+            if !previous.is_complete()
+                || self.journal.captured_position(previous.start())?.is_some()
+                || std::str::from_utf8(previous.bytes()).is_err()
+            {
+                break;
+            }
+            first -= 1;
+        }
+        let mut end = row_idx + 1;
+        while let Some(next) = frame.rows().get(end) {
+            if !next.is_complete()
+                || self.journal.captured_position(next.start())?.is_some()
+                || std::str::from_utf8(next.bytes()).is_err()
+            {
+                break;
+            }
+            end += 1;
+        }
+        let position = row.start() - frame.rows()[first].start() + byte;
+        let anchor = self.journal.capture(frame, first..end)?;
+        self.select_region(anchor, position, size)
+    }
+
+    pub fn click(&mut self, row: usize, byte: u64, extend: bool, size: Size) -> layout::Result<()> {
+        if self.waiting || self.viewport_error.is_some() || self.failure.is_some() {
+            return Err("viewport not ready".into());
+        }
+        if let Some(region) = &mut self.active {
+            return region
+                .view
+                .set_caret(self.journal.text(region.anchor)?, byte, extend);
+        }
+        self.activate(row, byte, size)
+    }
+
+    pub fn scroll(&mut self, delta: i64) -> layout::Result<()> {
+        self.request(FileMotion::Scroll(delta))
+    }
+
+    fn request(&mut self, motion: FileMotion) -> layout::Result<()> {
+        if self.failure.is_some() {
+            return Err("opening failed; recovery is available".into());
+        }
+        self.latest = self.task.request(motion)?;
+        self.waiting = true;
+        self.viewport_error = None;
+        self.active = None;
+        Ok(())
+    }
+
+    /// Return false if the command requires stable document coordinates.
+    /// The owner retains it and all subsequent commands in FIFO order.
+    pub fn command(&mut self, command: &Command, size: Size) -> layout::Result<bool> {
+        if self.failure.is_some() {
+            return Ok(false);
+        }
+        if let Command::Undo { .. } | Command::Redo { .. } = command {
+            if self.waiting {
+                return Ok(false);
+            }
+            let result = if matches!(command, Command::Undo { .. }) {
+                self.journal.undo()
+            } else {
+                self.journal.redo()
+            };
+            if let Some(outcome) = result {
+                let text = self.journal.text(outcome.anchor)?;
+                let mut view = View::default();
+                view.cursors.set_selections(outcome.selections);
+                view.reveal(text, size)?;
+                self.active = Some(Region {
+                    anchor: outcome.anchor,
+                    view,
+                });
+            }
+            return Ok(true);
+        }
+        // Raw preview movement uses the original file worker; no full index.
+        if self.active.is_none()
+            && let Command::Move {
+                motion,
+                behavior: SelectionBehavior::Move,
+                count,
+            } = command
+        {
+            let motion = match motion {
+                Motion::Line(direction) => Some(FileMotion::Scroll(
+                    i64::from(*count)
+                        * if *direction == Direction::Forward {
+                            1
+                        } else {
+                            -1
+                        },
+                )),
+                Motion::DocumentStart => Some(FileMotion::Jump(0)),
+                Motion::DocumentEnd => Some(FileMotion::Jump(u64::MAX)),
+                _ => None,
+            };
+            if let Some(motion) = motion {
+                match self.request(motion) {
+                    Ok(()) => return Ok(true),
+                    Err(error) if error.downcast_ref::<TextError>().is_some_and(|e| matches!(e, TextError::Io(io) if io.kind() == std::io::ErrorKind::WouldBlock)) => return Ok(false),
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        if self.waiting || self.viewport_error.is_some() {
+            return Ok(false);
+        }
+        if self.active.is_none() && self.activate(0, 0, size).is_err() {
+            return Ok(false);
+        }
+        let region = self.active.as_mut().expect("activated region");
+        match self.journal.execute(
+            region.anchor,
+            VIEW_ID,
+            &mut region.view.cursors,
+            command.clone(),
+        ) {
+            Ok(_) => {
+                region
+                    .view
+                    .reveal(self.journal.text(region.anchor)?, size)?;
+                Ok(true)
+            }
+            Err(EarlyError::Invalid(_) | EarlyError::Limit) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn tick(&mut self, size: Size) -> layout::Result<bool> {
+        if self.failure.is_some() {
+            return Ok(false);
+        }
+        let mut changed = false;
+        if let Some((id, result)) = self.task.poll_frame()
+            && id == self.latest
+        {
+            self.waiting = false;
+            match result {
+                Ok(frame) => {
+                    let position = self.journal.captured_position(frame.anchor())?;
+                    self.frame = Some(frame);
+                    if let Some((anchor, offset)) = position {
+                        self.select_region(anchor, offset.get(), size)?;
+                    }
+                }
+                Err(error) => {
+                    // A failed bounded motion isn't an invalidated source.
+                    // Do not display the previous viewport as the new one.
+                    self.viewport_error = Some(error.to_string());
+                    self.active = None;
+                    if self.task.invalidated() {
+                        self.failure = Some(error.to_string());
+                    }
+                }
+            }
+            changed = true;
+        }
+        if self.prepared.is_none()
+            && let Some(result) = self.task.poll_prepared()
+        {
+            match result {
+                Ok(prepared) => self.prepared = Some(prepared),
+                Err(error) => self.failure = Some(error.to_string()),
+            }
+            changed = true;
+        }
+        let progress = self.progress();
+        if self.last_percent != progress {
+            self.last_percent = progress;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    pub fn can_adopt(&self) -> bool {
+        !self.waiting && self.prepared.is_some() && self.failure.is_none()
+    }
+
+    /// Called only on a worker; on failure the original journal is returned.
+    pub fn adopt(&mut self, size: Size) -> layout::Result<Ready> {
+        let prepared = self.prepared.as_ref().ok_or("snapshot not ready")?;
+        let document = self
+            .journal
+            .adopt(prepared, DOC_ID, HistoryLimits::default())?;
+        let text = document.text();
+        let mut view = View::default();
+        if let Some(region) = &self.active {
+            let local = self.journal.text(region.anchor)?;
+            let local_top =
+                local.line_start(LineIndex::new(region.view.top.min(local.line_count() - 1)))?;
+            let local_top = SelectionSet::new(local, vec![Selection::caret(local_top)], 0)?;
+            let top = self
+                .journal
+                .document_selections(&document, region.anchor, &local_top)?
+                .primary()
+                .head;
+            let selections = self.journal.document_selections(
+                &document,
+                region.anchor,
+                region.view.cursors.selections(),
+            )?;
+            view.top = text.line_of(top)?.get();
+            view.left = region.view.left;
+            view.cursors = CursorState::new(selections);
+            view.reveal(text, size)?;
+        } else if let Some(frame) = &self.frame {
+            let anchor = self.journal.document_frame_anchor(&document, frame)?;
+            view.top = text.line_of(anchor)?.get();
+            view.set_caret(text, anchor.get(), false)?;
+        }
+        Ok(Ready {
+            document,
+            view,
+            source: Some(prepared.source_stamp()),
+        })
+    }
+
+    pub fn recovery(&self) -> layout::Result<Vec<u8>> {
+        let mut output = Vec::new();
+        self.journal.write_recovery(&mut output)?;
+        Ok(output)
+    }
+
+    pub fn shutdown(self) {
+        self.task.shutdown();
+    }
+}

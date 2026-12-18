@@ -1,0 +1,4 @@
+normal_edit: keyboard, selection, Undo/Redo, mouse, CRLF, F1, resize, safe export, quit, TTY restore OK
+new_file: empty launch, bracketed UTF-8 paste, export OK
+large_preview: rows=30000000 first_view_ms=17.790 preview_before_ready=True burst_1000_ms=10.322 ready_cursor_ms=9806.403 full_ready_and_terminal_restore=true
+large_early_edit: rows=30000000 early_mode_observed=True history_and_export_match=true

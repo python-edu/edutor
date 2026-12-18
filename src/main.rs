@@ -1,29 +1,32 @@
-use std::process::ExitCode;
+mod ui;
+
+use std::{path::PathBuf, process::ExitCode};
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1);
-
-    match (args.next(), args.next()) {
-        (None, None) => {
-            println!(
-                "Edutor {} — progressive opening development",
-                edutor::VERSION
-            );
-            ExitCode::SUCCESS
-        }
-        (Some(argument), None) if argument == "--version" => {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let path = match args.as_slice() {
+        [] => None,
+        [argument] if argument == "--version" => {
             println!("Edutor {}", edutor::VERSION);
-            ExitCode::SUCCESS
+            return ExitCode::SUCCESS;
         }
-        (Some(argument), None) if argument == "--help" => {
-            println!("Usage: edutor [--version | --help]");
-            println!(
-                "The core supports progressive opening and early editing; the editor interface is not implemented yet."
-            );
-            ExitCode::SUCCESS
+        [argument] if argument == "--help" || argument == "-h" => {
+            println!("Usage: edutor [FILE | --version | --help]");
+            println!("Open a file or start a new document. F1 Help, Ctrl+Q Quit.");
+            println!("Preview: Ctrl+S saves, Ctrl+Shift+S (or temporary F2) saves as.");
+            return ExitCode::SUCCESS;
         }
+        [argument] if !argument.to_string_lossy().starts_with('-') => Some(PathBuf::from(argument)),
+        [separator, argument] if separator == "--" => Some(PathBuf::from(argument)),
         _ => {
             eprintln!("Unknown arguments. Run edutor --help.");
+            return ExitCode::FAILURE;
+        }
+    };
+    match ui::run(path) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Edutor: {error}");
             ExitCode::FAILURE
         }
     }
