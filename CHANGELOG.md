@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.11
+
+- Direct Classic Ctrl+K, Ctrl+G, Ctrl+N/P; Ctrl+Shift+N creates a document.
+  Counts support absolute line numbers and relative line movement.
+- Classic Ctrl+Up/Down navigates paragraphs; standard and keypad keys share
+  normalization. Extremely large paragraphs return a bounded-work notice
+  rather than silently making a partial jump.
+- EduSel w/W selects through the word end; b/B selects back to the start.
+  Forward selections display the cursor on the last actual grapheme.
+  Single j/k preserves column; multi-line counts jump to line start.
+  gl excludes LF/CRLF and no line terminator draws a fake space.
+- Contextual Kitty marker for opt-in shortcut forwarding, canonical palette
+  w filename (no saveas alias), clearer help and subdued mode backgrounds.
+- Two realistic Markdown and runnable Python test fixtures and regression
+  coverage of cursor endpoints, rendered output, saved bytes and shortcuts.
+
 ## 0.0.10
 
 - Approved name EduSel; modal Normal/Visual cursor uses active filename color.

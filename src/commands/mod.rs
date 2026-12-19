@@ -31,6 +31,10 @@ pub enum SelectionBehavior {
     Move,
     /// Start a fresh selection at the old active endpoint.
     FromHead,
+    /// Selection from the active displayed grapheme, with half-open storage.
+    FromActive,
+    /// Move from the active displayed grapheme without selecting.
+    MoveFromActive,
     /// Retain the old anchor and move the active endpoint.
     Extend,
     /// An inclusive character selection represented by half-open endpoints.
@@ -48,6 +52,9 @@ pub enum Motion {
     Line(Direction),
     /// Vertical movement between occupied character positions.
     LineCaret(Direction),
+    /// Relative physical line jump to column one.
+    LineStartRelative(Direction),
+    Paragraph(Direction),
     LineLast,
     LastLineStart,
     WordOnLine,
@@ -129,12 +136,14 @@ impl Command {
                     direction: Direction::Backward,
                     ..
                 } => "navigate.character.left",
-                Motion::Line(Direction::Forward) | Motion::LineCaret(Direction::Forward) => {
-                    "navigate.line.down"
-                }
-                Motion::Line(Direction::Backward) | Motion::LineCaret(Direction::Backward) => {
-                    "navigate.line.up"
-                }
+                Motion::Line(Direction::Forward)
+                | Motion::LineCaret(Direction::Forward)
+                | Motion::LineStartRelative(Direction::Forward) => "navigate.line.down",
+                Motion::Line(Direction::Backward)
+                | Motion::LineCaret(Direction::Backward)
+                | Motion::LineStartRelative(Direction::Backward) => "navigate.line.up",
+                Motion::Paragraph(Direction::Forward) => "navigate.paragraph.next",
+                Motion::Paragraph(Direction::Backward) => "navigate.paragraph.previous",
                 Motion::LineLast => "navigate.line.last_character",
                 Motion::LastLineStart => "navigate.document.last_line_start",
                 Motion::WordOnLine => "navigate.word.next_on_line",
@@ -233,6 +242,7 @@ pub enum CommandError {
     Document(DocumentError),
     ZeroCount,
     GraphemeContext,
+    ParagraphLimit,
 }
 pub type Result<T> = std::result::Result<T, CommandError>;
 
@@ -242,6 +252,10 @@ impl fmt::Display for CommandError {
             Self::Document(error) => write!(out, "{error}"),
             Self::ZeroCount => write!(out, "command count must be positive"),
             Self::GraphemeContext => write!(out, "unable to resolve Unicode grapheme context"),
+            Self::ParagraphLimit => write!(
+                out,
+                "Paragraph is too large for immediate navigation; use Go to line"
+            ),
         }
     }
 }
@@ -282,6 +296,19 @@ impl CursorState {
     }
     pub fn selections(&self) -> &SelectionSet {
         &self.selections
+    }
+    /// Character-position display shares exactly the same endpoint conversion
+    /// as modal movement. The logical half-open selection is never changed.
+    pub fn display_head(
+        &self,
+        text: &crate::text::TextBuffer,
+        inclusive: bool,
+    ) -> Result<ByteOffset> {
+        let selection = self.selections.primary();
+        if inclusive && !selection.is_caret() && !selection.is_backward() {
+            return motion::active_grapheme(text, &mut Graphemes::new(text)?, selection);
+        }
+        Ok(selection.head)
     }
     pub fn set_selections(&mut self, selections: SelectionSet) {
         *self = Self::new(selections);
@@ -372,12 +399,13 @@ pub fn execute(
                         direction, count, ..
                     } => motion::delete_chars(&mut g, selection, direction, count)?,
                     Command::DeleteToLineEnd => {
-                        let end = motion::line_content_end(text, text.line_of(selection.head)?)?;
-                        // D starts at active endpoint, not the old selection's start.
-                        let start = if selection.head < end && !g.is_boundary(selection.head)? {
-                            g.prev(selection.head)?
+                        let head = motion::active_grapheme(text, &mut g, selection)?;
+                        let end = motion::line_content_end(text, text.line_of(head)?)?;
+                        // D starts at the visible active character.
+                        let start = if head < end && !g.is_boundary(head)? {
+                            g.prev(head)?
                         } else {
-                            selection.head
+                            head
                         };
                         Selection::new(start, start.max(end))
                     }
@@ -453,8 +481,39 @@ pub fn execute(
                         } else {
                             (selection.anchor, g.prev(selection.head)?)
                         }
+                    } else if matches!(
+                        behavior,
+                        SelectionBehavior::MoveFromActive | SelectionBehavior::FromActive
+                    ) {
+                        let head = if behavior == SelectionBehavior::FromActive
+                            && matches!(
+                                motion,
+                                Motion::WordEnd(_) | Motion::Character(Direction::Forward)
+                            )
+                            && !selection.is_caret()
+                            && !selection.is_backward()
+                        {
+                            selection.head
+                        } else {
+                            motion::active_grapheme(doc.text(), &mut g, selection)?
+                        };
+                        (selection.anchor, head)
                     } else {
                         (selection.anchor, selection.head)
+                    };
+                // On an insertion boundary at the physical line end, gl
+                // still selects the last actual character, not the newline.
+                let visual_head =
+                    if behavior == SelectionBehavior::FromActive && motion == Motion::LineEnd {
+                        let line = doc.text().line_of(visual_head)?;
+                        let end = motion::line_content_end(doc.text(), line)?;
+                        if visual_head == end && doc.text().line_start(line)? < end {
+                            g.prev(end)?
+                        } else {
+                            visual_head
+                        }
+                    } else {
+                        visual_head
                     };
                 let (next, column) = match motion::target(
                     doc.text(),
@@ -466,7 +525,32 @@ pub fn execute(
                 )? {
                     Some((target, column)) => {
                         let next = match behavior {
-                            SelectionBehavior::Move => Selection::caret(target),
+                            SelectionBehavior::Move | SelectionBehavior::MoveFromActive => {
+                                Selection::caret(target)
+                            }
+                            SelectionBehavior::FromActive => {
+                                // Backward ranges include the origin glyph too,
+                                // but never introduce a line ending at the origin.
+                                let origin = if (target < visual_head
+                                    || target == visual_head
+                                        && matches!(
+                                            motion,
+                                            Motion::Find {
+                                                direction: Direction::Backward,
+                                                ..
+                                            }
+                                        ))
+                                    && visual_head
+                                        < motion::line_content_end(
+                                            doc.text(),
+                                            doc.text().line_of(visual_head)?,
+                                        )? {
+                                    g.next(visual_head)?
+                                } else {
+                                    visual_head
+                                };
+                                Selection::new(origin, target)
+                            }
                             SelectionBehavior::FromHead => Selection::new(selection.head, target),
                             SelectionBehavior::Extend => Selection::new(selection.anchor, target),
                             SelectionBehavior::Inclusive if target >= visual_anchor => {
@@ -528,11 +612,11 @@ pub fn execute(
                         }
                         Command::CancelSelection => Selection::caret(selection.head),
                         Command::CancelInclusiveSelection => {
-                            let head = if selection.is_caret() || selection.is_backward() {
-                                selection.head
-                            } else {
-                                Graphemes::new(doc.text())?.prev(selection.head)?
-                            };
+                            let head = motion::active_grapheme(
+                                doc.text(),
+                                &mut Graphemes::new(doc.text())?,
+                                selection,
+                            )?;
                             Selection::caret(head)
                         }
                         Command::BeforeSelection => Selection::caret(selection.range().start()),

@@ -261,7 +261,7 @@ impl Editor {
             screen.gutter = 0;
             self.screen_buffer = self.active;
         }
-        self.buffer().screen(screen, &self.input)?;
+        self.buffers[self.active].screen(screen, &self.input)?;
         screen.tabs = self.tabs();
         if !self.prefix.is_empty() {
             screen.status = format!("{} | {}", screen.status, self.prefix);
@@ -278,7 +278,7 @@ impl Editor {
             );
             screen.overlay = Some(rows);
         } else if let Some(query) = &self.palette {
-            screen.overlay = Some(palette_lines(query, self.size));
+            screen.overlay = Some(palette_lines(query, self.size, self.input.profile));
         } else if screen.overlay.is_none() && self.hint_visible {
             screen.overlay = Some(help::prefix(
                 &self.prefix,
@@ -290,7 +290,12 @@ impl Editor {
     }
     fn dispatch(&mut self, action: Action) -> layout::Result<()> {
         match action {
-            Action::Command(command) => self.buffer_mut().command(command)?,
+            Action::Command(command) => {
+                let inclusive =
+                    self.input.mode != Mode::Insert && self.input.profile != Profile::Classic;
+                self.buffer_mut().set_cursor_policy(inclusive);
+                self.buffer_mut().command(command)?;
+            }
             Action::Quit => self.begin_exit(false),
             Action::Close => self.begin_exit(true),
             Action::Help => {
@@ -304,6 +309,7 @@ impl Editor {
             Action::New => self.open(None)?,
             Action::Buffer(d) => self.cycle(d),
             Action::Palette => self.palette = Some(String::new()),
+            Action::GoToLine => self.palette = Some("goto ".into()),
             Action::Notice(msg) => self.buffer_mut().message = msg.into(),
         }
         Ok(())
@@ -315,14 +321,32 @@ impl Editor {
             .map_or((command, ""), |(a, b)| (a, b.trim()));
         match name {
             "w" if arg.is_empty() => self.dispatch(Action::Save)?,
-            "w" | "saveas" if !arg.is_empty() => {
+            "w" if !arg.is_empty() => {
                 let path = PathBuf::from(arg);
                 if !self.target_available(&path) {
                     return Err("Target already open in another buffer".into());
                 }
                 self.buffer_mut().choose_save_path(path)?;
             }
-            "saveas" => self.dispatch(Action::SaveAs)?,
+            "goto" => {
+                let line = arg
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or("Enter a positive line number")?;
+                self.dispatch(Action::Command(Command::Move {
+                    motion: edutor::commands::Motion::GoToLine(line - 1),
+                    behavior: edutor::commands::SelectionBehavior::Move,
+                    count: 1,
+                }))?;
+            }
+            "first-nonblank" if arg.is_empty() => {
+                self.dispatch(Action::Command(Command::Move {
+                    motion: edutor::commands::Motion::FirstNonWhitespace,
+                    behavior: edutor::commands::SelectionBehavior::Move,
+                    count: 1,
+                }))?
+            }
             "select-lines" | "delete-lines" => {
                 let count = if arg.is_empty() {
                     1
@@ -539,7 +563,8 @@ impl Editor {
 const PALETTE: &[(&str, &str)] = &[
     ("w", "Save"),
     ("w filename", "Save As"),
-    ("saveas", "Save As"),
+    ("goto line", "Go to line number"),
+    ("first-nonblank", "Go to first nonblank character"),
     ("new", "New document"),
     ("o path", "Open document"),
     ("q", "Close document"),
@@ -552,8 +577,12 @@ const PALETTE: &[(&str, &str)] = &[
     ("keys", "Inspect terminal key events"),
     ("hints on / off", "Prefix hints"),
 ];
-fn palette_lines(query: &str, size: Size) -> Vec<String> {
-    let mut rows = vec![format!("Command: :{query}")];
+fn palette_lines(query: &str, size: Size, profile: Profile) -> Vec<String> {
+    let mut rows = vec![if profile == Profile::Classic {
+        format!("Command: {query}")
+    } else {
+        format!("Command: :{query}")
+    }];
     let needle = query.to_lowercase();
     rows.extend(
         PALETTE

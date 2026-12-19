@@ -420,3 +420,36 @@ other planned functions are not complete; they are not advertised as ready.
 Preserve the release gate and shared stable operation IDs. Implement the
 common picker and TOML-backed keymap and settings, exposing only tested
 operations and retaining profile-independent editing semantics.
+
+## Version 0.0.11 verification
+
+- Full current REQUIREMENTS.md reread, amended for direct Classic key
+  bindings, relative/absolute counts, paragraph navigation, scoped terminal
+  key priority, exact modal grapheme endpoints, descriptive help and test
+  fixtures. Core selection storage remains independent of profiles.
+- Native Linux x86_64: cargo fmt --check, cargo check --all-targets,
+  cargo clippy --all-targets -- -D warnings, cargo test (69 library,
+  10 UI/binary, 3 CLI tests; 82 passed), release build.
+- Extracted release executable validated in real PTY integration scenarios,
+  including all previous regression tests, direct line deletion, keypad and
+  modified arrow events, count/jump semantics, buffer cycling, Save As,
+  both shifted-S encodings, Kitty enter/exit marker, real terminal cursor
+  coordinates, Unicode and exact saved CRLF bytes after gl/d, word motions
+  and find/till. Existing Git commit and real IPython %ed tests passed.
+- 30 million rows: first visible viewport 15.918 ms, 1,000-arrow burst
+  10.360 ms, full ready cursor 13035.676 ms. Early edits, Undo/history,
+  Save As, edits during save and full byte comparison passed. Measurements
+  are from this environment, not physical monitor timings or a guarantee
+  on every machine. Raw output: examples/terminal_results_011.txt.
+- Two substantial startup fixtures: editor-test.md (83 lines) and
+  editor-test.py (84 lines; executed successfully using Python 3).
+- Kitty's normal Ctrl+Shift+S action may paste the primary selection.
+  The editor implements an opt-in conditional mapping marker. The README
+  describes the user's terminal configuration and reliable F3 palette
+  w filename fallback. Physical Kitty input/passthrough, particular user
+  keyboard hardware, Windows and macOS runtime remain unverified.
+- Paragraph traversal has a 20,000 synchronous scan-step budget; excessive
+  paragraphs return a notice and leave the cursor unchanged, rather than a
+  false destination or unbounded synchronous scan. Full async traversal,
+  the final file picker (w Tab), full profile parity and editable keymap
+  TOML are still pending. No new unrelated functionality exposed.

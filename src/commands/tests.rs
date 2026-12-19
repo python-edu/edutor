@@ -420,8 +420,8 @@ fn multiple_deletions_merge_derived_ranges_without_losing_original_carets() {
 fn delete_to_line_end_uses_active_endpoint_not_selected_range() {
     let (mut doc, mut cursors) = setup("abcde\r\nnext", vec![sel(0, 2)], 0);
     run(&mut doc, &mut cursors, Command::DeleteToLineEnd);
-    assert_eq!(contents(&doc), "ab\r\nnext");
-    assert_eq!(cursors.selections().primary(), caret(2));
+    assert_eq!(contents(&doc), "a\r\nnext");
+    assert_eq!(cursors.selections().primary(), caret(1));
     run(&mut doc, &mut cursors, Command::Undo { count: 1 });
     assert_eq!(contents(&doc), "abcde\r\nnext");
     assert_eq!(cursors.selections().primary(), sel(0, 2));
@@ -661,4 +661,142 @@ fn characterwise_selection_cancel_and_last_occupied_line() {
         movement(Motion::LastLineStart, SelectionBehavior::Move, 1),
     );
     assert_eq!(cursors.selections().primary(), caret(5));
+}
+
+#[test]
+fn edusel_motions_select_real_graphemes_and_preserve_line_endings() {
+    use Direction::{Backward, Forward};
+    use SelectionBehavior::FromActive;
+    for ending in ["\n", "\r\n"] {
+        let source = format!("alpha beta gamma{ending}next{ending}");
+        let (mut doc, mut cursors) = setup(&source, vec![caret(0)], 0);
+        run(
+            &mut doc,
+            &mut cursors,
+            movement(Motion::WordEnd(WordKind::Word), FromActive, 1),
+        );
+        assert_eq!(selected(&doc, &cursors), "alpha");
+        assert_eq!(cursors.display_head(doc.text(), true).unwrap(), offset(4));
+        run(
+            &mut doc,
+            &mut cursors,
+            movement(Motion::WordEnd(WordKind::Word), FromActive, 1),
+        );
+        assert_eq!(selected(&doc, &cursors), " beta");
+        assert_eq!(cursors.display_head(doc.text(), true).unwrap(), offset(9));
+        run(
+            &mut doc,
+            &mut cursors,
+            movement(
+                Motion::Word {
+                    kind: WordKind::Word,
+                    direction: Backward,
+                },
+                FromActive,
+                1,
+            ),
+        );
+        assert_eq!(selected(&doc, &cursors), "beta");
+        assert_eq!(cursors.display_head(doc.text(), true).unwrap(), offset(6));
+        let (mut doc, mut cursors) = setup(&source, vec![caret(16)], 0);
+        run(
+            &mut doc,
+            &mut cursors,
+            movement(Motion::LineEnd, FromActive, 1),
+        );
+        assert_eq!(selected(&doc, &cursors), "a");
+        assert_eq!(cursors.display_head(doc.text(), true).unwrap(), offset(15));
+        run(&mut doc, &mut cursors, delete(Forward, 1));
+        assert_eq!(
+            contents(&doc),
+            format!("alpha beta gamm{ending}next{ending}")
+        );
+    }
+    let (mut doc, mut cursors) = setup("ab-cd  e", vec![caret(0)], 0);
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::WordEnd(WordKind::Broad), FromActive, 1),
+    );
+    assert_eq!(selected(&doc, &cursors), "ab-cd");
+    assert_eq!(cursors.display_head(doc.text(), true).unwrap(), offset(4));
+}
+
+#[test]
+fn edusel_find_and_till_have_inclusive_visual_endpoints() {
+    use Direction::{Backward, Forward};
+    let text = "aéé-x\r\nnext";
+    for (start, direction, through, target, expected, head) in [
+        (0, Forward, true, 'é', "aé", 1),
+        (0, Forward, false, 'é', "a", 0),
+        (5, Backward, true, 'é', "é-", 3),
+        (5, Backward, false, 'é', "-", 5),
+    ] {
+        let (mut doc, mut cursors) = setup(text, vec![caret(start)], 0);
+        run(
+            &mut doc,
+            &mut cursors,
+            movement(
+                Motion::Find {
+                    target,
+                    direction,
+                    through,
+                },
+                SelectionBehavior::FromActive,
+                1,
+            ),
+        );
+        assert_eq!(selected(&doc, &cursors), expected);
+        assert_eq!(
+            cursors.display_head(doc.text(), true).unwrap(),
+            offset(head)
+        );
+    }
+}
+
+#[test]
+fn counted_line_start_jumps_and_paragraphs() {
+    use Direction::{Backward, Forward};
+    let (mut doc, mut cursors) = setup("abcde\nabcde\n \nsecond\nthird\n\nlast", vec![caret(3)], 0);
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::Line(Forward), SelectionBehavior::MoveFromActive, 1),
+    );
+    assert_eq!(cursors.selections().primary(), caret(9));
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(
+            Motion::LineStartRelative(Forward),
+            SelectionBehavior::MoveFromActive,
+            2,
+        ),
+    );
+    assert_eq!(cursors.selections().primary(), caret(14));
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::Paragraph(Forward), SelectionBehavior::Move, 1),
+    );
+    assert_eq!(cursors.selections().primary(), caret(28));
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(Motion::Paragraph(Backward), SelectionBehavior::Move, 1),
+    );
+    assert_eq!(cursors.selections().primary(), caret(14));
+    let (mut doc, mut cursors) = setup(&"a\n".repeat(20_001), vec![caret(0)], 0);
+    let version = doc.version();
+    assert!(matches!(
+        execute(
+            &mut doc,
+            version,
+            VIEW,
+            &mut cursors,
+            movement(Motion::Paragraph(Forward), SelectionBehavior::Move, 1)
+        ),
+        Err(CommandError::ParagraphLimit)
+    ));
+    assert_eq!(cursors.selections().primary(), caret(0));
 }

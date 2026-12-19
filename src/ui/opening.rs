@@ -80,6 +80,7 @@ pub(crate) struct OpeningView {
     pub failure: Option<String>,
     viewport_error: Option<String>,
     last_percent: u64,
+    inclusive_cursor: bool,
 }
 
 impl OpeningView {
@@ -98,7 +99,15 @@ impl OpeningView {
             failure: None,
             viewport_error: None,
             last_percent: u64::MAX,
+            inclusive_cursor: false,
         })
+    }
+
+    pub fn set_cursor_policy(&mut self, inclusive: bool) {
+        self.inclusive_cursor = inclusive;
+        if let Some(region) = &mut self.active {
+            region.view.inclusive_cursor = inclusive;
+        }
     }
 
     pub fn dirty(&self) -> bool {
@@ -193,7 +202,10 @@ impl OpeningView {
 
     fn select_region(&mut self, anchor: u64, position: u64, size: Size) -> layout::Result<()> {
         let text = self.journal.text(anchor)?;
-        let mut view = View::default();
+        let mut view = View {
+            inclusive_cursor: self.inclusive_cursor,
+            ..View::default()
+        };
         view.set_caret(text, position, false)?;
         view.top = text.line_of(ByteOffset::new(position))?.get();
         view.reveal(text, size)?;
@@ -282,7 +294,10 @@ impl OpeningView {
             };
             if let Some(outcome) = result {
                 let text = self.journal.text(outcome.anchor)?;
-                let mut view = View::default();
+                let mut view = View {
+                    inclusive_cursor: self.inclusive_cursor,
+                    ..View::default()
+                };
                 view.cursors.set_selections(outcome.selections);
                 view.reveal(text, size)?;
                 self.active = Some(Region {
@@ -296,7 +311,7 @@ impl OpeningView {
         if self.active.is_none()
             && let Command::Move {
                 motion,
-                behavior: SelectionBehavior::Move,
+                behavior: SelectionBehavior::Move | SelectionBehavior::MoveFromActive,
                 count,
             } = command
         {
@@ -402,7 +417,10 @@ impl OpeningView {
             .journal
             .adopt(prepared, self.id, HistoryLimits::default())?;
         let text = document.text();
-        let mut view = View::default();
+        let mut view = View {
+            inclusive_cursor: self.inclusive_cursor,
+            ..View::default()
+        };
         if let Some(region) = &self.active {
             let local = self.journal.text(region.anchor)?;
             let local_top =

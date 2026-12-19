@@ -1116,3 +1116,34 @@ on entering modal Normal/Visual, and resets the cursor default with OSC
 the request. The configuration's default color, not an arbitrary previous
 dynamic OSC override, is restored. The core is independent of terminal
 styles.
+
+
+## Selection presentation and focused terminal shortcuts (0.0.11)
+
+Selections retain half-open byte ranges, independent of presentation.
+The shared command module resolves the inclusive active grapheme for
+EduSel movement, cancel, delete-to-end and block cursor presentation.
+Forward selections display their actual final grapheme and backward
+selections their actual start. Line endings remain part of storage and
+whole-line editing but are never rendered as fake selected characters.
+The viewport and status line use the same head resolver. Classic retains
+ordinary insertion-boundary behavior. Multi-line counted j/k resolves
+to a shared relative line-start operation; single-line movement retains
+the preferred column. Paragraph navigation scans line boundaries using a
+bounded synchronous budget of 20,000 steps; exceptionally large paragraphs
+produce an explicit notice without partial movement. Asynchronous traversal
+for pathological paragraphs remains future work.
+
+Classic direct Ctrl+K dispatches the same DeleteLines command as the prior
+two-key sequence. Ctrl+G opens a prefilled goto palette, or dispatches the
+shared GoToLine motion if a count was entered. Ctrl+N/P cycle buffers.
+Descriptions remain derived from the binding catalog with profile-specific
+selection semantics. Classic displays palette commands without a colon key.
+
+Kitty cooperation is confined to the terminal adapter: when KITTY_WINDOW_ID
+is present, the adapter emits OSC 1337 SetUserVar=edutor_active on entry
+and unsets it through the terminal guard on normal shutdown. The user's
+conditional mapping is opt-in. The editor cannot override OS-level key
+grabs, and a multiplexer may filter the OSC marker or shortcut. Abrupt
+termination that bypasses cleanup can leave the variable until the window
+is closed or the marker cleared. No settings are silently changed.

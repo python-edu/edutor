@@ -19,7 +19,7 @@ use edutor::{
     text::{ByteOffset, ByteRange, LineIndex, SourceStamp, TextBuffer},
 };
 use file_io::{Saved, Target, Watch};
-use input::{Input, Profile};
+use input::{Input, Mode, Profile};
 use layout::Size;
 use opening::{OpeningView, Ready};
 use std::{
@@ -353,7 +353,16 @@ impl Buffer {
         Ok(changed)
     }
 
-    fn screen(&self, previous: &mut Screen, input: &Input) -> layout::Result<()> {
+    fn set_cursor_policy(&mut self, inclusive: bool) {
+        match self.state.as_mut().unwrap() {
+            State::Ready(ready) => ready.view.inclusive_cursor = inclusive,
+            State::Opening(opening) => opening.set_cursor_policy(inclusive),
+            State::Handoff(_) => {}
+        }
+    }
+
+    fn screen(&mut self, previous: &mut Screen, input: &Input) -> layout::Result<()> {
+        self.set_cursor_policy(input.mode != Mode::Insert && input.profile != Profile::Classic);
         let (rows, gutter, status) = match self.state() {
             State::Opening(opening) => {
                 let (rows, gutter) = opening.rows(self.size)?;
@@ -365,7 +374,7 @@ impl Buffer {
             }
             State::Ready(ready) => {
                 let text = ready.document.text();
-                let pos = text.byte_position(ready.view.cursors.selections().primary().head)?;
+                let pos = text.byte_position(ready.view.head(text)?)?;
                 (
                     Some(ready.view.rows(text, self.size, Some(0))?),
                     self.size.gutter(text.line_count()),

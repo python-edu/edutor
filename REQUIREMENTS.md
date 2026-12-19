@@ -369,21 +369,28 @@ bottom bar and clickable.
   commands, modify the document, or display pasted clipboard contents in this tool.
 - Classic: when a terminal supports standalone modifier events, holding Ctrl
   displays relevant shortcuts after the hints delay; release dismisses them.
-  Quickly executing a shortcut must not require waiting for a hint. Ctrl+g
-  and Ctrl+k are continuations/subgroups, not replacements for the Ctrl menu.
-- For chord prefixes such as Ctrl+k, allow a following key without needing to
-  release Ctrl where unambiguous. Recognizing that as the same chord is not
-  adding another command. Show full Ctrl shortcuts and explain the next key
-  in subgroup hints, explicitly stating that Ctrl may remain held. Suppress
-  reported auto-repeat for destructive shortcut/chord actions, especially
-  line deletion and document closing; distinct presses remain usable.
-- Classic count entry: Ctrl+digit(s) when separately reported; portable Ctrl+u
-  followed by digits starts the same count parameter. The next command consumes
-  the count, Esc cancels it, and ordinary digits continue to insert text unless
-  count entry was explicitly started. Counted operations must use the same
-  shared core as the corresponding modal operation. Ctrl+l selects the current
-  line and each distinct repetition extends by one more line; Ctrl+k,k deletes
-  line(s). Preserve Ctrl+x for the eventual conventional cut operation.
+  Quickly executing a shortcut must not require waiting for a hint.
+- Single commands use direct shortcuts. Do not introduce a subgroup with
+  only one command. Classic Ctrl+k directly deletes line(s); Ctrl+g directly
+  opens Go to line. A future subgroup may be introduced only when multiple
+  related, implemented commands justify it. Allow a following key without
+  releasing Ctrl when a real chord is used. Reported auto-repeat must not
+  repeat destructive actions or close multiple documents; distinct presses work.
+- Classic counts: Ctrl+digits when separately reported; portable Ctrl+u then
+  digits starts the same count parameter, not another operation. The next
+  command consumes it; Esc cancels it. Unmodified digits type normally.
+  Ctrl+l selects the current line and each distinct repetition extends by
+  one line; Ctrl+k deletes current/selected lines. A count then Up/Down
+  moves by N lines; Ctrl+g then the number and Enter jumps to absolute
+  1-based line N (a count followed by Ctrl+g is immediate). Ctrl+x is reserved
+  for conventional cut. Ctrl+Up/Down goes to paragraph boundaries; blank
+  or whitespace-only lines separate paragraphs. The same rules apply to
+  the dedicated and numeric-keypad navigation keys.
+- Prefer editor shortcuts in the focused editor, not global remapping.
+  A terminal owns its key interception: use app-scoped cooperation if
+  supported (e.g. Kitty user-variable conditional shortcut mappings).
+  Never silently rewrite the user's terminal or OS settings. Preserve the
+  terminal's ordinary shortcuts outside Edutor, and document a fallback.
 - Keymaps editable in TOML. Validate duplicate shortcuts, prefix collisions,
   normalized key collisions, contexts, and accessibility of every operation in
   every profile. Test actual terminals on each supported OS.
@@ -498,12 +505,14 @@ range extension.
 
 | Command | Behavior |
 |---|---|
-| h, j, k, l | Move left, down, up, right without selecting |
-| count + h/j/k/l | Move by the count without selecting |
+| h, j, k, l | Pure movement; single j/k retains the preferred column |
+| count + h/l | Move by N characters without selection |
+| count + j/k (N > 1) | Move by N lines, to the beginning of the destination line |
 | gh, gl | Move and select to beginning/end of line |
-| gs | First non-whitespace position (selection behavior to confirm) |
-| w, W, b, B, e, E | Move and select by word/WORD boundaries |
-| count + w/W/b/B/e/E | Move and select specified number of units |
+| gs | Select to first nonblank character |
+| w, W | Select through end of word/nonblank run, excluding following whitespace |
+| b, B | Select backward to exact start of word/nonblank run |
+| count + w/W/b/B | Select specified number of units |
 | x, X | Select whole line(s) forward/downward or backward/upward |
 | xx, xxx, XX, XXX | Each repeat extends by one additional whole line in its direction |
 | count + x/X | Select the specified number of lines |
@@ -531,7 +540,7 @@ range extension.
 | m i / m a + object | Select inside / around object |
 | mm | Navigate to matching bracket |
 | gg / ge | Beginning / end of document |
-| count + g | Go to specified line (proposed) |
+| count + g | Go to specified 1-based line |
 | gn / gp | Next / previous buffer (cyclic) |
 | gz / gu | Next / previous split (cyclic) |
 | { / } | Navigate/select to paragraph boundary (proposed) |
@@ -544,9 +553,17 @@ range extension.
 | Space t | Terminal |
 | Space v | Proposed multiple-selections prefix; optimize before freezing map |
 
-Important: no word motion accidentally includes the first character of the next
-word simply because the active cursor is displayed on that character. Specify
-range endpoints with explicit tests. Repetition of x/X extends correctly across
+Important: in EduSel the active block cursor must indicate the actual last
+selected grapheme for forward selections and the first for reversed selections,
+not the exclusive storage boundary. The same active endpoint governs Esc and D.
+Word and find/till commands use exact inclusive visible endpoints. No extra
+character from the following word or trailing whitespace is selected by w/W.
+Repeated forward word motions continue from the next unit. The storage range
+remains half-open and Unicode-safe. LF/CRLF is never drawn as a selectable
+fake space or extra glyph; real trailing spaces remain real editable content.
+gl selects through the final real character (including actual trailing spaces),
+not through the line ending. Deleting its selection must preserve the next line.
+Specify range endpoints with explicit tests. Repetition of x/X extends correctly across
 line boundaries. Test empty lines, end of file, reversed ranges and counts.
 Precise semantics of mixed repeated x/X, range/count behavior with existing
 selections, and line-boundary inclusivity are part of command acceptance tests.
@@ -564,13 +581,13 @@ TOML before implementation and generate the complete table from it.
 |---|---|---|---|
 | Movement by character/line | Arrow keys | h/j/k/l | h/j/k/l |
 | Beginning/end line | Home/End * | gh/gl (with selection) | 0/$ |
-| First non-whitespace | Ctrl+g, s * | gs | ^ |
+| First non-whitespace | Menu | gs | ^ |
 | Beginning/end document | Ctrl+Home/End * | gg/ge | gg/G |
 | Move page up/down | PageUp/PageDown * | PageUp/PageDown * | Ctrl+b/Ctrl+f |
-| Go to line | Ctrl+g, i * | count+g * | count+G |
-| Word forward/back | Ctrl+Right/Left | w/b (with selection) | w/b |
-| Word end | Ctrl+g subgroup * | e (with selection) | e |
-| WORD forward/back/end | Ctrl+g subgroup * | W/B/E (with selection) | W/B/E |
+| Go to line | Ctrl+g then number + Enter | count+g | count+G |
+| Word forward/back | Ctrl+Right/Left | w/b (select to end/start) | w/b |
+| Word end | Menu | w (same operation, no duplicate e) | e |
+| WORD forward/back/end | Menu | W/B (select to end/start) | W/B/E |
 | Paragraph up/down | Ctrl+Up/Down | {/} * | {/} |
 | Extend character/line selection | Shift+arrows | v/count+v; Shift+arrows in supported contexts | v then movement |
 | Extend word selection | Ctrl+Shift+Left/Right | b/w etc. | v then b/w/e |
@@ -585,42 +602,42 @@ TOML before implementation and generate the complete table from it.
 | Edit before/after selection | Left/Right | i/a | i/a after selection handling |
 | Replace character | Menu * | r + char * | r + char |
 | New line below/above | Ctrl+Enter / Ctrl+Shift+Enter * | o/O | o/O |
-| Delete line | Ctrl+k, k | xd | dd |
-| Copy line | Ctrl+k, y | xy | yy |
+| Delete line | Ctrl+k | xd | dd |
+| Copy line | Ctrl+e, y | xy | yy |
 | Join lines | Menu * | J * | J |
-| Duplicate | Ctrl+k, d | Space d | Space d |
+| Duplicate | Ctrl+e, d | Space d | Space d |
 | Move line(s) up/down | Menu * | Space k/j | Space k/j |
 | Indent / unindent | Tab / Shift+Tab | Tab / Shift+Tab | Tab / Shift+Tab |
-| Toggle comment | Ctrl+k, c | Space c | Space c |
+| Toggle comment | Ctrl+e, c | Space c | Space c |
 | Copy | Ctrl+c | y | y |
 | Cut to both clipboards | Ctrl+x | Menu * | Menu * |
 | System paste | Ctrl+v | Space p | Space p |
-| Internal paste | Ctrl+k, p * | p / P | p / P |
-| Clipboard history | Ctrl+k, h | Space h | Space h |
+| Internal paste | Ctrl+e, p * | p / P | p / P |
+| Clipboard history | Ctrl+e, h | Space h | Space h |
 | Undo / Redo | Ctrl+z / Ctrl+y | u/U | u/Ctrl+r |
-| Lowercase / uppercase | Ctrl+k, l/u | Space l/u | gu/gU (operator/visual) |
+| Lowercase / uppercase | Ctrl+e, l/u | Space l/u | gu/gU (operator/visual) |
 | Toggle case | Menu * | ~ | ~ |
-| Align | Ctrl+k, & | & | :align |
-| Select object inside/around | Ctrl+k, m submenu * | mi/ma + object | vi/va + object |
+| Align | Ctrl+e, & | & | :align |
+| Select object inside/around | Ctrl+e, m submenu * | mi/ma + object | vi/va + object |
 | Matching bracket | Menu * | mm | % |
 | Add cursor below/above | Menu * | Space v, j/k * | Space v, j/k * |
 | Add cursor by mouse | Ctrl+click | Ctrl+click | Ctrl+click |
-| Rectangular selection | Ctrl+k, v submenu * | Space v, v * | Ctrl+v in NORMAL |
+| Rectangular selection | Ctrl+e, v submenu * | Space v, v * | Ctrl+v in NORMAL |
 | Add next matching occurrence | Ctrl+d | Space v, n * | Space v, n * |
 | Find | Ctrl+f | / | / |
 | Next/previous match | F3/Shift+F3 * | n/N | n/N |
-| Select all matches | Ctrl+k, s | s | Space s * |
+| Select all matches | Ctrl+e, s | s | Space s * |
 | Find/replace convenience | Ctrl+h | Search + select + c | Shared search and edit |
-| New document | Ctrl+n | :new | :enew |
+| New document | Ctrl+Shift+n * | :new | :enew |
 | Open document | Ctrl+o | :o | :e |
 | Save | Ctrl+s | :w | :w |
-| Save As | Ctrl+Shift+s * | :w then Tab or name | :saveas |
+| Save As | Ctrl+Shift+s * | :w then Tab or name | :w then Tab or name |
 | Save all | Palette | :wa | :wa |
 | Close document | Ctrl+q | :q | :bd |
-| Quit editor | :qa | :qa | :qa |
-| Next/previous buffer | Ctrl+g, n/p * | gn/gp | :bnext/:bprevious |
+| Quit editor | Palette: qa | :qa | :qa |
+| Next/previous buffer | Ctrl+n/p | gn/gp | :bnext/:bprevious |
 | Buffer picker | Menu * | Space b | Space b |
-| Next/previous split | Ctrl+g, z/u * | gz/gu | Ctrl+w, w/W * |
+| Next/previous split | Menu | gz/gu | Ctrl+w, w/W * |
 | Vertical/horizontal split | Palette | :vs/:hs | :vs/:sp |
 | Close split | Palette | :close | :close |
 | Only active split | Palette | :only | :only |
@@ -628,7 +645,7 @@ TOML before implementation and generate the complete table from it.
 | Help | F1 * | F1 * | F1 * |
 | Profile cycle | F4 * | F4 * | F4 * |
 | Command palette | Ctrl+: * | : | : |
-| Configuration | :config via palette | :config | :config |
+| Configuration | Palette: config | :config | :config |
 
 Notes:
 - A colon command is a palette command invocation, not an additional keyboard
@@ -636,11 +653,12 @@ Notes:
   via its palette.
 - Classic Ctrl+q closes the active document immediately when clean; only its
   unsaved changes prompt a Save/Discard/Cancel decision. Closing the last
-  document exits. `:qa` explicitly requests quit-all. Classic reserves Ctrl+g
-  for navigation and Ctrl+k for editing/additional operations. Avoid conflicts with Ctrl+k,k (delete line) and Ctrl+k,s (select
-  matches). Ctrl+d selects next occurrence, not duplicate.
-- The earlier proposed Ctrl+m prefix can collide with Enter; object operations
-  belong to the Ctrl+k submenu instead.
+  document exits. Palette command qa explicitly requests quit-all. Classic
+  Ctrl+g and Ctrl+k are direct actions. Ctrl+d selects next occurrence,
+  not duplicate. Ctrl+e entries are future proposals only; do not expose
+  the subgroup before real commands are implemented. The earlier Ctrl+m
+  prefix can collide with Enter, so object operations use the menu until
+  a useful non-conflicting group is implemented.
 - Classic standard Shift+navigation combines movement and selection, while
   ordinary arrows move only. Provide equivalent selection-producing actions in
   the common menus and optimize their bindings. Do not force modal semantics
@@ -682,8 +700,10 @@ does not move the cursor.
 Use one word boundary implementation for movement, selections, double-click
 and related operations. Word units consist of runs of letters, digits and
 underscore (Unicode-aware), or runs of punctuation. Whitespace separates
-units. A WORD is a non-whitespace run. Retain all six w/b/e and W/B/E
-operations; prefix and suffix motion semantics tested separately. Default
+units. A WORD is a non-whitespace run. Retain distinct word-start/end operations in the shared engine. Vim retains
+its w/b/e and W/B/E semantics as applicable; EduSel w/W selects through the
+word end, so e/E would duplicate that action and are not separate bindings.
+Test start/end motion semantics separately. Default
 snake_case and camelCase are not split (configurable). Allow language-appropriate
 word settings. Keep word movement identical in CSV, do not redefine w as
 movement between fields.
@@ -909,6 +929,8 @@ Minimal default layout:
 - editing area with one or more splits;
 - gutter for actual line numbers and diagnostic symbols only;
 - bottom status bar and permanently visible, clickable `F1 Help`;
+- Profile/mode label distinguished by a subdued palette-specific foreground
+  and background, effortlessly readable without bright highlights;
 - vertical/horizontal scrollbar only when needed, per split;
 - transient overlays, no permanent sidebar or oversized menu by default.
 
@@ -1702,8 +1724,12 @@ do not weaken tests to make bad behavior pass. Test small and large inputs.
 
 Important acceptance cases:
 - text storage edits, boundaries, LF/CRLF, Unicode graphemes/width and tab;
-- repeat x/X and count selection over lines, empty line, last line; w/b/e
-  and W/B/E boundaries; no extra next-word character;
+- repeat x/X and count selection over lines, empty line, last line; w/b
+  and W/B boundaries in EduSel, Vim word-start/end; precise displayed cursor
+  and saved bytes (including LF/CRLF, trailing whitespace, gl followed by d);
+- Classic direct Ctrl+k, Ctrl+l repeats, counts and absolute vs relative line
+  navigation, Ctrl+n/p buffer cycle; Ctrl/Shift arrows and keypad equivalence;
+- f/F/t/T active grapheme endpoints, reverse selections, single vs counted j/k;
 - pure h/j/k/l vs selection-producing EduSel commands, Esc/i/a/c/d/D semantics;
 - multi-cursor, rectangular selections, mouse coordinate mapping, overlap,
   one undo for multi-edit and search/c/replace;
@@ -1742,7 +1768,10 @@ Important acceptance cases:
 - installer and uninstaller safe user-scope behavior and updates;
 - Git only four explicit read-only operations; no status/background decoration.
 
-Maintain manual fixtures in examples/ such as a substantial **runnable**
+Maintain two substantial complementary startup fixtures editor-test.md and
+editor-test.py (runnable), with varied lengths, paragraphs, words, punctuation,
+indentation, Unicode and explicit trailing-space cases. Maintain additional
+manual fixtures in examples/ such as a substantial **runnable**
 example.py, diagnostics.py with intentional warnings and spelling errors,
 syntax_error.py intentionally broken, data.csv, data.tsv, notes.md, unicode.txt
 and settings.toml. Include realistic language constructs, mixed severity,
@@ -1852,3 +1881,19 @@ implemented through the shared mechanisms whenever possible.
   pretend that a terminal can distinguish a combination it never sends.
 - The full file picker remains a requirement. A temporary text path input
   must not be presented as the final browsable picker.
+
+---
+
+## Clarifications after interactive checkpoint 0.0.10
+
+- Help descriptions must be short, imperative, unambiguous and reflect actual
+  profile behavior (e.g. Go to document end, Select to line end). Classic
+  displays palette commands as such, without suggesting a modal colon key.
+- Save As uses the existing w filename command; do not add saveas aliases
+  or duplicate command entries. F3 remains a reliable Classic palette fallback.
+  The intended w Tab picker is unchanged and remains pending.
+- Classic Ctrl+n/p cycles buffers; Ctrl+Shift+n creates a document. Scoped
+  terminal cooperation may be required for shifted shortcuts.
+- Every release must pass regression tests for the reported issues, including
+  real command dispatch and exact persisted contents. Never substitute manual
+  trial by the user for developer-side testing. Deliver only working operations.

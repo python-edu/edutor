@@ -398,7 +398,7 @@ def profiles_and_buffers(binary, directory):
         terminal.expect(b"Classic | Ln 1")
         terminal.expect(b"profile-b.txt")
         terminal.action(b"\x1bOS", b"EduSel NORMAL")
-        terminal.action(b"g", b"First non-whitespace")
+        terminal.action(b"g", b"Select to first nonblank character")
         terminal.action(b"\x1b", b"EduSel NORMAL")
         terminal.action(b"\x1bOP", b"EduSel | Help")
         terminal.action(b"Undo", b"Search: Undo")
@@ -422,7 +422,7 @@ def profiles_and_buffers(binary, directory):
         terminal.action(b"\x1a", b"1 alpha beta gamma")
         terminal.action(b"\x19", b"1 Halpha beta gamma")
         # Save As cannot overwrite a file open in the second buffer.
-        terminal.action(b"\x1bOR", b"Command: :")
+        terminal.action(b"\x1bOR", b"Command: ")
         terminal.action(b"w " + os.fsencode(second) + b"\r", b"Target already open")
         terminal.action(b"\x13", b"Saved")
         assert first.read_text() == "Halpha beta gamma\nsecond row\nthird row\n"
@@ -431,7 +431,7 @@ def profiles_and_buffers(binary, directory):
         second.write_text("external buffer\nlast row\n")
         terminal.drain(1)
         terminal.action(b"\x1b[<0;24;1M\x1b[<0;24;1m", b"external buffer")
-        terminal.action(b"\x07p", b"Halpha beta gamma")
+        terminal.action(b"\x10", b"Halpha beta gamma")
         terminal.fresh()
         terminal.send(QUIT_ALL)
         terminal.close()
@@ -450,12 +450,12 @@ def dirty_buffers(binary, directory):
     try:
         terminal.expect(b"Classic | Ln 1")
         terminal.action(b"A", b"Afirst")
-        terminal.action(b"\x07n", b"second")
+        terminal.action(b"\x0e", b"second")
         terminal.action(b"B", b"Bsecond")
         terminal.action(QUIT_ALL, b"Unsaved edits")
         terminal.action(b"y", b"Afirst")
         terminal.action(b"\x1b", b"Classic | Ln")
-        terminal.action(b"\x07n", b"Bsecond")
+        terminal.action(b"\x0e", b"Bsecond")
         terminal.action(QUIT_ALL, b"Unsaved edits")
         terminal.action(b"s", b"Afirst")
         terminal.expect(b"Unsaved edits")
@@ -486,21 +486,21 @@ def keyboard_and_presentation(binary, directory):
         assert b"\x1b[6 q" in terminal.output, "Classic insertion cursor absent"
 
         # Kitty standalone left Ctrl, with a press and a release.
-        terminal.action(b"\x1b[57442;5:1u", b"Navigation and buffers")
+        terminal.action(b"\x1b[57442;5:1u", b"Hold Ctrl, press a listed shortcut")
         assert b"Hold Ctrl, press a listed shortcut" in ESCAPE.sub(b"", terminal.output)
         terminal.expect(b"Ctrl+Shift+s")
         terminal.expect(b"Ctrl+l")
         terminal.action(b"\x1b[57442;1:3u", b"Classic | Ln 1")
         terminal.drain(0.35)
-        assert b"Navigation and buffers" not in ESCAPE.sub(b"", terminal.output)
+        assert b"Hold Ctrl, press a listed shortcut" not in ESCAPE.sub(b"", terminal.output)
         # Right Ctrl quick press and release should not open a delayed menu.
         terminal.fresh()
         terminal.send(b"\x1b[57448;5:1u\x1b[57448;1:3u")
         terminal.drain(0.4)
-        assert b"Navigation and buffers" not in ESCAPE.sub(b"", terminal.output)
+        assert b"Hold Ctrl, press a listed shortcut" not in ESCAPE.sub(b"", terminal.output)
         # Prefix remains usable while Ctrl is physically held, without waiting.
-        terminal.action(b"\x1b[57442;5:1u\x1b[103;5u\x1b[110;5u\x1b[57442;1:3u", b"other buffer")
-        terminal.action(b"\x07p", b"alpha beta gamma")
+        terminal.action(b"\x1b[57442;5:1u\x1b[110;5u\x1b[57442;1:3u", b"other buffer")
+        terminal.action(b"\x10", b"alpha beta gamma")
 
         # F1 query, then Ctrl+A directly from menu, without Esc.
         terminal.action(b"\x1bOP", b"Classic | Help")
@@ -525,38 +525,38 @@ def keyboard_and_presentation(binary, directory):
         assert target.read_text() == first.read_text()
         # Actual Kitty colon forms, plus unshifted semicolon must not trigger.
         for event in (b"\x1b[59:58;6u", b"\x1b[59;6u", b"\x1b[58;5u"):
-            terminal.action(event, b"Command: :")
+            terminal.action(event, b"Command: ")
             terminal.action(b"\x1b", b"Classic | Ln")
         terminal.fresh()
         terminal.send(b"\x1b[59;5u")
         terminal.drain(0.35)
-        assert b"Command: :" not in ESCAPE.sub(b"", terminal.output)
+        assert b"Command: " not in ESCAPE.sub(b"", terminal.output)
         # Legacy fallback is still reachable and usable for Save As.
-        terminal.action(b"\x1bOR", b"Command: :")
-        terminal.action(b"saveas\r", b"Save As")
-        terminal.action(b"\x1b", b"Classic | Ln")
+        terminal.action(b"\x1bOR", b"Command: ")
+        terminal.action(b"w " + os.fsencode(directory / "fallback-save.txt") + b"\r", b"Saved")
+        assert (directory / "fallback-save.txt").read_bytes() == target.read_bytes()
         # Disable and reenable hold hints, no accidental delayed popup.
         terminal.action(b"\x1b[58;5uhints off\r", b"Hints off")
         terminal.fresh()
         terminal.send(b"\x1b[57442;5:1u")
         terminal.drain(0.4)
-        assert b"Navigation and buffers" not in ESCAPE.sub(b"", terminal.output)
+        assert b"Hold Ctrl, press a listed shortcut" not in ESCAPE.sub(b"", terminal.output)
         terminal.send(b"\x1b[57442;1:3u")
         terminal.action(b"\x1b[58;5uhints on\r", b"Hints on")
         terminal.action(b"\x1bOS", b"EduSel NORMAL")
-        assert b"\x1b[38;2;151;171;181mEduSel NORMAL" in terminal.output
+        assert b"\x1b[38;2;184;186;163m\x1b[48;2;69;74;63mEduSel NORMAL" in terminal.output
         assert b"\x1b[2 q" in terminal.output
         assert b"\x1b]12;#A9AA92\x1b\\" in terminal.output
-        terminal.action(b"g", b"First non-whitespace")
+        terminal.action(b"g", b"Select to first nonblank character")
         # Actual menu order is by the shortcut, independent of descriptions.
         visible = ESCAPE.sub(b"", terminal.output)
         positions = [visible.rfind(name) for name in (
-            b"Document end", b"Document start", b"Line start", b"Line end",
-            b"Next buffer", b"Previous buffer", b"First non-whitespace")]
+            b"Go to document end", b"Go to document start", b"Select to line start", b"Select to line end",
+            b"Next buffer", b"Previous buffer", b"Select to first nonblank character")]
         assert all(p >= 0 for p in positions) and positions == sorted(positions), positions
         terminal.action(b"\x1b", b"EduSel NORMAL")
         terminal.action(b"i", b"EduSel INSERT")
-        assert b"\x1b[38;2;166;182;154mEduSel INSERT" in terminal.output
+        assert b"\x1b[38;2;179;201;172m\x1b[48;2;55;76;66mEduSel INSERT" in terminal.output
         assert b"\x1b[6 q" in terminal.output
         assert b"\x1b]112\x1b\\" in terminal.output
         # Release does not type twice; extended shifted letter types correctly.
@@ -642,8 +642,8 @@ def counted_lines_and_close(binary, directory):
     after_five = b"".join(f"line-{n}\r\n".encode() for n in range(6, 13))
     # Every profile uses the same core selection/deletion and count operations.
     profiles = [
-        ("classic-ctrl-count", b"", b"\x1b[53;5u\x0c\x1b[3~", b"\x1b[53;5u\x0b\x0b", b"\x1a", b"\x13"),
-        ("classic-portable-count", b"", b"\x15" + b"5\x0c\x1b[3~", b"\x15" + b"5\x0b\x0b", b"\x1a", b"\x13"),
+        ("classic-ctrl-count", b"", b"\x1b[53;5u\x0c\x1b[3~", b"\x1b[53;5u\x0b", b"\x1a", b"\x13"),
+        ("classic-portable-count", b"", b"\x15" + b"5\x0c\x1b[3~", b"\x15" + b"5\x0b", b"\x1a", b"\x13"),
         ("edusel", b"\x1bOS", b"5xd", b":delete-lines 5\r", b"u", b":w\r"),
         ("vim", b"\x1bOS\x1bOS", b":select-lines 5\r\x1b[3~", b"5dd", b"u", b":w\r"),
     ]
@@ -691,8 +691,8 @@ def counted_lines_and_close(binary, directory):
         # Press Ctrl+l three times, while Ctrl is physically held.
         terminal.action(b"\x1b[57442;5:1u" + b"\x1b[108;5:1u\x1b[108;5:3u" * 3 +
                         b"\x1b[57442;1:3u\x1b[3~", b"1 line-4")
-        # Two discrete Ctrl+k presses plus repeat events. Only one line deleted.
-        terminal.action(b"\x1b[107;5:1u\x1b[107;5:2u\x1b[107;5:1u" +
+        # One discrete Ctrl+k press plus repeat events. Only one line deleted.
+        terminal.action(b"\x1b[107;5:1u\x1b[107;5:2u" +
                         b"\x1b[107;5:2u" * 10, b"1 line-5")
         terminal.action(b"\x13", b"Saved")
         assert path.read_bytes() == b"".join(f"line-{n}\r\n".encode() for n in range(5, 13))
@@ -730,6 +730,71 @@ def counted_lines_and_close(binary, directory):
         terminal.dispose()
         raise
     print("repeated_lines_and_close: literal digits, count cancel, held Ctrl, repeated selection, repeat-safe delete, Ctrl+x unassigned, dirty cancel/save, clean immediate close and repeat-safe Ctrl+q OK")
+
+
+def navigation_regressions(binary, directory):
+    path = directory / "navigation.txt"
+    companion = directory / "line-companion.txt"
+    original = b"alpha beta gamma\r\nsecond long row\r\n\r\nparagraph next\r\nlast row\r\n\r\nfinal paragraph\r\n"
+    path.write_bytes(original)
+    terminal = Terminal(binary, [path, companion], (28, 100), env={"KITTY_WINDOW_ID": "1"})
+    try:
+        terminal.expect(b"Classic | Ln 1")
+        assert b"\x1b]1337;SetUserVar=edutor_active=MQ==\x07" in terminal.output
+        terminal.action(b"\x07", b"Command: goto ")
+        terminal.action(b"4\r", b"Ln 4 / 8 | byte 1")
+        terminal.action(b"\x1b[50;5u\x1b[A", b"Ln 2 / 8 | byte 1")
+        terminal.action(b"\x1b[53;5u\x07", b"Ln 5 / 8 | byte 1")
+        terminal.action(b"\x1b[1;5A", b"Ln 4 / 8 | byte 1")
+        terminal.action(b"\x1b[57420;5u", b"Ln 7 / 8 | byte 1")
+        terminal.action(b"\x1b[57419;5u", b"Ln 4 / 8 | byte 1")
+        terminal.action(b"\x1b[1;5H", b"Ln 1 / 8 | byte 1")
+        terminal.action(b"\x1b[57418;5u", b"Ln 1 / 8 | byte 7")
+        terminal.action(b"\x1b[57417;2u", b"Ln 1 / 8 | byte 6")
+        terminal.action(b"\x1b[3~", b"alphabeta gamma")
+        terminal.action(b"\x1a", b"alpha beta gamma")
+        terminal.action(b"\x0e", b"1 untouched")
+        terminal.action(b"\x10", b"alpha beta gamma")
+        terminal.action(b"\x1b[110:78;6u", b"[New file]")
+        terminal.action(b"\x11", b"1 untouched")
+        terminal.action(b"\x10", b"alpha beta gamma")
+        terminal.action(b"\x1bOP", b"Classic | Help")
+        terminal.action(b"qa", b"Palette: qa")
+        terminal.action(b"\x1b", b"Classic | Ln")
+        terminal.action(b"\x1bOS", b"EduSel NORMAL")
+        terminal.action(b"gg3l", b"Ln 1 / 8 | byte 4")
+        terminal.action(b"j", b"Ln 2 / 8 | byte 4")
+        terminal.action(b"2j", b"Ln 4 / 8 | byte 1")
+        terminal.action(b"2k", b"Ln 2 / 8 | byte 1")
+        terminal.action(b"5g", b"Ln 5 / 8 | byte 1")
+        terminal.action(b"ggw", b"Ln 1 / 8 | byte 5")
+        terminal.action(b"w", b"Ln 1 / 8 | byte 10")
+        terminal.action(b"b", b"Ln 1 / 8 | byte 7")
+        terminal.action(b"ggfm", b"Ln 1 / 8 | byte 14")
+        terminal.action(b"fm", b"Ln 1 / 8 | byte 15")
+        terminal.action(b"ggtm", b"Ln 1 / 8 | byte 13")
+        terminal.action(b"gggl", b"Ln 1 / 8 | byte 16")
+        terminal.drain()
+        # Real terminal block cursor: line 2, column 19 (gutter + 16th glyph).
+        cursor_positions = re.findall(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", terminal.output)
+        assert cursor_positions[-1] == (b"2", b"19"), cursor_positions[-1]
+        terminal.action(b"d", b"1 ")
+        terminal.action(b":w\r", b"Saved")
+        assert path.read_bytes() == original[len(b"alpha beta gamma"):]
+        terminal.action(b"u", b"alpha beta gamma")
+        terminal.action(b"ggw\x1b[27u", b"Ln 1 / 8 | byte 5")
+        terminal.action(b"gld", b"1 alph")
+        terminal.action(b":w\r", b"Saved")
+        assert path.read_bytes() == b"alph" + original[len(b"alpha beta gamma"):]
+        terminal.fresh()
+        terminal.send(b":qa\r")
+        terminal.close()
+        assert b"\x1b]1337;SetUserVar=edutor_active\x07" in terminal.output
+    except BaseException:
+        if terminal.process.poll() is None:
+            terminal.dispose()
+        raise
+    print("navigation_regressions: Kitty enter/exit marker, counts/goto, Ctrl/Shift arrows and keypad, buffers/new/close, Classic help, EduSel j/k counts, inclusive word/find/gl cursor, exact CRLF preservation and deletion OK")
 
 
 def key_diagnostic(binary, directory):
@@ -774,6 +839,7 @@ def main():
         buffer_commands_and_numpad(binary, directory)
         dirty_buffers(binary, directory)
         counted_lines_and_close(binary, directory)
+        navigation_regressions(binary, directory)
         key_diagnostic(binary, directory)
         new_file(binary, directory)
         external_changes(binary, directory)

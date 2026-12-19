@@ -57,6 +57,7 @@ pub(super) enum Action {
     New,
     Buffer(Direction),
     Palette,
+    GoToLine,
     Notice(&'static str),
 }
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +86,7 @@ enum Op {
     Close,
     New,
     Palette,
+    GoToLine,
     Count,
 }
 struct Binding {
@@ -94,9 +96,39 @@ struct Binding {
     op: Op,
 }
 use Direction::{Backward as B, Forward as Fw};
+impl Binding {
+    fn description(&self, profile: Profile) -> &'static str {
+        if profile == Profile::EduSel {
+            match self.op {
+                Op::Move(LineStart) => "Select to line start",
+                Op::Move(LineEnd) => "Select to line end",
+                Op::Move(FirstNonWhitespace) => "Select to first nonblank character",
+                Op::Move(Word {
+                    kind: W,
+                    direction: Fw,
+                }) => "Select to word end",
+                Op::Move(Word {
+                    kind: W,
+                    direction: B,
+                }) => "Select to word start backward",
+                Op::Move(Word {
+                    kind: WW,
+                    direction: Fw,
+                }) => "Select to nonblank run end",
+                Op::Move(Word {
+                    kind: WW,
+                    direction: B,
+                }) => "Select to nonblank run start backward",
+                _ => self.desc,
+            }
+        } else {
+            self.desc
+        }
+    }
+}
 use Motion::{
-    Character, DocumentEnd, DocumentStart, FirstNonWhitespace, Line, LineEnd, LineStart, Word,
-    WordEnd,
+    Character, DocumentEnd, DocumentStart, FirstNonWhitespace, Line, LineEnd, LineStart, Paragraph,
+    Word, WordEnd,
 };
 use WordKind::{Broad as WW, Word as W};
 macro_rules! bind {
@@ -112,7 +144,7 @@ macro_rules! bind {
 const BINDINGS: &[Binding] = &[
     bind!(
         "Navigate / Movement",
-        "Enter digits, then execute command",
+        "Enter count, then command (fallback)",
         "Ctrl+u",
         "",
         "",
@@ -130,7 +162,7 @@ const BINDINGS: &[Binding] = &[
     bind!(
         "File / Documents",
         "New document",
-        "Ctrl+n",
+        "Ctrl+Shift+n",
         "",
         "",
         Op::New
@@ -146,7 +178,7 @@ const BINDINGS: &[Binding] = &[
     bind!(
         "File / Buffers",
         "Next buffer",
-        "Ctrl+g n",
+        "Ctrl+n",
         "g n",
         "",
         Op::Buffer(Fw)
@@ -154,14 +186,14 @@ const BINDINGS: &[Binding] = &[
     bind!(
         "File / Buffers",
         "Previous buffer",
-        "Ctrl+g p",
+        "Ctrl+p",
         "g p",
         "",
         Op::Buffer(B)
     ),
     bind!(
         "Navigate / Movement",
-        "Left",
+        "Move left",
         "Left",
         "h",
         "h",
@@ -169,7 +201,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Down",
+        "Move down a line",
         "Down",
         "j",
         "j",
@@ -177,7 +209,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Up",
+        "Move up a line",
         "Up",
         "k",
         "k",
@@ -185,7 +217,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Right",
+        "Move right",
         "Right",
         "l",
         "l",
@@ -193,7 +225,31 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Line start",
+        "Go to line number; Enter confirms",
+        "Ctrl+g",
+        "",
+        "",
+        Op::GoToLine
+    ),
+    bind!(
+        "Navigate / Movement",
+        "Go to previous paragraph",
+        "Ctrl+Up",
+        "",
+        "",
+        Op::Move(Paragraph(B))
+    ),
+    bind!(
+        "Navigate / Movement",
+        "Go to next paragraph",
+        "Ctrl+Down",
+        "",
+        "",
+        Op::Move(Paragraph(Fw))
+    ),
+    bind!(
+        "Navigate / Movement",
+        "Go to line start",
         "Home",
         "g h",
         "0",
@@ -201,7 +257,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Line end",
+        "Go to line end",
         "End",
         "g l",
         "$",
@@ -209,15 +265,15 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "First non-whitespace",
-        "Ctrl+g s",
+        "Go to first nonblank character",
+        "",
         "g s",
         "^",
         Op::Move(FirstNonWhitespace)
     ),
     bind!(
         "Navigate / Movement",
-        "Document start",
+        "Go to document start",
         "Ctrl+Home",
         "g g",
         "g g",
@@ -225,7 +281,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Document end",
+        "Go to document end",
         "Ctrl+End",
         "g e",
         "G",
@@ -233,7 +289,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Page up",
+        "Scroll one page up",
         "PageUp",
         "PageUp",
         "Ctrl+b",
@@ -241,7 +297,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Page down",
+        "Scroll one page down",
         "PageDown",
         "PageDown",
         "Ctrl+f",
@@ -249,7 +305,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Next word",
+        "Go to next word",
         "Ctrl+Right",
         "w",
         "w",
@@ -260,7 +316,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Previous word",
+        "Go to previous word",
         "Ctrl+Left",
         "b",
         "b",
@@ -271,15 +327,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Word end",
-        "",
-        "e",
-        "",
-        Op::Move(WordEnd(W))
-    ),
-    bind!(
-        "Navigate / Movement",
-        "Next WORD",
+        "Go to next nonblank run",
         "",
         "W",
         "W",
@@ -290,7 +338,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Previous WORD",
+        "Go to previous nonblank run",
         "",
         "B",
         "B",
@@ -301,15 +349,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "WORD end",
-        "",
-        "E",
-        "",
-        Op::Move(WordEnd(WW))
-    ),
-    bind!(
-        "Navigate / Movement",
-        "Find forward",
+        "Select through character forward",
         "",
         "f",
         "",
@@ -317,7 +357,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Find backward",
+        "Select through character backward",
         "",
         "F",
         "",
@@ -325,7 +365,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Until forward",
+        "Select before character forward",
         "",
         "t",
         "",
@@ -333,7 +373,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Until backward",
+        "Select before character backward",
         "",
         "T",
         "",
@@ -455,7 +495,7 @@ const BINDINGS: &[Binding] = &[
     bind!(
         "Edit / Lines",
         "Delete current or selected line(s)",
-        "Ctrl+k k",
+        "Ctrl+k",
         "",
         "d d",
         Op::DeleteLines
@@ -585,20 +625,15 @@ impl Input {
                     if !key.starts_with("Ctrl+") {
                         return None;
                     }
-                    let (first, group) = key.split_once(' ').map_or((key, b.desc), |(first, _)| {
-                        (
-                            first,
-                            if first == "Ctrl+g" {
-                                "Navigation and buffers: next key"
-                            } else {
-                                "Editing: next key"
-                            },
-                        )
-                    });
+                    let (first, group) = key
+                        .split_once(' ')
+                        .map_or((key, b.description(self.profile)), |(first, _)| {
+                            (first, "Choose next key")
+                        });
                     Some((first.to_owned(), group))
                 } else if !self.prefix.is_empty() {
                     key.strip_prefix(&prefix)
-                        .map(|key| (key.to_owned(), b.desc))
+                        .map(|key| (key.to_owned(), b.description(self.profile)))
                 } else {
                     None
                 }
@@ -646,6 +681,18 @@ impl Input {
         } else {
             motion
         };
+        let edusel = self.profile == Profile::EduSel && self.mode == Mode::Normal;
+        let motion = if edusel && !shifted {
+            match motion {
+                Word {
+                    kind,
+                    direction: Fw,
+                } => WordEnd(kind),
+                other => other,
+            }
+        } else {
+            motion
+        };
         let behavior = if self.profile == Profile::Vim && self.mode == Mode::Visual {
             SelectionBehavior::Inclusive
         } else if shifted {
@@ -662,7 +709,9 @@ impl Input {
                     | Motion::Find { .. }
             )
         {
-            SelectionBehavior::FromHead
+            SelectionBehavior::FromActive
+        } else if edusel {
+            SelectionBehavior::MoveFromActive
         } else {
             SelectionBehavior::Move
         };
@@ -700,20 +749,30 @@ impl Input {
             return None;
         }
         Some(match op {
-            Op::Move(m) => self.motion(m, count, shifted),
+            Op::Move(m) => {
+                let m = if self.profile == Profile::EduSel && count > 1 {
+                    match m {
+                        Line(d) => Motion::LineStartRelative(d),
+                        other => other,
+                    }
+                } else {
+                    m
+                };
+                self.motion(m, count, shifted)
+            }
             Op::Page(d) => self.motion(Line(d), count.saturating_mul(page.max(1) as u32), shifted),
             Op::SelectLines(direction) => cmds(Command::SelectLines { direction, count }),
             Op::SelectChar => cmds(Command::Move {
                 motion: Character(Fw),
-                behavior: SelectionBehavior::FromHead,
+                behavior: SelectionBehavior::FromActive,
                 count,
             }),
             Op::SelectAll => cmds(Command::SelectAll),
             Op::Cancel => {
-                let visual = self.mode == Mode::Visual;
+                let inclusive = self.mode == Mode::Visual || self.profile == Profile::EduSel;
                 self.mode = Mode::Normal;
                 self.reset_sequence();
-                cmds(if visual {
+                cmds(if inclusive {
                     Command::CancelInclusiveSelection
                 } else {
                     Command::CancelSelection
@@ -824,6 +883,7 @@ impl Input {
             Op::Close => Action::Close,
             Op::New => Action::New,
             Op::Palette => Action::Palette,
+            Op::GoToLine => Action::GoToLine,
             Op::Count => {
                 self.count_entry = true;
                 return None;
@@ -943,8 +1003,8 @@ impl Input {
                 } else {
                     Character(Fw)
                 }),
-                Up => Some(Line(B)),
-                Down => Some(Line(Fw)),
+                Up => Some(if ctrl { Paragraph(B) } else { Line(B) }),
+                Down => Some(if ctrl { Paragraph(Fw) } else { Line(Fw) }),
                 Home => Some(if ctrl { DocumentStart } else { LineStart }),
                 End => Some(if ctrl { DocumentEnd } else { LineEnd }),
                 _ => None,
@@ -1003,6 +1063,10 @@ impl Input {
                     .min(100_000);
                 return None;
             }
+            if self.profile == Profile::EduSel && c == 'g' && self.count > 0 {
+                let n = self.take_count();
+                return Some(self.motion(Motion::GoToLine(u64::from(n - 1)), 1, false));
+            }
             if self.profile == Profile::Vim && matches!(c, 'd' | 'c') {
                 if self.mode == Mode::Visual {
                     self.mode = if c == 'c' { Mode::Insert } else { Mode::Normal };
@@ -1043,7 +1107,10 @@ impl Input {
             self.prefix.clear();
             let counted = self.count > 0;
             let count = self.take_count();
-            if self.profile == Profile::Vim && sequence == "G" && counted {
+            if counted
+                && (self.profile == Profile::Vim && sequence == "G"
+                    || matches!(binding.op, Op::GoToLine))
+            {
                 return Some(self.motion(Motion::GoToLine(u64::from(count - 1)), 1, false));
             }
             return self.perform(binding.op, count, page, false);
@@ -1113,19 +1180,41 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
     for b in BINDINGS {
         let k = b.keys[profile.index()].trim();
         if !k.is_empty() {
-            rows.push((b.group, k.into(), b.desc));
+            let key = if matches!(b.op, Op::Count) {
+                "Ctrl+digits or Ctrl+u digits"
+            } else {
+                k
+            };
+            rows.push((
+                b.group,
+                key.into(),
+                if matches!(b.op, Op::Count) {
+                    "Set count for next operation"
+                } else {
+                    b.description(profile)
+                },
+            ));
         }
     }
     if profile != Profile::Classic {
-        let colon = ":w / :saveas";
         rows.extend([
-            ("File / Documents", colon.into(), "Save / Save As"),
+            ("File / Documents", ":w".into(), "Save current document"),
             (
                 "File / Documents",
-                ":new / :q / :qa".into(),
-                "New / Close / Quit",
+                ":w filename".into(),
+                "Save with new name",
             ),
+            ("File / Documents", ":new".into(), "New document"),
+            ("File / Documents", ":q".into(), "Close current document"),
+            ("File / Documents", ":qa".into(), "Quit all documents"),
         ]);
+        if profile == Profile::EduSel {
+            rows.push((
+                "Navigate / Movement",
+                "number then g".into(),
+                "Go to line number",
+            ));
+        }
         if profile == Profile::Vim {
             rows.extend([
                 (
@@ -1164,15 +1253,23 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
     }
     rows.push((
         "Config / Editor",
-        ":keys".into(),
+        if profile == Profile::Classic {
+            "Palette: keys".into()
+        } else {
+            ":keys".into()
+        },
         "Inspect terminal key events",
     ));
     if profile == Profile::Classic {
-        rows.push(("File / Documents", ":qa".into(), "Quit all documents"));
+        rows.push((
+            "File / Documents",
+            "Palette: qa".into(),
+            "Quit all documents",
+        ));
         rows.push((
             "Navigate / Movement",
-            "Ctrl+digit(s)".into(),
-            "Enter count (enhanced terminal)",
+            "count then Up/Down".into(),
+            "Move by number of lines",
         ));
         rows.push(("Config / Editor", "F3 (fallback)".into(), "Command palette"));
         rows.push((
@@ -1215,7 +1312,7 @@ mod tests {
         );
         assert!(i.key(key('g'), 20, "\n").is_none());
         assert!(
-            matches!(i.key(key('h'),20,"\n"),Some(Action::Command(c)) if matches!(c,Command::Move{behavior:SelectionBehavior::FromHead,motion:LineStart,..}))
+            matches!(i.key(key('h'),20,"\n"),Some(Action::Command(c)) if matches!(c,Command::Move{behavior:SelectionBehavior::FromActive,motion:LineStart,..}))
         );
         i.cycle();
         assert_eq!(i.profile, Profile::Vim);
@@ -1289,7 +1386,8 @@ mod tests {
                     | (Op::SaveAs, Some(Action::SaveAs))
                     | (Op::Close, Some(Action::Close))
                     | (Op::New, Some(Action::New))
-                    | (Op::Palette, Some(Action::Palette)) => true,
+                    | (Op::Palette, Some(Action::Palette))
+                    | (Op::GoToLine, Some(Action::GoToLine)) => true,
                     (Op::Buffer(a), Some(Action::Buffer(b))) => *a == b,
                     (
                         Op::Move(_) | Op::Page(_) | Op::Find(..) | Op::SelectChar | Op::Visual,
@@ -1300,7 +1398,12 @@ mod tests {
                         Some(Action::Command(Command::SelectLines { direction: b, .. })),
                     ) => *a == b,
                     (Op::SelectAll, Some(Action::Command(Command::SelectAll)))
-                    | (Op::Cancel, Some(Action::Command(Command::CancelSelection)))
+                    | (
+                        Op::Cancel,
+                        Some(Action::Command(
+                            Command::CancelSelection | Command::CancelInclusiveSelection,
+                        )),
+                    )
                     | (Op::InsertBefore, Some(Action::Command(Command::BeforeSelection)))
                     | (
                         Op::InsertAfter,
@@ -1344,7 +1447,6 @@ mod tests {
         assert!(i.key(event('u'), 20, "\n").is_none());
         assert!(i.key(key('1'), 20, "\n").is_none());
         assert!(i.key(key('2'), 20, "\n").is_none());
-        assert!(i.key(event('k'), 20, "\n").is_none());
         let repeated = KeyEvent::new_with_kind(
             KeyCode::Char('k'),
             KeyModifiers::CONTROL,
@@ -1356,6 +1458,10 @@ mod tests {
         };
         assert_eq!(deletion.id(), "edit.lines.delete");
         assert!(matches!(deletion, Command::DeleteLines { count: 12 }));
+        assert!(matches!(
+            i.key(event('k'), 20, "\n"),
+            Some(Action::Command(Command::DeleteLines { count: 1 }))
+        ));
         assert!(i.key(repeated, 20, "\n").is_none());
         assert!(i.pending().is_empty());
         assert!(matches!(i.key(event('q'), 20, "\n"), Some(Action::Close)));

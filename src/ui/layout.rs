@@ -72,6 +72,7 @@ pub(crate) struct View {
     pub top: u64,
     pub left: usize,
     pub cursors: CursorState,
+    pub inclusive_cursor: bool,
 }
 
 impl View {
@@ -95,8 +96,12 @@ impl View {
         self.top = self.top.saturating_add_signed(delta).min(max_top);
     }
 
+    pub fn head(&self, text: &TextBuffer) -> Result<ByteOffset> {
+        Ok(self.cursors.display_head(text, self.inclusive_cursor)?)
+    }
+
     pub fn reveal(&mut self, text: &TextBuffer, size: Size) -> Result<()> {
-        let head = self.cursors.selections().primary().head;
+        let head = self.head(text)?;
         let line = text.line_of(head)?.get();
         let rows = size.rows().max(1) as u64;
         let margin = 2.min(rows.saturating_sub(1) / 2);
@@ -130,7 +135,7 @@ impl View {
         size: Size,
         number_base: Option<u64>,
     ) -> Result<Vec<Row>> {
-        let head = self.cursors.selections().primary().head;
+        let head = self.head(text)?;
         let current = text.line_of(head)?.get();
         let width = size.width.saturating_sub(size.gutter(
             number_base.map_or(text.line_count(), |n| n.saturating_add(text.line_count())),
@@ -165,7 +170,6 @@ struct Line {
     text: String,
     clipped: bool,
     skipped: bool,
-    ending: u64,
 }
 
 fn bounded_line(text: &TextBuffer, line: u64, head: Option<u64>) -> edutor::text::Result<Line> {
@@ -203,7 +207,6 @@ fn bounded_line(text: &TextBuffer, line: u64, head: Option<u64>) -> edutor::text
         text: content,
         clipped,
         skipped: start != origin,
-        ending: range.end().get(),
     })
 }
 
@@ -294,21 +297,12 @@ fn make_row(
         row.end_x = col.saturating_sub(left).min(width);
     }
     let content_end = input.start + input.text.len() as u64;
-    if row.end == content_end && col < right && col >= left {
-        if let Some(x) = cursor_at(content_end, col) {
-            row.cursor_x = Some(x);
-        }
-        // Selection of the real line separator is represented by one cell.
-        if !input.clipped && input.ending > content_end && is_selected(content_end, input.ending) {
-            row.glyphs.push(Glyph {
-                x: col - left,
-                width: 1,
-                text: " ".into(),
-                start: content_end,
-                end: content_end,
-                selected: true,
-            });
-        }
+    if row.end == content_end
+        && col < right
+        && col >= left
+        && let Some(x) = cursor_at(content_end, col)
+    {
+        row.cursor_x = Some(x);
     }
     if left > 0 {
         row.clipped = true;
@@ -333,7 +327,6 @@ pub(crate) fn raw_row(bytes: &[u8], number: Option<u64>, width: usize, complete:
             text,
             clipped: !complete,
             skipped: false,
-            ending: bytes.len() as u64,
         },
         number,
         0,
@@ -427,6 +420,12 @@ mod tests {
         view.set_caret(&text, 12, true).unwrap();
         view.left = 7;
         let rows = view.rows(&text, size, Some(0)).unwrap();
-        assert!(rows[0].glyphs.iter().any(|g| g.selected && g.text == " "));
+        assert!(rows[0].glyphs.iter().all(|g| g.text != " "));
+        view.inclusive_cursor = true;
+        view.reveal(&text, size).unwrap();
+        let rows = view.rows(&text, size, Some(0)).unwrap();
+        assert_eq!(view.head(&text).unwrap().get(), 9);
+        assert!(rows[0].cursor_x.is_some());
+        assert!(rows[0].glyphs.iter().any(|g| g.selected && g.text == "0"));
     }
 }

@@ -30,6 +30,27 @@ pub(super) fn line_content_end(text: &TextBuffer, line: LineIndex) -> Result<Byt
     Ok(offset(at))
 }
 
+/// Resolve an active grapheme for character-position presentation and commands.
+/// A selected line terminator is never a visible character. An empty line has
+/// its caret at the empty content start.
+pub(super) fn active_grapheme(
+    text: &TextBuffer,
+    g: &mut Graphemes<'_>,
+    selection: Selection,
+) -> Result<ByteOffset> {
+    if selection.is_caret() || selection.is_backward() {
+        return Ok(selection.head);
+    }
+    let at = g.prev(selection.head)?;
+    let line = text.line_of(at)?;
+    let end = line_content_end(text, line)?;
+    if at >= end && text.line_start(line)? < end {
+        g.prev(end)
+    } else {
+        Ok(at)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Class {
     Space,
@@ -159,6 +180,83 @@ fn find(
     Ok(None)
 }
 
+/// Blank lines separate paragraphs. Limit synchronous work in a pathological
+/// multi-megabyte paragraph; never silently approximate the destination.
+fn paragraph(
+    text: &TextBuffer,
+    g: &mut Graphemes<'_>,
+    head: ByteOffset,
+    direction: Direction,
+    count: u32,
+) -> Result<ByteOffset> {
+    const MAX_SCAN: u64 = 20_000;
+    let mut budget = MAX_SCAN;
+    let mut blank = |line: u64| -> Result<bool> {
+        if budget == 0 {
+            return Err(super::CommandError::ParagraphLimit);
+        }
+        budget -= 1;
+        let line = LineIndex::new(line);
+        let mut at = text.line_start(line)?;
+        let end = line_content_end(text, line)?;
+        while at < end {
+            if budget == 0 {
+                return Err(super::CommandError::ParagraphLimit);
+            }
+            budget -= 1;
+            if !g.first_char(at)?.is_some_and(char::is_whitespace) {
+                return Ok(false);
+            }
+            at = g.next(at)?;
+        }
+        Ok(true)
+    };
+    let last = text.line_count() - 1;
+    let mut line = text.line_of(head)?.get();
+    let mut at = head;
+    for _ in 0..count {
+        let old = line;
+        match direction {
+            Direction::Forward => {
+                while line < last && !blank(line)? {
+                    line += 1;
+                }
+                while line < last && blank(line)? {
+                    line += 1;
+                }
+            }
+            Direction::Backward => {
+                // In the middle of a paragraph, go to its beginning first.
+                let mut start = line;
+                if !blank(start)? {
+                    while start > 0 && !blank(start - 1)? {
+                        start -= 1;
+                    }
+                }
+                if start < line || at > text.line_start(LineIndex::new(start))? && !blank(start)? {
+                    line = start;
+                } else if start > 0 {
+                    line = start - 1;
+                    while line > 0 && blank(line)? {
+                        line -= 1;
+                    }
+                    while line > 0 && !blank(line - 1)? {
+                        line -= 1;
+                    }
+                }
+            }
+        }
+        at = text.line_start(LineIndex::new(line))?;
+        if line == old && direction == Direction::Forward {
+            break;
+        }
+        if line == 0 && direction == Direction::Backward {
+            break;
+        }
+    }
+    Ok(at)
+}
+
 /// Target and optional preferred logical grapheme column. None for a failed
 /// character search, so the caller can retain its original selection.
 pub(super) fn target(
@@ -237,6 +335,17 @@ pub(super) fn target(
             }
             return Ok(Some((target, Some(column))));
         }
+        Motion::LineStartRelative(direction) => {
+            let from = line()?.get();
+            let next = match direction {
+                Direction::Forward => from
+                    .saturating_add(u64::from(count))
+                    .min(text.line_count() - 1),
+                Direction::Backward => from.saturating_sub(u64::from(count)),
+            };
+            text.line_start(LineIndex::new(next))?
+        }
+        Motion::Paragraph(direction) => paragraph(text, g, head, direction, count)?,
         Motion::LineStart => text.line_start(line()?)?,
         Motion::LineEnd => line_content_end(text, line()?)?,
         Motion::FirstNonWhitespace => {

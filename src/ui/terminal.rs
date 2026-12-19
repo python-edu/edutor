@@ -48,6 +48,7 @@ pub(super) fn overlay_capacity(size: Size) -> usize {
 pub(crate) struct Terminal {
     out: BufWriter<Stdout>,
     modal_cursor_color: bool,
+    kitty_window_marked: bool,
     #[cfg(unix)]
     keyboard_pushed: bool,
 }
@@ -65,6 +66,7 @@ impl Terminal {
         let mut guard = Self {
             out: BufWriter::new(io::stdout()),
             modal_cursor_color: false,
+            kitty_window_marked: false,
             #[cfg(unix)]
             keyboard_pushed: false,
         };
@@ -94,6 +96,14 @@ impl Terminal {
                 )
             )?;
             guard.keyboard_pushed = true;
+        }
+        // Opt-in Kitty conditional mappings can hand specific conflicting
+        // shortcuts to Edutor only while this terminal window runs Edutor.
+        // No changes to the user's terminal configuration.
+        if std::env::var_os("KITTY_WINDOW_ID").is_some() {
+            guard.kitty_window_marked = true;
+            write!(guard.out, "\x1b]1337;SetUserVar=edutor_active=MQ==\x07")?;
+            guard.out.flush()?;
         }
         Ok(guard)
     }
@@ -281,15 +291,20 @@ impl Terminal {
                 Clear(ClearType::UntilNewLine)
             )?;
             let mut remaining = size.width.saturating_sub(1);
-            let mode_color = |mode: Mode| match mode {
-                Mode::Normal => NORMAL_MODE,
-                Mode::Insert => INSERT_MODE,
-                Mode::Visual => VISUAL_MODE,
+            let mode_colors = |mode: Mode| match mode {
+                Mode::Normal => (NORMAL_MODE, NORMAL_MODE_BG),
+                Mode::Insert => (INSERT_MODE, INSERT_MODE_BG),
+                Mode::Visual => (VISUAL_MODE, VISUAL_MODE_BG),
             };
-            let mut part = |value: &str, color| -> io::Result<()> {
+            let mut part = |value: &str, color, background| -> io::Result<()> {
                 let text = fit(value, remaining);
                 remaining = remaining.saturating_sub(UnicodeWidthStr::width(text.as_str()));
-                queue!(out, SetForegroundColor(color), Print(text))
+                queue!(
+                    out,
+                    SetForegroundColor(color),
+                    SetBackgroundColor(background),
+                    Print(text)
+                )
             };
             if let Some((span, mode)) = &screen.mode_span
                 && let (Some(before), Some(label), Some(after)) = (
@@ -298,11 +313,12 @@ impl Terminal {
                     screen.status.get(span.end..),
                 )
             {
-                part(before, TEXT)?;
-                part(label, mode_color(*mode))?;
-                part(after, TEXT)?;
+                let (fg, bg) = mode_colors(*mode);
+                part(before, TEXT, BAR)?;
+                part(label, fg, bg)?;
+                part(after, TEXT, BAR)?;
             } else {
-                part(&screen.status, TEXT)?;
+                part(&screen.status, TEXT, BAR)?;
             }
         }
         if !screen.suppress_cursor
@@ -325,6 +341,9 @@ impl Drop for Terminal {
         #[cfg(unix)]
         if self.keyboard_pushed {
             let _ = execute!(self.out, crossterm::event::PopKeyboardEnhancementFlags);
+        }
+        if self.kitty_window_marked {
+            let _ = write!(self.out, "\x1b]1337;SetUserVar=edutor_active\x07");
         }
         if self.modal_cursor_color {
             let _ = write!(self.out, "\x1b]112\x1b\\");

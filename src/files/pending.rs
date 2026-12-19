@@ -225,7 +225,9 @@ impl EarlyEdits {
                     motion: Motion::DocumentStart
                         | Motion::DocumentEnd
                         | Motion::LastLineStart
-                        | Motion::GoToLine(_),
+                        | Motion::GoToLine(_)
+                        | Motion::Paragraph(_)
+                        | Motion::LineStartRelative(_),
                     ..
                 }
         ) {
