@@ -23,7 +23,10 @@ use unicode_width::UnicodeWidthStr;
 
 enum PendingExit {
     Close,
-    Quit(VecDeque<usize>),
+    Quit {
+        remaining: VecDeque<usize>,
+        save: bool,
+    },
 }
 
 struct Editor {
@@ -146,7 +149,19 @@ impl Editor {
             .enumerate()
             .any(|(i, b)| i != self.active && b.path.as_ref().is_some_and(|p| same_path(p, path)))
     }
-    fn begin_exit(&mut self, close: bool) {
+    fn finish_buffer(&mut self, save: bool) {
+        if save {
+            let buffer = self.buffer_mut();
+            buffer.quit_after_save = true;
+            if let Err(error) = buffer.request_save(false) {
+                buffer.quit_after_save = false;
+                buffer.message = error.to_string();
+            }
+        } else {
+            self.buffer_mut().quit();
+        }
+    }
+    fn begin_exit(&mut self, close: bool, save: bool) {
         if close && self.buffers.len() > 1 {
             if self.buffer().busy() {
                 self.buffer_mut().message =
@@ -154,7 +169,7 @@ impl Editor {
                 return;
             }
             self.pending_exit = Some(PendingExit::Close);
-            self.buffer_mut().quit();
+            self.finish_buffer(save);
             self.advance_exit();
             return;
         }
@@ -164,12 +179,16 @@ impl Editor {
         }
         let mut dirty: VecDeque<_> = (0..self.buffers.len())
             .map(|n| (self.active + n) % self.buffers.len())
-            .filter(|&i| self.buffers[i].needs_decision())
+            .filter(|&i| close && save || self.buffers[i].needs_decision())
             .collect();
         if let Some(index) = dirty.pop_front() {
             self.switch(index);
-            self.pending_exit = Some(PendingExit::Quit(dirty));
-            self.buffer_mut().quit();
+            self.pending_exit = Some(PendingExit::Quit {
+                remaining: dirty,
+                save,
+            });
+            self.finish_buffer(save);
+            self.advance_exit();
         } else {
             self.running = false;
         }
@@ -190,13 +209,16 @@ impl Editor {
                 self.cleanup.push(thread::spawn(move || old.shutdown()));
                 self.switch(self.active.min(self.buffers.len() - 1));
             }
-            PendingExit::Quit(mut remaining) => {
+            PendingExit::Quit {
+                mut remaining,
+                save,
+            } => {
                 self.buffer_mut().running = true;
                 self.buffer_mut().prompt = None;
                 if let Some(index) = remaining.pop_front() {
                     self.switch(index);
-                    self.pending_exit = Some(PendingExit::Quit(remaining));
-                    self.buffer_mut().quit();
+                    self.pending_exit = Some(PendingExit::Quit { remaining, save });
+                    self.finish_buffer(save);
                 } else {
                     self.running = false;
                 }
@@ -278,7 +300,8 @@ impl Editor {
             );
             screen.overlay = Some(rows);
         } else if let Some(query) = &self.palette {
-            screen.overlay = Some(palette_lines(query, self.size, self.input.profile));
+            screen.overlay = Some(palette_lines(query, self.size));
+            screen.overlay_input = Some((0, "Command: ".len()));
         } else if screen.overlay.is_none() && self.hint_visible {
             screen.overlay = Some(help::prefix(
                 &self.prefix,
@@ -296,8 +319,8 @@ impl Editor {
                 self.buffer_mut().set_cursor_policy(inclusive);
                 self.buffer_mut().command(command)?;
             }
-            Action::Quit => self.begin_exit(false),
-            Action::Close => self.begin_exit(true),
+            Action::Quit => self.begin_exit(false, false),
+            Action::Close => self.begin_exit(true, false),
             Action::Help => {
                 self.buffer_mut().prompt = Some(Prompt::Help {
                     query: String::new(),
@@ -328,6 +351,8 @@ impl Editor {
                 }
                 self.buffer_mut().choose_save_path(path)?;
             }
+            "wq" if arg.is_empty() => self.begin_exit(true, true),
+            "wqa" if arg.is_empty() => self.begin_exit(false, true),
             "goto" => {
                 let line = arg
                     .parse::<u64>()
@@ -453,6 +478,25 @@ impl Editor {
                 return Ok(());
             }
             if matches!(self.buffer().prompt, Some(Prompt::Help { .. }))
+                && self.input.profile == Profile::Classic
+                && key.kind == KeyEventKind::Press
+                && (key.code == KeyCode::F(3)
+                    || key.code == KeyCode::Char(':')
+                        && !key.modifiers.intersects(
+                            KeyModifiers::ALT
+                                | KeyModifiers::SUPER
+                                | KeyModifiers::META
+                                | KeyModifiers::HYPER,
+                        ))
+            {
+                // In help only, a bare colon is a safe fallback for terminals
+                // which drop the Control modifier of a shifted colon.
+                self.buffer_mut().prompt = None;
+                self.input.reset_sequence();
+                self.dispatch(Action::Palette)?;
+                return Ok(());
+            }
+            if matches!(self.buffer().prompt, Some(Prompt::Help { .. }))
                 && self.input.recognizes_control(key)
             {
                 self.buffer_mut().prompt = None;
@@ -482,6 +526,10 @@ impl Editor {
                         let cmd = self.palette.take().unwrap();
                         self.palette_execute(cmd)?;
                     }
+                    KeyCode::Tab if query == "w" => {
+                        self.palette = None;
+                        self.dispatch(Action::SaveAs)?;
+                    }
                     KeyCode::Char(c)
                         if !c.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
                     {
@@ -491,6 +539,17 @@ impl Editor {
                 },
                 Event::Paste(text) => query.extend(text.chars().filter(|c| !c.is_control())),
                 _ => {}
+            }
+            // Keep wq/wqa and reserved wa available as command names. A space explicitly starts
+            // the filename (including names q and qa); other characters
+            // start the shared Save As input immediately.
+            if let Some(path) = self.palette.as_deref().and_then(save_as_argument) {
+                let path = path.to_owned();
+                self.palette = None;
+                self.dispatch(Action::SaveAs)?;
+                if let Some(Prompt::SaveAs(value)) = &mut self.buffer_mut().prompt {
+                    *value = path;
+                }
             }
             return Ok(());
         }
@@ -563,6 +622,8 @@ impl Editor {
 const PALETTE: &[(&str, &str)] = &[
     ("w", "Save"),
     ("w filename", "Save As"),
+    ("wq", "Save and close document"),
+    ("wqa", "Save all and quit editor"),
     ("goto line", "Go to line number"),
     ("first-nonblank", "Go to first nonblank character"),
     ("new", "New document"),
@@ -577,23 +638,26 @@ const PALETTE: &[(&str, &str)] = &[
     ("keys", "Inspect terminal key events"),
     ("hints on / off", "Prefix hints"),
 ];
-fn palette_lines(query: &str, size: Size, profile: Profile) -> Vec<String> {
-    let mut rows = vec![if profile == Profile::Classic {
-        format!("Command: {query}")
+fn save_as_argument(query: &str) -> Option<&str> {
+    let arg = query.strip_prefix('w')?;
+    if matches!(arg, "" | "q" | "qa" | "a") {
+        None
     } else {
-        format!("Command: :{query}")
-    }];
+        Some(arg.strip_prefix(' ').unwrap_or(arg))
+    }
+}
+fn palette_lines(query: &str, size: Size) -> Vec<String> {
+    let mut rows = vec![format!("Command: :{query}")];
     let needle = query.to_lowercase();
     rows.extend(
         PALETTE
             .iter()
-            .filter(|(cmd, desc)| {
-                cmd.contains(needle.as_str()) || desc.to_lowercase().contains(needle.as_str())
-            })
-            .take(help::capacity(size))
+            .filter(|(cmd, _)| cmd.starts_with(needle.as_str()))
+            .take(help::capacity(size).saturating_sub(1))
             .map(|(cmd, desc)| format!("{cmd:<28}  {desc}")),
     );
-    rows.push("Enter Execute   Esc Cancel".into());
+    rows.push(format!("{:<28}  Execute command", "Enter"));
+    rows.push(format!("{:<28}  Cancel", "Esc"));
     rows
 }
 

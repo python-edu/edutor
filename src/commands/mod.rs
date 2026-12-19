@@ -276,6 +276,8 @@ impl From<TextError> for CommandError {
 pub struct CursorState {
     selections: SelectionSet,
     preferred: Vec<Option<u64>>,
+    last_till: Option<Motion>,
+    inclusive_selection: bool,
 }
 
 impl CursorState {
@@ -284,6 +286,8 @@ impl CursorState {
         Self {
             selections,
             preferred,
+            last_till: None,
+            inclusive_selection: false,
         }
     }
     pub fn selections(&self) -> &SelectionSet {
@@ -297,7 +301,10 @@ impl CursorState {
         inclusive: bool,
     ) -> Result<ByteOffset> {
         let selection = self.selections.primary();
-        if inclusive && !selection.is_caret() && !selection.is_backward() {
+        if (inclusive || self.inclusive_selection)
+            && !selection.is_caret()
+            && !selection.is_backward()
+        {
             return motion::active_grapheme(text, &mut Graphemes::new(text)?, selection);
         }
         Ok(selection.head)
@@ -334,6 +341,9 @@ pub fn execute(
     command.validate_count()?;
     cursors.selections.validate(doc.text())?;
 
+    if !matches!(command, Command::Move { .. }) {
+        cursors.last_till = None;
+    }
     let outcome = match command {
         Command::InsertText { text, group } => {
             Some(doc.commit(Transaction::replace_selections(
@@ -463,6 +473,9 @@ pub fn execute(
             let mut selections = Vec::new();
             let mut columns = BTreeMap::new();
             let mut unmatched = 0;
+            let till = matches!(motion, Motion::Find { through: false, .. })
+                && behavior == SelectionBehavior::FromActive;
+            let repeat_till = till && cursors.last_till == Some(motion);
             let primary = cursors.selections.primary_index();
             for (index, &selection) in cursors.selections.as_slice().iter().enumerate() {
                 let preferred = cursors.preferred.get(index).copied().flatten();
@@ -511,6 +524,24 @@ pub fn execute(
                     } else {
                         visual_head
                     };
+                // A till selection stops just before/after the found grapheme.
+                // Repeating the same till must search past that grapheme,
+                // starting the new selection there instead of reselecting it.
+                let visual_head = if repeat_till && !selection.is_caret() {
+                    match motion {
+                        Motion::Find {
+                            direction: Direction::Forward,
+                            ..
+                        } if !selection.is_backward() => selection.head,
+                        Motion::Find {
+                            direction: Direction::Backward,
+                            ..
+                        } if selection.is_backward() => g.prev(selection.head)?,
+                        _ => visual_head,
+                    }
+                } else {
+                    visual_head
+                };
                 let (next, column) = match motion::target(
                     doc.text(),
                     &mut g,
@@ -579,6 +610,12 @@ pub fn execute(
             *cursors = CursorState {
                 selections: normalized,
                 preferred,
+                last_till: if till && (unmatched == 0 || repeat_till) {
+                    Some(motion)
+                } else {
+                    None
+                },
+                inclusive_selection: behavior == SelectionBehavior::FromActive,
             };
             doc.break_group();
             return Ok(CommandOutcome {
@@ -606,8 +643,10 @@ pub fn execute(
                         Command::SelectLines { direction, count } => {
                             motion::select_lines(doc.text(), selection, direction, count, true)?
                         }
-                        Command::CancelSelection => Selection::caret(selection.head),
-                        Command::CancelInclusiveSelection => {
+                        Command::CancelSelection if !cursors.inclusive_selection => {
+                            Selection::caret(selection.head)
+                        }
+                        Command::CancelSelection | Command::CancelInclusiveSelection => {
                             let head = motion::active_grapheme(
                                 doc.text(),
                                 &mut Graphemes::new(doc.text())?,

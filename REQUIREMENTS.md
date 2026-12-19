@@ -333,9 +333,12 @@ Implement a practical subset of Vim conventions, not Vimscript or every Vim
 feature. Do not offer a separate original Helix profile.
 
 F4 cycles through EduSel, Vim, Classic and back; preserve documents, views,
-positions, selections, history and clipboards. Display the profile and mode.
-In modal profiles, use distinct restrained palette-matched status colors for
-Normal, Insert and Visual (if supported), and a steady block cursor for Normal
+positions, selections, history and clipboards. Display the profile name
+(Classic, EduSel, Vim) in a separate ordinary status field. Modal profiles
+have a separate following field for NORMAL, INSERT or VISUAL. Color only
+the mode text, never the profile label or field background; choose
+clearly distinct but restrained, palette-matched foregrounds.
+Use a steady block cursor for Normal
 versus a steady vertical bar for Insert. Normal (and Visual) cursor uses the
 same muted color as the active filename; Insert/Classic use the terminal default
 color. Restore the terminal's configured cursor style and default color when
@@ -386,10 +389,11 @@ bottom bar and clickable.
   by Ctrl+g is immediate). Show both count forms and the exact operation
   in generated F1 help. Ctrl+x is reserved for conventional cut.
   Ctrl+Up/Down goes to the beginning/end of the document. Ctrl+e is a
-  line navigation and selection group: h/l/s move to start/end/first
-  nonblank character; H/L/S select to those same positions by extending the
-  range. The second key may be pressed with Ctrl held or released (when
-  reported distinctly). Ordinary arrow and Shift+arrow behavior remains.
+  line selection group: h/l/s move and select to start/end/first
+  nonblank character using the same operation as EduSel gh/gl/gs.
+  Esc cancels the selection at the actual active grapheme; no separate
+  H/L/S bindings. The second key may be pressed with Ctrl held or released
+  (when reported distinctly). Ordinary arrow and Shift+arrow behavior remains.
   Do not depend on Home/End/PageUp/PageDown being separate physical keys
   or on Num Lock/keyboard firmware remapping; keys combined with arrows
   on the same physical key may report only arrows. Actual Home/End events
@@ -438,7 +442,9 @@ canonical entry.
   execute the selected command. No forced menu traversal for direct bindings.
   In Classic, a recognized Ctrl shortcut executes through the normal dispatcher
   directly from open F1 help (without a preceding Esc); unmodified character
-  input continues to filter help.
+  input continues to filter help, except colon as a portable palette access
+  inside help when the terminal strips Ctrl. Present palette-only actions
+  with their actual sequence, e.g. Ctrl+:, qa, Enter, not as "Palette: qa".
 - Command palette opens with `:` in EduSel and Vim, and preferably Ctrl+:
   in Classic, with terminal-portable access required. It lists/filter all
   commands with descriptions and current bindings.
@@ -566,7 +572,12 @@ range extension.
 Important: in EduSel the active block cursor must indicate the actual last
 selected grapheme for forward selections and the first for reversed selections,
 not the exclusive storage boundary. The same active endpoint governs Esc and D.
-Word and find/till commands use exact inclusive visible endpoints. w/W
+Word and find/till commands use exact inclusive visible endpoints.
+Repeating t/T with the same target advances past the previously found
+grapheme; the new selection begins there and stops before/after the next
+occurrence according to direction. A missing next match leaves the selection
+unchanged. Counted till, adjacent occurrences, reversal and Unicode are tested.
+w/W
 includes actual spaces/tabs after the word, but not a character from the next
 word; the cursor is on the last selected space when present. e/E ends at
 the last real grapheme of the word, with neither leading nor trailing space.
@@ -599,8 +610,8 @@ TOML before implementation and generate the complete table from it.
 | Operation | Classic | EduSel | Vim |
 |---|---|---|---|
 | Movement by character/line | Arrow keys | h/j/k/l | h/j/k/l |
-| Beginning/end line | Ctrl+e h/l | gh/gl (with selection) | 0/$ |
-| First non-whitespace | Ctrl+e s | gs | ^ |
+| Beginning/end line | Ctrl+e h/l (with selection) | gh/gl (with selection) | 0/$; v then 0/$ for selection |
+| First non-whitespace | Ctrl+e s (with selection) | gs | ^; v then ^ for selection |
 | Beginning/end document | Ctrl+Up/Down | gg/ge | gg/G |
 | Move page up/down | PageUp/PageDown * | PageUp/PageDown * | Ctrl+b/Ctrl+f |
 | Go to line | Ctrl+g then N + Enter, or count then Ctrl+g | N gg | N G |
@@ -610,8 +621,6 @@ TOML before implementation and generate the complete table from it.
 | WORD forward/back/end | Menu | W/B/E | W/B/E |
 | Extend character/line selection | Shift+arrows | v/count+v; Shift+arrows in supported contexts | v then movement |
 | Extend word selection | Ctrl+Shift+Left/Right | b/w etc. | v then b/w/e |
-| Select to line beginning/end | Ctrl+e H/L | gh/gl | v then 0/$ |
-| Select to first nonblank | Ctrl+e S | gs | v then ^ |
 | Select whole line | Ctrl+l | x | V |
 | Select multiple lines | Repeat Ctrl+l; count then Ctrl+l | xx / count+x (or X) | V then j/k |
 | Select all | Ctrl+a | % | ggVG |
@@ -654,7 +663,7 @@ TOML before implementation and generate the complete table from it.
 | Save As | Ctrl+Shift+s * | :w then Tab or name | :w then Tab or name |
 | Save all | Palette | :wa | :wa |
 | Close document | Ctrl+q | :q | :bd |
-| Quit editor | Palette: qa | :qa | :qa |
+| Quit editor | Ctrl+:, qa, Enter | :qa | :qa |
 | Next/previous buffer | Ctrl+n/p | gn/gp | :bnext/:bprevious |
 | Buffer picker | Menu * | Space b | Space b |
 | Next/previous split | Menu | gz/gu | Ctrl+w, w/W * |
@@ -665,7 +674,7 @@ TOML before implementation and generate the complete table from it.
 | Help | F1 * | F1 * | F1 * |
 | Profile cycle | F4 * | F4 * | F4 * |
 | Command palette | Ctrl+: * | : | : |
-| Configuration | Palette: config | :config | :config |
+| Configuration | Ctrl+:, config, Enter | :config | :config |
 
 Notes:
 - A colon command is a palette command invocation, not an additional keyboard
@@ -951,8 +960,8 @@ Minimal default layout:
 - editing area with one or more splits;
 - gutter for actual line numbers and diagnostic symbols only;
 - bottom status bar and permanently visible, clickable `F1 Help`;
-- Profile/mode label distinguished by a subdued palette-specific foreground
-  and background, effortlessly readable without bright highlights;
+- Separate ordinary profile field and (only when modal) mode field;
+  distinct subdued mode-name foregrounds, with the same status background;
 - vertical/horizontal scrollbar only when needed, per split;
 - transient overlays, no permanent sidebar or oversized menu by default.
 
@@ -1110,8 +1119,23 @@ file identity. Classic Ctrl+Shift+s opens equivalent dialog when available.
 Ensure filenames, permissions, external-change conflicts and save failures
 are handled without loss. Preserve text if saving fails.
 
-Prompt Save / Discard / Cancel for closing modified document or exiting; do
-not silently lose edits. Force variants explicitly discard. The last visible
+The command palette is the same in all profiles; only its opening shortcut
+differs. Typing w shows only implemented save invocations (w, w filename,
+wq, wqa; other save operations only after implementation). Command filtering
+uses command prefixes here, not unrelated matching description words.
+Name entry opens the same dark, distinct input field as Classic Save As.
+A space after w explicitly starts the filename; compact w followed by
+filename characters also opens this field when unambiguous. Reserved
+command prefixes are not filename inputs; a space disambiguates names.
+Clearly label Enter, Tab and Esc actions separately, not as command names.
+Already saved named documents need neither a save confirmation nor rewriting.
+Ordinary saving of a modified named document does not ask whether to discard.
+wq and wqa close only after all requested saves succeed; cancel/failure
+retains unsaved buffers and text.
+
+Prompt save / discard / cancel for closing modified document or exiting; use
+lowercase labels with the first letter visibly emphasized and executable
+as a mnemonic (s/d/c, with Esc also cancelling). Do not silently lose edits. Force variants explicitly discard. The last visible
 split closing must leave a usable editor or follow explicit quit semantics.
 
 ## 10.4 Buffers and splits
@@ -1938,7 +1962,24 @@ implemented through the shared mechanisms whenever possible.
   and end-to-end semantic tests, then Classic bindings and tests, then Vim.
 - Avoid dependence on dedicated Home/End/Page keys for essential navigation.
   Ctrl+Up/Down is document start/end, not paragraph navigation. The
-  Classic line-navigation subgroup is Ctrl+e (h/l/s and H/L/S). Keep
+  Classic line-navigation subgroup is Ctrl+e (h/l/s; the uppercase variants
+  were superseded in the next checkpoint). Keep
   direct count then Ctrl+g and explain its absolute meaning in help.
 - Use 10gg for absolute line 10 in EduSel; the full gg sequence consumes
   the count, never the first g alone.
+
+---
+
+## Clarifications after interactive checkpoint 0.0.12
+
+- Status fields, mode-name colors, shared save palette and Save As input,
+  mnemonic decisions, repeated till selection and Classic Ctrl+e selection
+  semantics are normative as specified above. The status foreground is a
+  theme role; no mode-specific status background.
+- Check every save-related operation for exact saved bytes, no unintended
+  quit, cancellation and errors, including clean named files, new names
+  and multiple dirty documents. Use the same dialogs and operations in all
+  profiles. Verify Ctrl+: from open F1 with enhanced terminal events and
+  the scoped bare-colon fallback. Normal Classic document typing is unchanged.
+- The complete working-directory picker and additional save operations
+  remain separate planned features; do not pretend a path input is a picker.

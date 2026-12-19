@@ -63,7 +63,6 @@ pub(super) enum Action {
 #[derive(Clone, Copy, Debug)]
 enum Op {
     Move(Motion),
-    SelectTo(Motion),
     Page(Direction),
     SelectLines(Direction),
     SelectChar,
@@ -99,7 +98,14 @@ struct Binding {
 use Direction::{Backward as B, Forward as Fw};
 impl Binding {
     fn description(&self, profile: Profile) -> &'static str {
-        if profile == Profile::EduSel {
+        if profile == Profile::Classic {
+            match self.op {
+                Op::Move(LineStart) => "Select to line start",
+                Op::Move(LineEnd) => "Select to line end",
+                Op::Move(FirstNonWhitespace) => "Select to first nonblank character",
+                _ => self.desc,
+            }
+        } else if profile == Profile::EduSel {
             match self.op {
                 Op::Move(LineStart) => "Select to line start",
                 Op::Move(LineEnd) => "Select to line end",
@@ -257,30 +263,6 @@ const BINDINGS: &[Binding] = &[
         "g s",
         "^",
         Op::Move(FirstNonWhitespace)
-    ),
-    bind!(
-        "Navigate / Selection",
-        "Select to line start",
-        "Ctrl+e H",
-        "",
-        "",
-        Op::SelectTo(LineStart)
-    ),
-    bind!(
-        "Navigate / Selection",
-        "Select to line end",
-        "Ctrl+e L",
-        "",
-        "",
-        Op::SelectTo(LineEnd)
-    ),
-    bind!(
-        "Navigate / Selection",
-        "Select to first nonblank character",
-        "Ctrl+e S",
-        "",
-        "",
-        Op::SelectTo(FirstNonWhitespace)
     ),
     bind!(
         "Navigate / Movement",
@@ -555,7 +537,7 @@ impl Input {
         if self.profile == Profile::Classic {
             "Classic".into()
         } else {
-            format!("{} {}", self.profile.name(), self.mode.name())
+            format!("{} | {}", self.profile.name(), self.mode.name())
         }
     }
     pub fn reset_sequence(&mut self) {
@@ -765,8 +747,16 @@ impl Input {
             return None;
         }
         Some(match op {
-            Op::SelectTo(m) => self.motion(m, count, true),
             Op::Move(m) => {
+                if self.profile == Profile::Classic
+                    && matches!(m, LineStart | LineEnd | FirstNonWhitespace)
+                {
+                    return Some(cmds(Command::Move {
+                        motion: m,
+                        behavior: SelectionBehavior::FromActive,
+                        count,
+                    }));
+                }
                 let m = if self.profile == Profile::EduSel && count > 1 {
                     match m {
                         Line(d) => Motion::LineStartRelative(d),
@@ -1289,7 +1279,7 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
     rows.push((
         "Config / Editor",
         if profile == Profile::Classic {
-            "Palette: keys".into()
+            "Ctrl+:, keys, Enter".into()
         } else {
             ":keys".into()
         },
@@ -1298,7 +1288,7 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
     if profile == Profile::Classic {
         rows.push((
             "File / Documents",
-            "Palette: qa".into(),
+            "Ctrl+:, qa, Enter".into(),
             "Quit all documents",
         ));
         rows.push((
@@ -1430,12 +1420,7 @@ mod tests {
                     | (Op::GoToLine, Some(Action::GoToLine)) => true,
                     (Op::Buffer(a), Some(Action::Buffer(b))) => *a == b,
                     (
-                        Op::Move(_)
-                        | Op::SelectTo(_)
-                        | Op::Page(_)
-                        | Op::Find(..)
-                        | Op::SelectChar
-                        | Op::Visual,
+                        Op::Move(_) | Op::Page(_) | Op::Find(..) | Op::SelectChar | Op::Visual,
                         Some(Action::Command(Command::Move { .. })),
                     ) => true,
                     (

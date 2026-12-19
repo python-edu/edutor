@@ -877,3 +877,42 @@ fn edusel_word_steps_have_exact_nonoverlapping_ranges_and_deletion() {
     );
     assert_eq!(selected(&doc, &cursors), "gęślą");
 }
+
+#[test]
+fn repeated_till_advances_past_previous_target_in_both_directions() {
+    use Direction::{Backward, Forward};
+    let text = "a22b2c2z\r\n2";
+    for (start, direction, expected) in [
+        (0, Forward, ["a", "2", "2b", "2c"]),
+        (7, Backward, ["z", "c2", "b2", "2"]),
+    ] {
+        let (mut doc, mut cursors) = setup(text, vec![caret(start)], 0);
+        let cmd = || {
+            movement(
+                Motion::Find {
+                    target: '2',
+                    direction,
+                    through: false,
+                },
+                SelectionBehavior::FromActive,
+                1,
+            )
+        };
+        for value in expected {
+            assert_eq!(run(&mut doc, &mut cursors, cmd()).unmatched, 0);
+            assert_eq!(selected(&doc, &cursors), value);
+        }
+        let before = cursors.selections().primary();
+        assert_eq!(run(&mut doc, &mut cursors, cmd()).unmatched, 1);
+        assert_eq!(cursors.selections().primary(), before);
+        run(&mut doc, &mut cursors, delete(Forward, 1));
+        assert_eq!(
+            contents(&doc),
+            if direction == Forward {
+                "a22b2z\r\n2"
+            } else {
+                "a2b2c2z\r\n2"
+            }
+        );
+    }
+}

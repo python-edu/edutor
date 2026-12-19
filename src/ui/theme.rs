@@ -24,8 +24,5 @@ pub(super) const ACTIVE_FILENAME: Color = rgb(ACTIVE_FILENAME_HEX);
 // Muted olive, not the warning-yellow accent.
 pub(super) const SECTION: Color = rgb(0xA1A38B);
 pub(super) const NORMAL_MODE: Color = rgb(0xB8BAA3);
-pub(super) const INSERT_MODE: Color = rgb(0xB3C9AC);
+pub(super) const INSERT_MODE: Color = rgb(0x91B9CF);
 pub(super) const VISUAL_MODE: Color = rgb(0xC6B3CB);
-pub(super) const NORMAL_MODE_BG: Color = rgb(0x454A3F);
-pub(super) const INSERT_MODE_BG: Color = rgb(0x374C42);
-pub(super) const VISUAL_MODE_BG: Color = rgb(0x484052);

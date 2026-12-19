@@ -488,3 +488,35 @@ operations and retaining profile-independent editing semantics.
   Windows and macOS remain unverified or pending. Kitty conditional maps
   require compatible installed version and user consent; no automatic
   modification to terminal configuration is made.
+
+## Version 0.0.13 verification
+
+- Shared till continuation now skips the previously excluded target when the
+  same t/T is repeated. Adjacent matches, both directions, failed search,
+  deletion and the reported Markdown table row are covered. Classic Ctrl+E
+  h/l/s uses the same range-building operation as EduSel gh/gl/gs; the
+  uppercase continuations were removed. Ordinary Shift-arrow behavior remains.
+- Separate plain profile and colored modal status fields. The palette and
+  Save As path input are shared, with a dark editable field, visible caret
+  and clipped-path suffix. The w-filter shows only implemented save commands.
+  Already saved named files are not rewritten. wq/wqa use the existing
+  asynchronous save coordinator without discard prompts; a failed second
+  save leaves both buffers accessible, and cancelling an unnamed save
+  retains its text. Dirty-close decisions use s/d/c or Esc.
+- F1 Classic displays actual command sequences and accepts Ctrl+: with all
+  three tested Kitty encodings; colon also opens the palette inside help.
+  Actual desktop keyboard interception remains outside the PTY test.
+- Linux x86_64: cargo fmt --check, cargo check --all-targets, strict Clippy,
+  cargo test (71 library + 10 UI + 3 CLI = 84 passed), release build.
+  The extracted executable passed the ordinary PTY suite, including
+  exact prior word/navigation regressions, save/close, external changes,
+  real Git commit and real IPython %ed.
+- The full browsable file picker, :wa, complete profile parity, persistent
+  TOML configuration and platform-native Windows/macOS tests remain pending.
+  The test archive contains only the executable, notices and two fixtures;
+  installation packaging is not yet a production installer.
+- Extracted Linux x86_64 archive additionally passed the 30,000,000-row
+  scenario: first view 14.233 ms, 1,000-arrow burst 10.431 ms, full ready
+  cursor 4851.060 ms. Early edits, Undo/history, Save As, edits during save
+  and full saved-byte equality passed. These are local PTY measurements.
+  Complete run: examples/terminal_results_013.txt.

@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "edutor"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "crossterm",
  "unicode-segmentation",

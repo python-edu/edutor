@@ -50,7 +50,9 @@ The program also accepts one file or no files (empty document).
 F4 cycles profiles; F1 opens centered help for the current profile.
 Classic Ctrl+Q closes the current document, modal `:q` does the same;
 closing the last exits. `:qa` (Classic F3 palette) quits all, with an
-independent Save/Discard/Cancel decision for each dirty buffer.
+independent save/discard/cancel decision (s/d/c or Esc) for each dirty buffer.
+The shared wq and wqa commands save before closing, retain buffers on errors,
+and never ask for discard.
 In Classic, Ctrl+S saves the current path and Ctrl+Shift+S opens Save As
 (when reported by the terminal). F3 opens the legacy fallback palette,
 where `w filename` is available. See README.md for the optional Kitty
@@ -109,7 +111,7 @@ under the working directory; `EDUTOR_TEST_DIR` can select an existing
 disk-backed directory. Allow at least 9.6 GB free for 30 million rows (second save needs a temporary sibling),
 plus build files. PTY timings include process startup for the first view
 and polling; they are not physical screen refresh measurements. See
-[examples/terminal_results_012.txt](examples/terminal_results_012.txt).
+[examples/terminal_results_013.txt](examples/terminal_results_013.txt).
 
 ## Production text storage benchmark
 

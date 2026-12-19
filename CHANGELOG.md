@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.13
+
+- Repeat till motions advance past the previous target; preserve exact directional selections.
+- Separate profile and modal status fields; color mode text only.
+- Shared save palette and dark path input, no redundant clean save, working wq/wqa with failure protection and lowercase decision mnemonics.
+- Classic Ctrl+E h/l/s selects through the common motion engine; remove uppercase duplicates. Ctrl+: opens the palette from F1.
+- Add focused regression cases for the reported behavior.
+
 ## 0.0.12
 
 - Correct EduSel w/W (word and following horizontal spaces), restore e/E

@@ -11,10 +11,11 @@ use crossterm::{
         EnableFocusChange, EnableMouseCapture,
     },
     execute, queue,
-    style::{Print, ResetColor, SetBackgroundColor, SetForegroundColor},
+    style::{Attribute, Print, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor},
     terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use std::io::{self, BufWriter, IsTerminal, Stdout, Write};
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::theme::*;
@@ -27,6 +28,9 @@ pub(crate) struct Screen {
     pub gutter: usize,
     pub rows: Vec<Row>,
     pub overlay: Option<Vec<String>>,
+    /// Row and byte length of the label preceding an editable input.
+    pub overlay_input: Option<(usize, usize)>,
+    pub overlay_mnemonics: bool,
     pub suppress_cursor: bool,
 }
 
@@ -123,7 +127,8 @@ impl Terminal {
         let out = &mut self.out;
         // OSC cursor color is presentation only; terminals without support
         // ignore it. Reset to the terminal default in Insert/Classic and on exit.
-        let modal_color = matches!(screen.mode_span, Some((_, Mode::Normal | Mode::Visual)));
+        let modal_color = screen.overlay_input.is_none()
+            && matches!(screen.mode_span, Some((_, Mode::Normal | Mode::Visual)));
         if modal_color != self.modal_cursor_color {
             if modal_color {
                 write!(out, "\x1b]12;#{ACTIVE_FILENAME_HEX:06X}\x1b\\")?;
@@ -221,6 +226,7 @@ impl Terminal {
                 }
             }
         }
+        let mut input_cursor = None;
         if let Some(lines) = &screen.overlay {
             let width = lines
                 .iter()
@@ -245,7 +251,17 @@ impl Terminal {
             }
             for (i, line) in lines.iter().take(height).enumerate() {
                 let padding = if border { 2 } else { 0 };
-                let visible = fit(line, width.saturating_sub(2 * (frame + padding)));
+                let limit = width.saturating_sub(2 * (frame + padding));
+                let visible = if let Some((row, prefix)) = screen.overlay_input
+                    && row == i
+                    && limit > prefix + 1
+                {
+                    let (label, value) = line.split_at(prefix);
+                    let budget = limit - prefix - 1; // leave a cell for the caret
+                    format!("{label}{}", input_tail(value, budget))
+                } else {
+                    fit(line, limit)
+                };
                 let used = UnicodeWidthStr::width(visible.as_str());
                 let rest = width.saturating_sub(2 * frame + padding + used);
                 queue!(
@@ -264,10 +280,44 @@ impl Terminal {
                     } else {
                         WIDGET_TEXT
                     }),
-                    Print(" ".repeat(padding)),
-                    Print(visible),
-                    Print(" ".repeat(rest))
+                    Print(" ".repeat(padding))
                 )?;
+                if let Some((row, prefix)) = screen.overlay_input
+                    && row == i
+                    && visible.len() >= prefix
+                {
+                    let (label, value) = visible.split_at(prefix);
+                    if limit > used {
+                        input_cursor =
+                            Some(((x + frame + padding + used) as u16, (y + frame + i) as u16));
+                    }
+                    queue!(
+                        out,
+                        Print(label),
+                        SetBackgroundColor(CURRENT),
+                        SetForegroundColor(TEXT),
+                        Print(value),
+                        Print(" ".repeat(rest.saturating_sub(padding))),
+                        SetBackgroundColor(WIDGET),
+                        Print(" ".repeat(rest.min(padding)))
+                    )?;
+                } else if screen.overlay_mnemonics && i == 1 {
+                    for (n, ch) in visible.char_indices() {
+                        if matches!(n, 0 | 7 | 17) {
+                            queue!(
+                                out,
+                                SetAttribute(Attribute::Bold),
+                                Print(ch),
+                                SetAttribute(Attribute::NormalIntensity)
+                            )?;
+                        } else {
+                            queue!(out, Print(ch))?;
+                        }
+                    }
+                    queue!(out, Print(" ".repeat(rest)))?;
+                } else {
+                    queue!(out, Print(visible), Print(" ".repeat(rest)))?;
+                }
                 if border {
                     queue!(out, SetForegroundColor(BORDER), Print("│"))?;
                 }
@@ -292,9 +342,9 @@ impl Terminal {
             )?;
             let mut remaining = size.width.saturating_sub(1);
             let mode_colors = |mode: Mode| match mode {
-                Mode::Normal => (NORMAL_MODE, NORMAL_MODE_BG),
-                Mode::Insert => (INSERT_MODE, INSERT_MODE_BG),
-                Mode::Visual => (VISUAL_MODE, VISUAL_MODE_BG),
+                Mode::Normal => NORMAL_MODE,
+                Mode::Insert => INSERT_MODE,
+                Mode::Visual => VISUAL_MODE,
             };
             let mut part = |value: &str, color, background| -> io::Result<()> {
                 let text = fit(value, remaining);
@@ -313,15 +363,17 @@ impl Terminal {
                     screen.status.get(span.end..),
                 )
             {
-                let (fg, bg) = mode_colors(*mode);
+                let fg = mode_colors(*mode);
                 part(before, TEXT, BAR)?;
-                part(label, fg, bg)?;
+                part(label, fg, BAR)?;
                 part(after, TEXT, BAR)?;
             } else {
                 part(&screen.status, TEXT, BAR)?;
             }
         }
-        if !screen.suppress_cursor
+        if let Some((x, y)) = input_cursor {
+            queue!(out, SetCursorStyle::SteadyBar, MoveTo(x, y), Show)?;
+        } else if !screen.suppress_cursor
             && screen.overlay.is_none()
             && let Some((x, y)) = cursor
         {
@@ -333,6 +385,29 @@ impl Terminal {
         }
         queue!(out, ResetColor)?;
         out.flush()
+    }
+}
+
+/// Display the end of long append-only inputs, keeping the caret visible.
+fn input_tail(value: &str, budget: usize) -> String {
+    let safe = fit(value, usize::MAX);
+    if UnicodeWidthStr::width(safe.as_str()) <= budget {
+        return safe;
+    }
+    let mut start = safe.len();
+    let mut used = 1; // ellipsis
+    for (index, grapheme) in safe.grapheme_indices(true).rev() {
+        let width = UnicodeWidthStr::width(grapheme);
+        if used + width > budget {
+            break;
+        }
+        used += width;
+        start = index;
+    }
+    if budget == 0 {
+        String::new()
+    } else {
+        format!("…{}", &safe[start..])
     }
 }
 

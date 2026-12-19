@@ -410,38 +410,49 @@ impl Buffer {
         };
         let label = input.status();
         let base = " F1 Help | ";
-        if input.profile != Profile::Classic {
-            previous.mode_span = Some((base.len()..base.len() + label.len(), input.mode));
-            previous.status = if extra.is_empty() {
-                format!("{base}{status}")
-            } else {
-                format!("{base}{label} | {extra}{}", &status[label.len()..])
-            };
+        previous.mode_span = (input.profile != Profile::Classic).then(|| {
+            let end = base.len() + label.len();
+            (end - input.mode.name().len()..end, input.mode)
+        });
+        previous.status = if extra.is_empty() {
+            format!("{base}{status}")
+        } else if unicode_width::UnicodeWidthStr::width(
+            format!("{base}{status} | {extra}").as_str(),
+        ) < self.size.width
+        {
+            format!("{base}{status} | {extra}")
         } else {
-            previous.mode_span = None;
-            previous.status = if extra.is_empty() {
-                format!("{base}{status}")
-            } else {
-                format!("{base}{extra} | {status}")
-            };
-        }
+            // Preserve important feedback in narrow terminals; position may
+            // be clipped, but the profile/mode fields stay first.
+            format!("{base}{label} | {extra}{}", &status[label.len()..])
+        };
+        previous.overlay_input = None;
+        previous.overlay_mnemonics = false;
         previous.overlay = match &self.prompt {
             Some(Prompt::Help { query, top }) => {
                 Some(help::lines(query, *top, input.profile, self.size))
             }
-            Some(Prompt::Quit) => Some(vec![
-                if self.orphaned {
-                    "File removed; only local text remains".into()
-                } else {
-                    "Unsaved edits or queued input".into()
-                },
-                "s Save   y Discard   Esc Cancel".into(),
-            ]),
-            Some(Prompt::SaveAs(path)) => Some(vec![
-                "Save As".into(),
-                format!("Path: {path}"),
-                "Enter Save   Tab current name   Esc Cancel".into(),
-            ]),
+            Some(Prompt::Quit) => {
+                previous.overlay_mnemonics = true;
+                Some(vec![
+                    if self.orphaned {
+                        "File removed; only local text remains".into()
+                    } else {
+                        "Unsaved edits or queued input".into()
+                    },
+                    "save   discard   cancel (Esc)".into(),
+                ])
+            }
+            Some(Prompt::SaveAs(path)) => {
+                previous.overlay_input = Some((1, "Path: ".len()));
+                Some(vec![
+                    "Save As".into(),
+                    format!("Path: {path}"),
+                    "Enter  Save under this name".into(),
+                    "Tab    Use current name".into(),
+                    "Esc    Cancel".into(),
+                ])
+            }
             Some(Prompt::ConfirmOverwrite(stamp)) => Some(vec![
                 "Replace existing file?".into(),
                 stamp.path().display().to_string(),
@@ -491,6 +502,11 @@ impl Buffer {
         }
         if as_new || self.path.is_none() || self.orphaned {
             self.prompt = Some(Prompt::SaveAs(String::new()));
+        } else if ready.source.is_some() && !self.dirty() {
+            self.message = "Already saved".into();
+            if std::mem::take(&mut self.quit_after_save) {
+                self.running = false;
+            }
         } else {
             let target = ready.source.as_ref().map_or_else(
                 || Target::New(self.path.clone().unwrap()),
@@ -731,8 +747,16 @@ impl Buffer {
                 _ => {}
             },
             Prompt::Quit => match key.code {
-                KeyCode::Char('y' | 'Y') if key.kind == KeyEventKind::Press => self.running = false,
-                KeyCode::Char('s' | 'S') if key.kind == KeyEventKind::Press => {
+                KeyCode::Char('d' | 'D')
+                    if key.kind == KeyEventKind::Press
+                        && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+                {
+                    self.running = false
+                }
+                KeyCode::Char('s' | 'S')
+                    if key.kind == KeyEventKind::Press
+                        && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+                {
                     self.prompt = None;
                     self.quit_after_save = true;
                     if let Err(error) = self.request_save(false) {
@@ -740,7 +764,7 @@ impl Buffer {
                         return Err(error);
                     }
                 }
-                KeyCode::Esc | KeyCode::Char('n' | 'N') => {
+                KeyCode::Esc | KeyCode::Char('c' | 'C') => {
                     self.prompt = None;
                     self.quit_after_save = false;
                 }
@@ -750,7 +774,10 @@ impl Buffer {
                 KeyCode::Char('y' | 'Y') if key.kind == KeyEventKind::Press => {
                     let target = Target::Existing(stamp.clone());
                     self.prompt = None;
-                    self.start_save(target)?;
+                    if let Err(error) = self.start_save(target) {
+                        self.quit_after_save = false;
+                        return Err(error);
+                    }
                 }
                 KeyCode::Esc | KeyCode::Char('n' | 'N') => {
                     self.prompt = None;

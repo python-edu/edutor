@@ -4,7 +4,7 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
 
-Version 0.0.12 corrects word selection and navigation. It retains: multiple independent buffers,
+Version 0.0.13 refines shared selection, saving and presentation. It retains: multiple independent buffers,
 three profiles with a tested initial subset, aligned grouped help, extended
 keyboard handling with legacy fallback, and refined built-in Edu Dark colors.
 Existing Unicode editing, progressive opening, Save/Save As and external
@@ -17,14 +17,17 @@ cargo build --release --locked
 
 - F4 cycles Classic → EduSel → Vim → Classic without reopening documents.
 - F1 opens searchable help; Esc closes it. Classic Ctrl shortcuts execute
-  directly from open help while ordinary letters filter it.
+  directly from open help while ordinary letters filter it. Ctrl+: opens
+  the palette from help (plain colon also works inside Classic help).
 - Holding Ctrl in Classic opens hints when the terminal supplies standalone
   modifier press/release events; Ctrl+g and Ctrl+k execute directly.
 - Click a buffer name above the document to switch buffers.
 - Classic: Ctrl+N/P; EduSel: g n / g p; Vim: :bn / :bp.
 - Classic: Ctrl+S saves, Ctrl+Q closes the current document (last closes the
   editor). Modal profiles: :w saves, :q closes the active buffer. In every
-  profile :qa quits all, with independent decisions for dirty documents.
+  profile :wq saves and closes, :wqa saves all modified buffers and quits,
+  and :qa quits all, with independent decisions for dirty documents
+  (s save, d discard, c or Esc cancel).
 - Classic: Ctrl+L selects a whole line; repeat to extend. Ctrl+K deletes
   current/selected lines (no second K needed). Ctrl+5 then Ctrl+L selects
   five lines on enhanced terminals; portable count entry is Ctrl+U then 5
@@ -39,22 +42,27 @@ cargo build --release --locked
   count and pressing Ctrl+G makes the same absolute jump (e.g. Ctrl+5,
   Ctrl+G). A count before Up/Down moves by that many lines, to the line
   start for counts greater than one. Ctrl+Up/Down jumps to document start/end.
-  Ctrl+E then h/l/s moves to line start/end/first nonblank character;
-  uppercase H/L/S extends the selection to those positions. No separate
+  Ctrl+E then h/l/s selects to line start/end/first nonblank character,
+  exactly like EduSel gh/gl/gs. Esc cancels at the active character.
+  No separate
   Home/End keys are required. Ctrl+Shift+N creates a new document.
 - EduSel j/k keeps the column for a single step, counted jumps of multiple
   lines go to the line start. 10gg goes to line 10; gg goes to document start.
   w/W selects a word/WORD plus following horizontal spaces; e/E selects
   only through its last grapheme. b/B selects backward without overlapping
   the first glyph of the word on the right. The block cursor marks the real
-  active selected character, and gl does not select a newline.
+  active selected character, and gl does not select a newline. Repeating
+  t/T with the same target advances past the previous match.
 - Modal Normal/Visual uses a block cursor in the active filename color;
   Insert/Classic a vertical bar in the terminal default color. Modal status
-  labels have distinct muted colors.
+  names have distinct muted foregrounds in a field separate from the
+  profile name, on the ordinary status background.
 - If a terminal intercepts a shortcut, open `:keys` (in Classic: F3, then
   `keys`, Enter) to inspect received events without editing or exposing
   clipboard contents; Esc closes. Save As is also available via the palette
-  command `w filename`.
+  command `w filename`. Typing a filename after w opens the same dark
+  path input. Use a space for ambiguous command-shaped names (e.g. w q).
+  The full browsable file picker remains pending.
 - `:hints off` and `:hints on` disable or enable prefix menus for this run.
 
 For Kitty, add these conditional mappings to `~/.config/kitty/kitty.conf`
@@ -74,7 +82,7 @@ A terminal multiplexer or global OS shortcut may still consume events.
 The profiles are not complete emulations. The released Vim subset includes
 characterwise Visual mode and explicitly supported dd, dw (within the current
 line) and cc operators. Unfinished Vim word-end/find variants, visual line mode,
-generalized operators, :wq and :w Tab file-picker behavior are withheld.
+generalized operators and the browsable :w Tab file picker are withheld.
 The shared line commands already have common operation IDs. Full profile
 parity and editable TOML keymaps, the shared file picker, clipboard history,
 search, TOML configuration, syntax highlighting and LSP are pending.

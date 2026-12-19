@@ -1173,3 +1173,19 @@ the user's keyboard firmware or Kitty key interception.
 
 Regression process is shared semantic tests, EduSel actual executable
 (including exact saved bytes), then Classic dispatch and executable tests.
+
+## Shared selection continuation and save interactions (0.0.13)
+
+CursorState records the previous successful till motion and whether a fresh
+selection uses a grapheme endpoint. The half-open range is unchanged;
+repeating the same till starts at its previous excluded target. This
+supports adjacent matches and common Classic/EduSel line selection, without
+a profile dependency in the core. Normal Classic Shift-navigation retains
+the ordinary insertion boundary.
+
+The same editor-side palette and buffer SaveAs prompt serve all profiles.
+wq/wqa reuse pending-exit coordination with an explicit save policy;
+a buffer is eligible to close only on successful save, not on failure or
+cancel. Already-saved named documents avoid redundant writes. The renderer
+receives input-field and decision emphasis metadata, not a second dialog
+implementation. The complete file picker is still pending.
