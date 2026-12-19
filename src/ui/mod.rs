@@ -9,6 +9,8 @@ mod input;
 mod layout;
 mod opening;
 mod palette;
+mod paths;
+mod status;
 mod terminal;
 
 use crossterm::event::{
@@ -62,7 +64,7 @@ impl Deferred {
 enum Prompt {
     Help { query: String, top: usize },
     Quit,
-    SaveAs(String),
+    SaveAs(palette::Palette),
     ConfirmOverwrite(Arc<SourceStamp>),
     Recovery(String),
 }
@@ -362,16 +364,12 @@ impl Buffer {
         }
     }
 
-    fn screen(&mut self, previous: &mut Screen, input: &Input) -> layout::Result<()> {
+    fn screen(&mut self, previous: &mut Screen, input: &Input, prefix: &str) -> layout::Result<()> {
         self.set_cursor_policy(input.mode != Mode::Insert && input.profile != Profile::Classic);
         let (rows, gutter, status) = match self.state() {
             State::Opening(opening) => {
                 let (rows, gutter) = opening.rows(self.size)?;
-                (
-                    Some(rows),
-                    gutter,
-                    format!("{}    {}", input.status(), opening.status()),
-                )
+                (Some(rows), gutter, opening.status())
             }
             State::Ready(ready) => {
                 let text = ready.document.text();
@@ -379,19 +377,13 @@ impl Buffer {
                 (
                     Some(ready.view.rows(text, self.size, Some(0))?),
                     self.size.gutter(text.line_count()),
-                    format!(
-                        "{}    Ln {} / {}    byte {}",
-                        input.status(),
-                        pos.line.get() + 1,
-                        text.line_count(),
-                        pos.byte_column + 1
-                    ),
+                    format!("Ln {}/{}", pos.line.get() + 1, text.line_count()),
                 )
             }
             State::Handoff(_) => (
                 None,
                 previous.gutter,
-                format!("{}    Preparing final document…", input.status()),
+                "Preparing final document…".to_owned(),
             ),
         };
         if let Some(rows) = rows {
@@ -409,28 +401,33 @@ impl Buffer {
         } else {
             format!("{}    {}", self.file_notice, self.message)
         };
-        let label = input.status();
-        let base = " F1 Help    ";
-        previous.mode_span = (input.profile != Profile::Classic).then(|| {
-            let end = base.len() + label.len();
-            (end - input.mode.name().len()..end, input.mode)
-        });
-        previous.status = if extra.is_empty() {
-            format!("{base}{status}")
-        } else if unicode_width::UnicodeWidthStr::width(
-            format!("{base}{status}    {extra}").as_str(),
-        ) < self.size.width
-        {
-            format!("{base}{status}    {extra}")
+        let extra = if prefix.is_empty() {
+            extra
+        } else if extra.is_empty() {
+            prefix.to_owned()
         } else {
-            // Preserve important feedback in narrow terminals; position may
-            // be clipped, but the profile/mode fields stay first.
-            format!("{base}{label}    {extra}{}", &status[label.len()..])
+            format!("{prefix}    {extra}")
         };
+        let status = status::line(
+            input,
+            self.path.as_deref(),
+            &status,
+            &extra,
+            self.size.width,
+        );
+        previous.status = status.text;
+        previous.mode_span = status.mode_span;
+        previous.help_start = status.help_start;
         previous.overlay_input = None;
+        previous.overlay_accent = None;
+        previous.overlay_caret = None;
         previous.overlay_mnemonics = false;
         previous.overlay = match &self.prompt {
             Some(Prompt::Help { query, top }) => {
+                previous.overlay_input = Some((
+                    0,
+                    format!("{} | Help  ·  Search: ", input.profile.name()).len(),
+                ));
                 Some(help::lines(query, *top, input.profile, self.size))
             }
             Some(Prompt::Quit) => {
@@ -444,15 +441,11 @@ impl Buffer {
                     "save   discard   cancel (Esc)".into(),
                 ])
             }
-            Some(Prompt::SaveAs(path)) => {
-                previous.overlay_input = Some((1, "Path: ".len()));
-                Some(vec![
-                    "Save As".into(),
-                    format!("Path: {path}"),
-                    "Enter  Save under this name".into(),
-                    "Tab    Use current name".into(),
-                    "Esc    Cancel".into(),
-                ])
+            Some(Prompt::SaveAs(palette)) => {
+                previous.overlay_input = Some((0, palette.label().len()));
+                previous.overlay_accent = palette.accent();
+                previous.overlay_caret = Some(palette.caret());
+                Some(palette.lines(self.size))
             }
             Some(Prompt::ConfirmOverwrite(stamp)) => Some(vec![
                 "Replace existing file?".into(),
@@ -502,7 +495,9 @@ impl Buffer {
             return Err("Wait for queued edits to finish, then save".into());
         }
         if as_new || self.path.is_none() || self.orphaned {
-            self.prompt = Some(Prompt::SaveAs(String::new()));
+            self.prompt = Some(Prompt::SaveAs(palette::Palette::arguments(
+                palette::Id::Save,
+            )));
         } else if ready.source.is_some() && !self.dirty() {
             self.message = "Already saved".into();
             if std::mem::take(&mut self.quit_after_save) {
@@ -786,7 +781,8 @@ impl Buffer {
                 }
                 _ => {}
             },
-            Prompt::SaveAs(path) | Prompt::Recovery(path) => match key.code {
+            Prompt::SaveAs(_) => {} // handled by Editor using the common palette
+            Prompt::Recovery(path) => match key.code {
                 KeyCode::Esc => {
                     self.prompt = None;
                     self.quit_after_save = false;
@@ -801,14 +797,8 @@ impl Buffer {
                 }
                 KeyCode::Enter if !path.is_empty() => {
                     let path = PathBuf::from(std::mem::take(path));
-                    let recovery = matches!(&self.prompt, Some(Prompt::Recovery(_)));
                     self.prompt = None;
-                    if recovery {
-                        self.export_copy(path)?;
-                    } else if let Err(error) = self.choose_save_path(path) {
-                        self.quit_after_save = false;
-                        return Err(error);
-                    }
+                    self.export_copy(path)?;
                 }
                 KeyCode::Char(c)
                     if !c.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
@@ -841,7 +831,8 @@ impl Buffer {
         }
         if matches!(event.kind, MouseEventKind::Down(MouseButton::Left))
             && usize::from(event.row) == self.size.height.saturating_sub(1)
-            && event.column <= 7
+            && usize::from(event.column) >= screen.help_start
+            && usize::from(event.column) < screen.help_start + "F1 Help".len()
         {
             self.prompt = Some(Prompt::Help {
                 query: String::new(),
@@ -903,7 +894,7 @@ impl Buffer {
                 self.prompt_key(key, input.profile)?;
             }
             Event::Paste(text) => match &mut self.prompt {
-                Some(Prompt::SaveAs(path) | Prompt::Recovery(path)) => {
+                Some(Prompt::Recovery(path)) => {
                     path.extend(text.chars().filter(|c| !c.is_control()))
                 }
                 Some(_) => {}

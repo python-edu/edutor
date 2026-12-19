@@ -56,9 +56,13 @@ and never ask for discard. Explicit q! / qa! discard changes and close/quit;
 searching for an action does not execute it.
 In Classic, Ctrl+S saves the current path and Ctrl+Shift+S opens Save As
 (when reported by the terminal). F3 opens the legacy fallback palette,
-where `w filename` is available. The palette starts empty and Tab/Shift+Tab
-cycle contiguous command/description search results. See README.md for the optional Kitty
-conditional mappings. The final file picker is pending.
+where `w filename` is available. The palette starts empty in every profile.
+Space or Tab after an exact command accepting arguments switches to its
+argument field; w Enter saves immediately. Tab/Shift+Tab cycle contiguous
+command or argument search results; directory enumeration runs in a worker.
+The contextual filesystem completion handles the current or explicitly
+entered directory; the recursive file picker is pending. See README.md for
+optional Kitty conditional mappings.
 Existing targets require confirmation when
 distinct from the current file. Normal save streams an immutable revision
 to a private same-directory sibling, syncs file data and publishes it using
@@ -100,7 +104,9 @@ saved bytes across profiles, clean/dirty close, press/repeat safety and the
 non-mutating key diagnostic, direct line deletion, absolute/relative counts,
 Ctrl/Shift arrows and keypad, document/line navigation independent of Home/End,
 Classic counted arrows and equivalent EduSel operations, empty palette input,
-exact/prefix/substring filtering, cyclic completion, explicit force close/quit,
+exact/prefix/substring filtering, cyclic completion, modal F1 palette access,
+shared argument entry and path completion, explicit force close/quit,
+right-aligned clickable help, actual ANSI caret coordinates instead of byte status,
 repeated w/e/b and W/E/B with exact saved-byte comparisons and 10gg, real selected grapheme
 endpoints and exact CRLF preservation, Kitty marker entry/exit,
 two startup buffers, independent histories and dirty-buffer exit decisions,
@@ -115,7 +121,7 @@ under the working directory; `EDUTOR_TEST_DIR` can select an existing
 disk-backed directory. Allow at least 9.6 GB free for 30 million rows (second save needs a temporary sibling),
 plus build files. PTY timings include process startup for the first view
 and polling; they are not physical screen refresh measurements. See
-[examples/terminal_results_014.txt](examples/terminal_results_014.txt).
+[examples/terminal_results_015.txt](examples/terminal_results_015.txt).
 
 ## Production text storage benchmark
 

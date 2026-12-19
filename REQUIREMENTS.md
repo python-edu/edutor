@@ -457,7 +457,10 @@ canonical entry.
   In Classic, a recognized Ctrl shortcut executes through the normal dispatcher
   directly from open F1 help (without a preceding Esc); unmodified character
   input continues to filter help, except colon as a portable palette access
-  inside help when the terminal strips Ctrl. Present palette-only actions
+  inside help when the terminal strips Ctrl. In EduSel and Vim, typing the
+  actual colon shortcut from F1 help replaces help with the same empty
+  command palette as direct invocation; it must not filter the help by colon.
+  Present palette-only actions
   with their actual sequence, e.g. Ctrl+:, qa, Enter, not as "Palette: qa".
 - Command palette opens with `:` in EduSel and Vim, and preferably Ctrl+:
   in Classic, with terminal-portable access required. Opening the palette
@@ -467,11 +470,43 @@ canonical entry.
   Filter case-insensitively with the shared contiguous matching and natural
   ordering (§10.2), over command syntax and descriptions. An exact command
   token shows its command family (w shows only save commands). No match
-  yields no rows. Tab and Shift+Tab fill the actual command, cycle the
-  original matching results in both directions and wrap. Do not insert
-  literal argument placeholders. Explicit Enter executes only a valid
-  command, never an inferred search match. Destructive commands require
-  an explicit command invocation, including q! / qa!.
+  yields no rows. Automatic suggestions appear after a short idle delay
+  (default 250 ms); input and immediate execution never wait for suggestions.
+  Older results are invalidated immediately when the query/context changes.
+  Tab and Shift+Tab select/fill actual commands or arguments, cycle the
+  original matching results in both directions and wrap. A command with
+  multiple usage rows is one canonical operation when cycling command names.
+  Do not insert literal argument placeholders. Explicit Enter executes only
+  a valid command, never an inferred search match. Destructive commands
+  require an explicit command invocation, including q! / qa!.
+- Use a single command catalog describing supported command names, arguments
+  (paths, counts, line numbers, enumerated choices, etc.), their validation,
+  requirements/defaults and descriptions. A common palette/input mechanism
+  interprets all arguments. Direct shortcuts that require input use the same
+  mechanism as the palette. Do not write separate special-case windows for
+  commands with arguments.
+- The palette begins with an empty dark field after the label `Command:`.
+  When a complete command token supports arguments, pressing Space or Tab
+  moves the command name into the label, e.g. `Command w:` or
+  `Command profile:`, with the command name in a distinct theme foreground.
+  Clear the editable field; only argument text and Tab-selected argument
+  values appear in that field. Keep the same palette window and input style.
+  A command accepting no argument, or an optional argument, executes
+  immediately with Enter when the entered command is valid (e.g. w saves,
+  wq saves/closes, wqa saves all/quits; no intermediate confirmation for a
+  normal save). Enter on a command requiring an argument opens its argument
+  field. Space is the explicit command/argument boundary; without it,
+  wq/wqa remain ordinary command names, not filenames. A Tab-completed
+  command in an existing command-name cycle remains part of that cycle until
+  the user explicitly enters its argument phase (e.g. Space).
+- Argument completion is contextual: paths use filesystem entries, enum
+  settings use valid values, numeric fields validate their type/range.
+  Tab/Shift+Tab cycle matching values, including wrap; typing or editing
+  resets the cycle. Esc cancels; Enter validates and invokes the chosen
+  operation, even when no suggested path matches a new filename.
+  Explicit Tab makes results available immediately when ready; pending
+  completion and Enter must not execute a stale value while a new directory
+  listing is loading. Do not interpret arguments as command text.
 - A prefix hint displays only available continuations, grouped consistently
   using the same functional taxonomy. Same layout and behavior for every
   profile; only relevant bindings change. Within a prefix popup, order entries
@@ -800,7 +835,8 @@ binding, not a first release requirement.
 | Selection or indentation area, no completion | Increase indentation | Decrease indentation |
 | At typed word with available completion, no list | Show completion | Show from last item |
 | No completion available | Insert appropriate indentation | Decrease indentation where applicable |
-| Command palette after :w or path argument | Open/use file selector | Context-specific navigation |
+| Command palette at complete command accepting arguments | Enter argument field in same palette | Context-specific navigation |
+| Command argument field | Next matching argument, wrap | Previous matching argument, wrap |
 
 Enter accepts the selected completion; Esc closes it without changing text.
 Input events are routed according to focus and context, so completion never
@@ -991,6 +1027,15 @@ Minimal default layout:
 - bottom status bar and permanently visible, clickable `F1 Help`;
 - Separate ordinary profile field and (only when modal) mode field;
   distinct subdued mode-name foregrounds, with the same status background;
+- status bar with a small margin on both sides and no vertical separators.
+  Left: profile, modal mode where applicable, then current document path
+  (use `~` for home; when too long prefer a shorter working-directory-relative
+  path, then elide to fit). Right: human-readable line position (e.g. Ln 35/85)
+  followed by permanently visible clickable F1 Help. Omit byte-offset and
+  byte-count fields from the user status bar. Preserve important save/error
+  and opening feedback in limited width; normal status text uses the Edu Dark
+  Python comment foreground #848D88; only modal mode text is colored
+  differently. Never change document content to shorten a path.
 - vertical/horizontal scrollbar only when needed, per split;
 - transient overlays, no permanent sidebar or oversized menu by default.
 
@@ -1128,11 +1173,11 @@ Classic palette and Vim conventions):
 | Invocation | Behavior |
 |---|---|
 | :new | New unsaved document |
-| :o or :o path | Picker or direct open |
+| :o or :o path | Common path argument field or direct open |
 | :w Enter | Save existing file immediately |
-| :w Enter (unnamed file) | Open save selection dialog |
-| :w Tab | Open file picker in working directory for Save As |
-| :w fragment Tab | Picker filtered by supplied fragment, select/edit proposed filename |
+| :w Enter (unnamed file) | Open the w path argument field |
+| :w Tab or :w Space | Enter empty path argument in the same palette; list working-directory files |
+| :w fragment Tab | Complete matching filename/path in the path argument field; cycle and edit |
 | :w new_name Enter | Save As directly |
 | :wa | Save all modified documents |
 | :q / :q! | Close document with unsaved-change protection / explicitly discard |
@@ -1149,17 +1194,22 @@ Ensure filenames, permissions, external-change conflicts and save failures
 are handled without loss. Preserve text if saving fails.
 
 The command palette is the same in all profiles; only its opening shortcut
-differs. Typing w shows only implemented save invocations (w, w filename,
-wq, wqa; other save operations only after implementation). Command filtering
-uses command-family prefixes for an exact token, otherwise the shared
-matching rules over command syntax and description.
-Name entry opens the same dark, distinct input field as Classic Save As.
-A space after w explicitly starts the filename; w without a space followed
-by letters is search text or a complete command, never an implicit filename.
-This keeps arbitrary palette search unambiguous. Direct w Tab retains the
-Save As picker action; when cycling search results with Tab, completing w
-does not interrupt the cycle. Clearly label Enter, Tab and Esc actions
-separately, not as command names.
+differs. Typing w shows only implemented save invocations (w, w <path>,
+wq, wqa; other save operations only after implementation). Section 5.3
+defines the shared command/argument state machine. Explicit w Tab or w Space
+shows the empty argument field with label Command w:. Typing a path (including
+spaces) and pressing Enter saves under that name if valid. Direct w Enter
+saves without opening the argument field for an existing named document.
+Classic Save As and unnamed-document saving use that same argument UI.
+Completion queries use real filesystem names. A typed prefix such as
+~/pyth or ab filters the current path component; Tab/Shift+Tab cycle through
+matches, preserving user-editable paths. Enter on a directory navigates
+instead of saving it. The contextual path completion provider lists the
+explicit directory or working directory; the separately planned recursive
+picker (§10.2) will search both Working directory and Home roots using the
+same matching rules. Directory listing/filtering must not block editing or
+show stale results when switching directory. Do not silently overwrite an
+existing different target, even if it is suggested by completion.
 Already saved named documents need neither a save confirmation nor rewriting.
 Ordinary saving of a modified named document does not ask whether to discard.
 wq and wqa close only after all requested saves succeed; cancel/failure
@@ -1978,7 +2028,7 @@ implemented through the shared mechanisms whenever possible.
   displays palette commands as such, without suggesting a modal colon key.
 - Save As uses the existing w filename command; do not add saveas aliases
   or duplicate command entries. F3 remains a reliable Classic palette fallback.
-  The intended w Tab picker is unchanged and remains pending.
+  The contextual w Tab completion was refined after checkpoint 0.0.14.
 - Classic Ctrl+n/p cycles buffers; Ctrl+Shift+n creates a document. Scoped
   terminal cooperation may be required for shifted shortcuts.
 - Every release must pass regression tests for the reported issues, including
@@ -2025,7 +2075,8 @@ implemented through the shared mechanisms whenever possible.
   mode text is colored, with slightly increased contrast.
 - Command palette opens empty, uses common contiguous exact/prefix/substring
   matching, readable command/description columns and cyclic Tab completion.
-  Save As uses an explicit separating space or direct w Tab. Force-close
+  Save As uses an explicit separating space or direct w Tab; the common
+  argument-state rules of §5.3 and §10.3 supersede the separate Save As dialog. Force-close
   commands q! and qa! deliberately discard; never execute them based only
   on a search query. F1 starts with palette then profile switching.
 - EduSel NORMAL has no duplicate Ctrl-arrow or Shift-vertical-arrow
@@ -2035,3 +2086,25 @@ implemented through the shared mechanisms whenever possible.
   Ctrl+l is removed to avoid a second canonical line-selection shortcut.
 - A simple user-facing rebind workflow using validated TOML is required,
   including conflict reporting and replacement rather than duplication.
+
+
+## Clarifications after interactive checkpoint 0.0.14
+
+- Keep one palette for all profiles, with the same empty field when invoked
+  directly or from F1. When a command accepts arguments, Space or Tab switches
+  the palette to argument entry, putting the command after Command in an
+  accent foreground (e.g. Command w:) and clearing the field. The field
+  contains only argument text or the selected completion. Do not use a
+  separate Save As popup.
+- w Enter is immediate save, w Space/Tab is path argument entry, wq Enter
+  saves/closes and wqa Enter saves/quits. File completion supports natural
+  ordered contiguous matches, cyclic Tab, relative/absolute paths, home
+  abbreviation, directory traversal, editable completion and direct new
+  names. Use the same provider for open and save. Preserve existing
+  overwrite and unsaved-data protection.
+- Use the common argument handling for all commands with parameters, not
+  ad hoc per-command rules. Delay automatic suggestions, not the input or
+  valid command execution; explicit Tab works without the idle delay.
+- Status layout and comment foreground are as specified in §9.1. Tests verify
+  the actual visual caret location rather than requiring technical byte
+  offsets in the status bar.

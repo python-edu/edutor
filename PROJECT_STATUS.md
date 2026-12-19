@@ -554,3 +554,37 @@ large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_du
 - Interactive TOML rebinding is specified but not yet implemented; no
   partial config UI is exposed. Full browsable picker, remaining profile
   parity, actual graphical Kitty/hardware/Windows/macOS testing remain open.
+
+## Version 0.0.15 verification
+
+- Linux x86_64, Rust 1.100.1: formatting, all-target check, strict Clippy,
+  72 library + 17 UI + 3 CLI tests (92 total), release build passed.
+- A single typed command/argument palette serves all three profiles, direct
+  Save As and unnamed-document saving. w Enter saves immediately; w Space
+  or w Tab shows Command w: plus an empty editable argument field. One
+  common path provider handles open/save, natural contiguous filtering,
+  cyclic Tab/Shift+Tab, ~/ expansion, navigating directories, and edited
+  or explicitly typed new names. Save and exit protections are unchanged.
+- F1 colon opens the same empty palette in EduSel and Vim. Auto-suggestions
+  wait for a 250 ms idle interval; typing, explicit completion and valid
+  command execution do not wait for the interval. Status layout has
+  margins, home/relative path shortening, comment-colored labels, distinct
+  modal text colors, right-aligned Ln and clickable F1, no byte field.
+- Ordinary terminal regressions on the extracted Linux binary passed,
+  including the new path/argument workflow, exact saved bytes, actual
+  terminal caret locations, actual Git commit and real IPython %ed.
+- Extracted package passed the 30,000,000-row (2.37 GB) scenario:
+
+  ```text
+large_preview: rows=30000000 first_view_ms=13.869 preview_before_ready=True burst_1000_ms=10.422 ready_cursor_ms=3368.701 full_ready_and_terminal_restore=true
+large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_during_save_and_full_byte_match=true
+  ```
+
+  Complete run: examples/terminal_results_015.txt. Timing is local PTY
+  timing, not a promise for every disk or terminal.
+- Contextual completion lists a single current/explicit directory, with
+  a reported 50,000-entry limit and UTF-8 suggestions. The recursive
+  project/Home picker, preview, mouse selection of picker rows, persistent
+  TOML/keymap editing, full feature parity and native GUI-terminal/Windows/
+  macOS runtime tests remain pending. The development archive is not the
+  final installation package.

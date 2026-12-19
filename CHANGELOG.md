@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.15
+
+- One command/argument palette in all profiles, including direct Save As and unnamed-document saving.
+- Space/Tab enters a separate editable argument field; Enter on w saves immediately.
+- Nonblocking contextual path suggestions, natural matching, cyclic completion, home expansion and directory navigation for open/save.
+- Modal F1 colon opens the same empty palette; delayed suggestions never delay command input.
+- Bottom bar: margin, abbreviated path, distinct mode foreground, right-aligned line position and clickable help; remove byte status.
+- Regression tests use actual terminal caret positions and verify the complete path argument workflow.
+
 ## 0.0.14
 
 - Empty shared command palette, contiguous ranked natural search and cyclic Tab completion.

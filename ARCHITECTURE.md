@@ -1203,3 +1203,41 @@ Classic counted arrows and canonical modified-arrow bindings dispatch the
 same shared motions/line operations as EduSel; plain arrows remain
 navigation. No editor-mode-specific text mutation is introduced. Effective
 TOML keymap replacement remains a future configuration integration.
+
+
+## Unified palette argument state and status layout (0.0.15)
+
+The palette owns a typed catalog of canonical command IDs, required/optional
+argument types, descriptions and aliases. The same state machine handles
+command search and argument editing, including direct Classic Save As and
+the unnamed-document save continuation. An accepted invocation carries a
+validated argument; Editor dispatches the existing shared operations, with
+Buffer retaining its checked save, overwrite, and pending-exit lifecycle.
+The two w usage rows describe one operation, not duplicate implementations.
+Command-name cycles deduplicate that shared ID.
+
+The palette has an editable Unicode-aware input caret, original-query
+completion cycle, and 250 ms suggestion visibility delay. Enter on a valid
+command does not wait. Enter/Tab on an argument-requiring command moves
+into argument entry, with a separate rendered command-label accent. Tab on
+an exact optional-argument command enters argument mode; Enter invokes its
+default operation. A directory completion keeps the original query until
+the user edits or enters the directory. Explicit completion while a listing
+is pending waits for its result without blocking the input event loop.
+
+The contextual path provider reads one directory in a worker, sorts filenames
+naturally and filters the cached entries by contiguous match rank. A change of
+directory invalidates/cancels the older request; typing within a directory
+does not rescan. A directory listing has an explicit 50,000-entry safety
+limit and omits non-UTF-8/control-character names from suggestions; explicit
+path entry is not restricted by the listing. Hidden entries are suggested
+when the typed component begins with a dot. Recursive picker indexing,
+preview and platform-specific verification remain separate pending work.
+
+The status module lays out terminal cells independently of document
+operations, shortens paths without modifying them, reserves F1 Help and
+the position field on the right, and communicates the mode color span and
+help hit region to the renderer. Important status feedback can displace the
+path/line field on narrow screens. Cursor correctness tests now inspect
+terminal caret coordinates and document line positions rather than using
+technical byte columns in the normal UI.

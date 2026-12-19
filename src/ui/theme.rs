@@ -26,3 +26,6 @@ pub(super) const SECTION: Color = rgb(0xA1A38B);
 pub(super) const NORMAL_MODE: Color = rgb(0xC6C8A8);
 pub(super) const INSERT_MODE: Color = rgb(0xA2C9E0);
 pub(super) const VISUAL_MODE: Color = rgb(0xD2BAD9);
+
+pub(super) const COMMENT: Color = rgb(0x848D88);
+pub(super) const COMMAND: Color = rgb(0xA2C9E0);

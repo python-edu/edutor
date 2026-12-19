@@ -24,12 +24,15 @@ use super::theme::*;
 pub(crate) struct Screen {
     pub tabs: Vec<Tab>,
     pub status: String,
+    pub help_start: usize,
     pub mode_span: Option<(std::ops::Range<usize>, Mode)>,
     pub gutter: usize,
     pub rows: Vec<Row>,
     pub overlay: Option<Vec<String>>,
     /// Row and byte length of the label preceding an editable input.
     pub overlay_input: Option<(usize, usize)>,
+    pub overlay_accent: Option<std::ops::Range<usize>>,
+    pub overlay_caret: Option<usize>,
     pub overlay_mnemonics: bool,
     pub suppress_cursor: bool,
 }
@@ -233,7 +236,12 @@ impl Terminal {
                 .map(|line| UnicodeWidthStr::width(line.as_str()))
                 .max()
                 .unwrap_or(1)
-                .saturating_add(6)
+                .saturating_add(if screen.overlay_input.is_some() { 7 } else { 6 })
+                .max(if screen.overlay_input.is_some() {
+                    size.width * 3 / 5
+                } else {
+                    0
+                })
                 .min(size.width.saturating_sub(4).max(1));
             let border = width >= 8 && size.rows() >= 4;
             let height = lines.len().min(overlay_capacity(size));
@@ -252,13 +260,19 @@ impl Terminal {
             for (i, line) in lines.iter().take(height).enumerate() {
                 let padding = if border { 2 } else { 0 };
                 let limit = width.saturating_sub(2 * (frame + padding));
+                let mut field_cursor = None;
                 let visible = if let Some((row, prefix)) = screen.overlay_input
                     && row == i
-                    && limit > prefix + 1
+                    && let Some(label) = line.get(..prefix)
+                    && limit > UnicodeWidthStr::width(label) + 1
                 {
-                    let (label, value) = line.split_at(prefix);
-                    let budget = limit - prefix - 1; // leave a cell for the caret
-                    format!("{label}{}", input_tail(value, budget))
+                    let value = &line[prefix..];
+                    let label_width = UnicodeWidthStr::width(label);
+                    let budget = limit - label_width - 1;
+                    let caret = screen.overlay_caret.unwrap_or(value.len());
+                    let (display, column) = input_window(value, caret, budget);
+                    field_cursor = Some(label_width + column);
+                    format!("{label}{display}")
                 } else {
                     fit(line, limit)
                 };
@@ -287,13 +301,28 @@ impl Terminal {
                     && visible.len() >= prefix
                 {
                     let (label, value) = visible.split_at(prefix);
-                    if limit > used {
-                        input_cursor =
-                            Some(((x + frame + padding + used) as u16, (y + frame + i) as u16));
+                    if let Some(column) = field_cursor {
+                        input_cursor = Some((
+                            (x + frame + padding + column) as u16,
+                            (y + frame + i) as u16,
+                        ));
+                    }
+                    if let Some(accent) = &screen.overlay_accent
+                        && accent.end <= label.len()
+                    {
+                        queue!(
+                            out,
+                            Print(&label[..accent.start]),
+                            SetForegroundColor(COMMAND),
+                            Print(&label[accent.clone()]),
+                            SetForegroundColor(SECTION),
+                            Print(&label[accent.end..])
+                        )?;
+                    } else {
+                        queue!(out, Print(label))?;
                     }
                     queue!(
                         out,
-                        Print(label),
                         SetBackgroundColor(CURRENT),
                         SetForegroundColor(TEXT),
                         Print(value),
@@ -364,11 +393,11 @@ impl Terminal {
                 )
             {
                 let fg = mode_colors(*mode);
-                part(before, TEXT, BAR)?;
+                part(before, COMMENT, BAR)?;
                 part(label, fg, BAR)?;
-                part(after, TEXT, BAR)?;
+                part(after, COMMENT, BAR)?;
             } else {
-                part(&screen.status, TEXT, BAR)?;
+                part(&screen.status, COMMENT, BAR)?;
             }
         }
         if let Some((x, y)) = input_cursor {
@@ -388,27 +417,34 @@ impl Terminal {
     }
 }
 
-/// Display the end of long append-only inputs, keeping the caret visible.
-fn input_tail(value: &str, budget: usize) -> String {
-    let safe = fit(value, usize::MAX);
-    if UnicodeWidthStr::width(safe.as_str()) <= budget {
-        return safe;
-    }
-    let mut start = safe.len();
-    let mut used = 1; // ellipsis
-    for (index, grapheme) in safe.grapheme_indices(true).rev() {
-        let width = UnicodeWidthStr::width(grapheme);
-        if used + width > budget {
-            break;
+/// Keep the caret visible inside long inputs without cutting graphemes.
+fn input_window(value: &str, caret: usize, budget: usize) -> (String, usize) {
+    let before = fit(&value[..caret], usize::MAX);
+    let after = fit(&value[caret..], usize::MAX);
+    let mut start = 0;
+    let mut column = UnicodeWidthStr::width(before.as_str());
+    if column > budget {
+        let mut used = 1;
+        start = before.len();
+        for (index, grapheme) in before.grapheme_indices(true).rev() {
+            let width = UnicodeWidthStr::width(grapheme);
+            if used + width > budget {
+                break;
+            }
+            start = index;
+            used += width;
         }
-        used += width;
-        start = index;
+        column = used.min(budget);
     }
-    if budget == 0 {
+    let display = if start == 0 {
+        before
+    } else if budget == 0 {
         String::new()
     } else {
-        format!("…{}", &safe[start..])
-    }
+        format!("…{}", &before[start..])
+    };
+    let suffix = fit(&after, budget.saturating_sub(column));
+    (format!("{display}{suffix}"), column)
 }
 
 impl Drop for Terminal {

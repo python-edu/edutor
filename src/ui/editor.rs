@@ -4,7 +4,7 @@ use super::{
     Buffer, Prompt, help,
     input::{Action, Input, Mode, Profile},
     layout::{self, Size},
-    palette::Palette,
+    palette::{Id, Invocation, Outcome, Palette, Value},
     terminal::{Screen, Tab, Terminal},
 };
 use crossterm::event::{
@@ -247,6 +247,23 @@ impl Editor {
         for buf in &mut self.buffers {
             changed |= buf.tick()?;
         }
+        let outcome = if let Some(palette) = &mut self.palette {
+            let (redraw, outcome) = palette.tick();
+            changed |= redraw;
+            outcome
+        } else if let Some(Prompt::SaveAs(palette)) = &mut self.buffer_mut().prompt {
+            let (redraw, outcome) = palette.tick();
+            changed |= redraw;
+            outcome
+        } else {
+            Outcome::Stay
+        };
+        if !matches!(outcome, Outcome::Stay) {
+            if let Err(error) = self.palette_outcome(outcome) {
+                self.buffer_mut().message = error.to_string();
+            }
+            changed = true;
+        }
         self.advance_exit();
         let pending = self.input.pending();
         if self.prefix != pending {
@@ -300,11 +317,8 @@ impl Editor {
             screen.gutter = 0;
             self.screen_buffer = self.active;
         }
-        self.buffers[self.active].screen(screen, &self.input)?;
+        self.buffers[self.active].screen(screen, &self.input, &self.prefix)?;
         screen.tabs = self.tabs();
-        if !self.prefix.is_empty() {
-            screen.status = format!("{}    {}", screen.status, self.prefix);
-        }
         if let Some(events) = &self.key_events {
             let mut rows = vec!["Terminal input test | Esc closes".to_owned()];
             rows.push("Press a shortcut; text and commands are not executed.".into());
@@ -318,7 +332,9 @@ impl Editor {
             screen.overlay = Some(rows);
         } else if let Some(query) = &self.palette {
             screen.overlay = Some(query.lines(self.size));
-            screen.overlay_input = Some((0, "Command: ".len()));
+            screen.overlay_input = Some((0, query.label().len()));
+            screen.overlay_accent = query.accent();
+            screen.overlay_caret = Some(query.caret());
         } else if screen.overlay.is_none() && self.hint_visible {
             screen.overlay = Some(help::prefix(
                 &self.prefix,
@@ -349,109 +365,115 @@ impl Editor {
             Action::New => self.open(None)?,
             Action::Buffer(d) => self.cycle(d),
             Action::Palette => self.palette = Some(Palette::default()),
-            Action::GoToLine => self.palette = Some(Palette::with_input("goto ")),
+            Action::GoToLine => self.palette = Some(Palette::arguments(Id::Goto)),
             Action::Notice(msg) => self.buffer_mut().message = msg.into(),
         }
         Ok(())
     }
-    fn palette_execute(&mut self, command: String) -> layout::Result<()> {
-        if command == "w " {
-            return self.dispatch(Action::SaveAs);
+    fn palette_outcome(&mut self, outcome: Outcome) -> layout::Result<()> {
+        if matches!(outcome, Outcome::Stay) {
+            return Ok(());
         }
-        let command = command.trim();
-        let (name, arg) = command
-            .split_once(' ')
-            .map_or((command, ""), |(a, b)| (a, b.trim()));
-        match name {
-            "w" if arg.is_empty() => self.dispatch(Action::Save)?,
-            "w" if !arg.is_empty() => {
-                let path = PathBuf::from(arg);
+        let save_prompt = matches!(self.buffer().prompt, Some(Prompt::SaveAs(_)));
+        self.palette = None;
+        if save_prompt {
+            self.buffer_mut().prompt = None;
+        }
+        match outcome {
+            Outcome::Cancel => {
+                if save_prompt {
+                    self.buffer_mut().quit_after_save = false;
+                }
+            }
+            Outcome::Run(command) => {
+                if let Err(error) = self.palette_execute(command) {
+                    if save_prompt {
+                        self.buffer_mut().quit_after_save = false;
+                    }
+                    return Err(error);
+                }
+            }
+            Outcome::Stay => unreachable!(),
+        }
+        self.advance_exit();
+        Ok(())
+    }
+
+    fn palette_execute(&mut self, command: Invocation) -> layout::Result<()> {
+        use edutor::commands::{Motion, SelectionBehavior};
+        match (command.id, command.value) {
+            (Id::Save, Value::None) => self.dispatch(Action::Save)?,
+            (Id::Save, Value::Path(path)) => {
                 if !self.target_available(&path) {
                     return Err("Target already open in another buffer".into());
                 }
                 self.buffer_mut().choose_save_path(path)?;
             }
-            "wq" if arg.is_empty() => self.begin_exit(true, true),
-            "wqa" if arg.is_empty() => self.begin_exit(false, true),
-            "goto" => {
-                let line = arg
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|n| *n > 0)
-                    .ok_or("Enter a positive line number")?;
-                self.dispatch(Action::Command(Command::Move {
-                    motion: edutor::commands::Motion::GoToLine(line - 1),
-                    behavior: edutor::commands::SelectionBehavior::Move,
-                    count: 1,
-                }))?;
-            }
-            "first-nonblank" if arg.is_empty() => {
-                self.dispatch(Action::Command(Command::Move {
-                    motion: edutor::commands::Motion::FirstNonWhitespace,
-                    behavior: edutor::commands::SelectionBehavior::Move,
-                    count: 1,
-                }))?
-            }
-            "select-lines" | "delete-lines" | "move-up" | "move-down" => {
-                let count = if arg.is_empty() {
-                    1
-                } else {
-                    arg.parse::<u32>()
-                        .ok()
-                        .filter(|n| (1..=100_000).contains(n))
-                        .ok_or("Count must be an integer from 1 to 100000")?
-                };
-                let operation = match name {
-                    "select-lines" => Command::SelectLines {
+            (Id::SaveClose, _) => self.begin_exit(true, true),
+            (Id::SaveQuit, _) => self.begin_exit(false, true),
+            (Id::Goto, Value::Number(line)) => self.dispatch(Action::Command(Command::Move {
+                motion: Motion::GoToLine(line - 1),
+                behavior: SelectionBehavior::Move,
+                count: 1,
+            }))?,
+            (Id::FirstNonblank, _) => self.dispatch(Action::Command(Command::Move {
+                motion: Motion::FirstNonWhitespace,
+                behavior: SelectionBehavior::Move,
+                count: 1,
+            }))?,
+            (
+                id @ (Id::SelectLines | Id::DeleteLines | Id::Up | Id::Down),
+                Value::Number(count),
+            ) => {
+                let count = u32::try_from(count)?;
+                let operation = match id {
+                    Id::SelectLines => Command::SelectLines {
                         direction: Direction::Forward,
                         count,
                     },
-                    "move-up" | "move-down" => Command::Move {
-                        motion: edutor::commands::Motion::LineStartRelative(if name == "move-up" {
+                    Id::Up | Id::Down => Command::Move {
+                        motion: Motion::LineStartRelative(if id == Id::Up {
                             Direction::Backward
                         } else {
                             Direction::Forward
                         }),
-                        behavior: edutor::commands::SelectionBehavior::MoveFromActive,
+                        behavior: SelectionBehavior::MoveFromActive,
                         count,
                     },
                     _ => Command::DeleteLines { count },
                 };
                 self.dispatch(Action::Command(operation))?;
             }
-            "keys" if arg.is_empty() => {
+            (Id::Keys, _) => {
                 self.input.reset_sequence();
                 self.key_events = Some(VecDeque::new());
             }
-            "q!" if arg.is_empty() => self.force_exit(true),
-            "qa!" if arg.is_empty() => self.force_exit(false),
-            "q" | "bd" if arg.is_empty() => self.dispatch(Action::Close)?,
-            "qa" if arg.is_empty() => self.dispatch(Action::Quit)?,
-            "new" | "enew" => self.dispatch(Action::New)?,
-            "o" | "e" if !arg.is_empty() => self.open(Some(PathBuf::from(arg)))?,
-            "bn" | "bnext" => self.dispatch(Action::Buffer(Direction::Forward))?,
-            "bp" | "bprevious" => self.dispatch(Action::Buffer(Direction::Backward))?,
-            "profile" => {
-                let p = match arg.to_ascii_lowercase().as_str() {
+            (Id::ForceClose, _) => self.force_exit(true),
+            (Id::ForceQuit, _) => self.force_exit(false),
+            (Id::Close, _) => self.dispatch(Action::Close)?,
+            (Id::Quit, _) => self.dispatch(Action::Quit)?,
+            (Id::New, _) => self.dispatch(Action::New)?,
+            (Id::Open, Value::Path(path)) => self.open(Some(path))?,
+            (Id::Next, _) => self.dispatch(Action::Buffer(Direction::Forward))?,
+            (Id::Previous, _) => self.dispatch(Action::Buffer(Direction::Backward))?,
+            (Id::Profile, Value::Choice(name)) => {
+                let p = match name.as_str() {
                     "classic" => Profile::Classic,
-                    "edusel" | "select" | "helix2" => Profile::EduSel,
+                    "edusel" => Profile::EduSel,
                     "vim" => Profile::Vim,
-                    _ => return Err("profile classic | edusel | vim".into()),
+                    _ => unreachable!("validated palette choice"),
                 };
                 self.input.set_profile(p);
             }
-            "hints" => {
-                self.hints = match arg {
-                    "on" => true,
-                    "off" => false,
-                    "" => !self.hints,
-                    _ => return Err("hints on | off".into()),
+            (Id::Hints, value) => {
+                self.hints = match value {
+                    Value::Choice(v) => v == "on",
+                    _ => !self.hints,
                 };
                 self.buffer_mut().message =
                     format!("Hints {}", if self.hints { "on" } else { "off" });
             }
-            "" => {}
-            _ => return Err("Unknown or not yet implemented command".into()),
+            _ => return Err("Invalid command argument".into()),
         }
         Ok(())
     }
@@ -508,9 +530,8 @@ impl Editor {
                 return Ok(());
             }
             if matches!(self.buffer().prompt, Some(Prompt::Help { .. }))
-                && self.input.profile == Profile::Classic
                 && key.kind == KeyEventKind::Press
-                && (key.code == KeyCode::F(3)
+                && (key.code == KeyCode::F(3) && self.input.profile == Profile::Classic
                     || key.code == KeyCode::Char(':')
                         && !key.modifiers.intersects(
                             KeyModifiers::ALT
@@ -546,57 +567,13 @@ impl Editor {
             return Ok(());
         }
         if let Some(palette) = &mut self.palette {
-            let mut edited = false;
-            match event {
-                Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
-                    KeyCode::Esc => self.palette = None,
-                    KeyCode::Backspace => {
-                        palette.edit(|input| {
-                            input.pop();
-                        });
-                        edited = true;
-                    }
-                    KeyCode::Enter => {
-                        let cmd = self.palette.take().unwrap().input;
-                        self.palette_execute(cmd)?;
-                    }
-                    KeyCode::Tab
-                        if palette.save_as_tab()
-                            && !key.modifiers.contains(KeyModifiers::SHIFT) =>
-                    {
-                        self.palette = None;
-                        self.dispatch(Action::SaveAs)?;
-                    }
-                    KeyCode::Tab | KeyCode::BackTab => palette.complete(
-                        key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT),
-                    ),
-                    KeyCode::Char(c)
-                        if !c.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
-                    {
-                        palette.edit(|input| input.push(c));
-                        edited = true;
-                    }
-                    _ => {}
-                },
-                Event::Paste(text) => {
-                    palette.edit(|input| input.extend(text.chars().filter(|c| !c.is_control())));
-                    edited = true;
-                }
-                _ => {}
-            }
-            if edited
-                && let Some(path) = self
-                    .palette
-                    .as_ref()
-                    .and_then(|p| p.input.strip_prefix("w "))
-            {
-                let path = path.to_owned();
-                self.palette = None;
-                self.dispatch(Action::SaveAs)?;
-                if let Some(Prompt::SaveAs(value)) = &mut self.buffer_mut().prompt {
-                    *value = path;
-                }
-            }
+            let outcome = palette.event(event);
+            self.palette_outcome(outcome)?;
+            return Ok(());
+        }
+        if let Some(Prompt::SaveAs(palette)) = &mut self.buffer_mut().prompt {
+            let outcome = palette.event(event);
+            self.palette_outcome(outcome)?;
             return Ok(());
         }
         if let Event::Key(key) = event
@@ -613,15 +590,6 @@ impl Editor {
             return Ok(());
         }
         if self.buffer().prompt.is_some() {
-            if let Event::Key(key) = event
-                && key.code == KeyCode::Enter
-                && key.kind != KeyEventKind::Release
-                && let Some(Prompt::SaveAs(path)) = &self.buffer().prompt
-                && !path.is_empty()
-                && !self.target_available(Path::new(path))
-            {
-                return Err("Target already open in another buffer".into());
-            }
             let active = self.active;
             self.buffers[active].event(event, screen, &self.input)?;
             self.advance_exit();

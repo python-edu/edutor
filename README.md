@@ -4,7 +4,7 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
 
-Version 0.0.14 refines shared selection, command search and presentation. It retains: multiple independent buffers,
+Version 0.0.15 unifies command and argument entry, contextual path completion and the status bar. It retains: multiple independent buffers,
 three profiles with a tested initial subset, aligned grouped help, extended
 keyboard handling with legacy fallback, and refined built-in Edu Dark colors.
 Existing Unicode editing, progressive opening, Save/Save As and external
@@ -19,6 +19,7 @@ cargo build --release --locked
 - F1 opens searchable help; Esc closes it. Classic Ctrl shortcuts execute
   directly from open help while ordinary letters filter it. Ctrl+: opens
   the palette from help (plain colon also works inside Classic help).
+  In EduSel and Vim, colon from F1 opens exactly the same empty palette.
 - Holding Ctrl in Classic opens hints when the terminal supplies standalone
   modifier press/release events; Ctrl+g and Ctrl+k execute directly.
 - Click a buffer name above the document to switch buffers.
@@ -60,11 +61,21 @@ cargo build --release --locked
 - If a terminal intercepts a shortcut, open `:keys` (in Classic: F3, then
   `keys`, Enter) to inspect received events without editing or exposing
   clipboard contents; Esc closes. Save As is also available via the palette
-  command `w filename`. Typing a filename after w opens the same dark
-  path input only after an explicit space (e.g. w q).
-  The full browsable file picker remains pending.
+  command `w filename`. Pressing w then Enter saves immediately;
+  w followed by Space or Tab opens the empty path field within the same
+  palette (`Command w:`). `wq` and `wqa` are command names, not paths.
+  Type a relative, absolute or ~/ path, Tab/Shift+Tab to cycle matches,
+  edit the completed name, and Enter to save; Enter on a directory navigates
+  into it. Existing distinct targets still require confirmation. Open (`o`),
+  goto, profile, hints and count commands use the same argument handling.
+  The contextual path listing covers the current/explicit directory; the
+  full recursive file picker remains pending.
 - Command palette starts empty and searches contiguous command names and
-  descriptions (exact, prefix, substring); Tab/Shift+Tab cycle candidates.
+  descriptions (exact, prefix, substring); automatic suggestions wait for
+  250 ms of idle typing, while Enter and Tab act immediately. Tab/Shift+Tab
+  cycle matching command names or argument values. The bottom bar shows
+  profile, separately colored modal state, abbreviated path, line position,
+  and right-aligned clickable F1 Help; byte offsets are not shown.
   q! discards the active buffer; qa! discards all and exits. Enter must
   explicitly execute the command; search text is not an implicit action.
 - `:hints off` and `:hints on` disable or enable prefix menus for this run.

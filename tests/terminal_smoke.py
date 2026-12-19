@@ -20,14 +20,26 @@ import sys
 import tempfile
 import termios
 import time
+from typing import NamedTuple
 
 # Strip CSI and OS control operations, but not visible document text.
 ESCAPE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 QUIT_ALL = b"\x1bORqa\r"  # Classic palette fallback, quit all documents
 
 
+class Cursor(NamedTuple):
+    """Expected visual caret column (1-based), optionally document line/count.
+
+    The real terminal position replaces the removed technical byte status.
+    These fixtures are ASCII except the explicitly converted Greek example.
+    """
+    column: int
+    line: int | None = None
+    total: int | None = None
+
+
 class Terminal:
-    def __init__(self, binary, args, size=(24, 80), env=None):
+    def __init__(self, binary, args, size=(24, 80), env=None, cwd=None):
         self.master, self.slave = pty.openpty()
         self.original_modes = termios.tcgetattr(self.slave)
         self.resize(*size, notify=False)
@@ -39,7 +51,7 @@ class Terminal:
         self.process = subprocess.Popen(
             [str(binary), *map(str, args)],
             stdin=self.slave, stdout=self.slave, stderr=self.slave,
-            preexec_fn=controlling_terminal,
+            preexec_fn=controlling_terminal, cwd=cwd,
             env={**os.environ, "TERM": "xterm-256color", **(env or {})},
         )
         self.output = bytearray()
@@ -73,13 +85,30 @@ class Terminal:
     def expect(self, value, timeout=10):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            if value in ESCAPE.sub(b"", self.output):
+            if isinstance(value, Cursor):
+                # Inspect the latest completed drawing, including actual ANSI
+                # caret placement; do not infer position from selected text.
+                frame = bytes(self.output).rsplit(b"\x1b[?25l", 1)[-1]
+                pos = re.search(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", frame)
+                status = re.search(rb"Ln (\d+)/(\d+)", ESCAPE.sub(b"", frame))
+                if pos and status:
+                    line, total = map(int, status.groups())
+                    gutter = len(str(total)) + 2
+                    if (int(pos[2]) == gutter + value.column
+                            and (value.line is None or line == value.line)
+                            and (value.total is None or total == value.total)):
+                        return
+            elif isinstance(value, tuple):
+                frame = bytes(self.output).rsplit(b"\x1b[?25l", 1)[-1]
+                if all(item in ESCAPE.sub(b"", frame) for item in value):
+                    return
+            elif value in ESCAPE.sub(b"", self.output):
                 return
             self.drain(0.01)
             if self.process.poll() is not None:
                 break
-        raise AssertionError(f"missing {value!r} in {ESCAPE.sub(b'', self.output)[-900:]!r}")
-
+        carets = re.findall(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", self.output)
+        raise AssertionError(f"missing {value!r} in {ESCAPE.sub(b'', self.output)[-900:]!r}; caret {carets[-3:]}")
     def fresh(self):
         self.drain()
         self.output.clear()
@@ -118,11 +147,11 @@ def normal_edit(binary, directory):
     companion.write_text("secondary buffer text\n")
     terminal = Terminal(binary, [source, companion])
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         terminal.expect("alpha βeta".encode())
         terminal.expect(b"companion.txt")
         assert b"\x1b[48;2;32;36;43m" in terminal.output, "Edu Dark background missing"
-        terminal.action(b"\x1b[F", b"byte 12")
+        terminal.action(b"\x1b[F", Cursor(11, 1, 4))
         terminal.action(b"XYZ", "alpha βetaXYZ".encode())
         terminal.action(b"\x7f", "alpha βetaXY".encode())
         terminal.action(b"\x1a", "alpha βetaXYZ".encode())
@@ -138,22 +167,22 @@ def normal_edit(binary, directory):
         assert "alpha βetaX!".encode() in ESCAPE.sub(b"", terminal.output)
         terminal.action(b"redo", b"Search: redo")
         terminal.expect(b"Ctrl+y")
-        terminal.action(b"\x1b", b"Classic    Ln")
+        terminal.action(b"\x1b", (b"Classic", b"Ln"))
         # Click the visible status-bar help label (1-based terminal row 24).
-        terminal.action(b"\x1b[<0;4;24M\x1b[<0;4;24m", b"Classic | Help")
-        terminal.action(b"\x1b", b"Classic    Ln")
+        terminal.action(b"\x1b[<0;74;24M\x1b[<0;74;24m", b"Classic | Help")
+        terminal.action(b"\x1b", (b"Classic", b"Ln"))
         terminal.fresh()
         terminal.resize(12, 42)
         terminal.expect(b"F1 Help")
         # Save As rebinds the document without changing the source.
-        terminal.action(b"\x1b[115:83;6u", b"Save As")
+        terminal.action(b"\x1b[115:83;6u", b"Command w: ")
         terminal.send(os.fsencode(target) + b"\r")
         terminal.expect(b"Saved")
         expected = "alpha βetaX!\r\n+\r\nsecond line\r\nthird line\r\n".encode()
         assert target.read_bytes() == expected, (target.read_bytes(), expected)
         assert source.read_bytes() == original
         # The original is now a distinct existing target, requiring confirmation.
-        terminal.action(b"\x1b[115:83;6u", b"Save As")
+        terminal.action(b"\x1b[115:83;6u", b"Command w: ")
         terminal.send(os.fsencode(source) + b"\r")
         terminal.expect(b"Replace existing file?")
         terminal.action(b"\x1b", b"F1 Help")
@@ -183,7 +212,7 @@ def new_file(binary, directory):
     try:
         terminal.expect(b"[New file]")
         terminal.action(b"\x1b[200~hello \xf0\x9f\x98\x8a\nworld\x1b[201~", b"world")
-        terminal.action(b"\x13", b"Save As")
+        terminal.action(b"\x13", b"Command w: ")
         terminal.send(os.fsencode(target) + b"\r")
         terminal.expect(b"Saved")
         assert target.read_bytes() == "hello 😊\nworld".encode()
@@ -220,7 +249,7 @@ def large_preview(binary, directory, rows):
         terminal.send(b"\x1b[B" * 1000)
         terminal.expect(b"1001 00000000", timeout=20)
         burst_ms = (time.monotonic()-burst)*1000
-        terminal.expect(b"Classic    Ln 1001 /", timeout=60)
+        terminal.expect((b"Classic", b"Ln 1001/"), timeout=60)
         ready_cursor_ms = (time.monotonic()-burst)*1000
         # Rapid scroll via actual SGR mouse events on the prepared buffer.
         terminal.action(b"\x1b[<65;10;10M" * 10, b"00000000")
@@ -243,10 +272,10 @@ def large_early_edit(binary, directory, rows):
         terminal.send(b"E")
         terminal.expect(b"E00000000,123456", timeout=30)
         accepted_early = b"Early edit" in terminal.output
-        terminal.expect(b"Classic    Ln 1", timeout=60)
+        terminal.expect((b"Classic", b"Ln 1"), timeout=60)
         terminal.action(b"\x1a", b"1 00000000,123456")
         terminal.action(b"\x19", b"1 E00000000,123456")
-        terminal.action(b"\x1b[115:83;6u", b"Save As")
+        terminal.action(b"\x1b[115:83;6u", b"Command w: ")
         terminal.send(os.fsencode(target) + b"\r")
         terminal.expect("Saving…".encode(), timeout=20)
         terminal.send(b"F")
@@ -286,13 +315,13 @@ def external_changes(binary, directory):
     target.write_text("distinct target\n")
     terminal = Terminal(binary, [path, directory / "companion.txt"], (24, 100))
     try:
-        terminal.expect(b"Classic    Ln 1")
-        terminal.action(b"\x1b[B", b"Classic    Ln 2")
+        terminal.expect((b"Classic", b"Ln 1"))
+        terminal.action(b"\x1b[B", (b"Classic", b"Ln 2"))
         terminal.fresh()
         path.write_text("external A\nsecond line\n")
         terminal.expect(b"Reloaded external change")
         terminal.expect(b"external A")
-        terminal.expect(b"Classic    Ln 2")
+        terminal.expect((b"Classic", b"Ln 2"))
         # Same length replaced by rename.
         other = directory / "replacement.txt"
         other.write_text("external B\nsecond line\n")
@@ -318,14 +347,14 @@ def external_changes(binary, directory):
         terminal.action(b"\x13", b"Save failed")
         assert path.read_text() == "external D\nsecond line\n"
         # Confirm overwrite of a distinct existing destination.
-        terminal.action(b"\x1b[115:83;6u", b"Save As")
+        terminal.action(b"\x1b[115:83;6u", b"Command w: ")
         terminal.send(os.fsencode(target) + b"\r")
         terminal.expect(b"Replace existing file?")
         assert target.read_text() == "distinct target\n"
         target.write_text("changed after confirmation\n")
         terminal.action(b"y", b"Save failed")
         assert target.read_text() == "changed after confirmation\n"
-        terminal.action(b"\x1b[115:83;6u", b"Save As")
+        terminal.action(b"\x1b[115:83;6u", b"Command w: ")
         terminal.send(os.fsencode(target) + b"\r")
         terminal.expect(b"Replace existing file?")
         terminal.action(b"y", b"Saved")
@@ -352,7 +381,7 @@ def callers(binary, directory):
             subprocess.run([git, "-C", str(repo), "config", key, value], check=True)
         terminal = Terminal(git, ["-C", repo, "commit", "--allow-empty"], env={"GIT_EDITOR": str(binary)})
         try:
-            terminal.expect(b"Classic    Ln 1")
+            terminal.expect((b"Classic", b"Ln 1"))
             terminal.action(b"Edutor Git test", b"Edutor Git test")
             terminal.action(b"\x13", b"Saved")
             terminal.fresh()
@@ -372,7 +401,7 @@ def callers(binary, directory):
         terminal = Terminal(sys.executable, ["-m", "IPython", "--simple-prompt", "-c", f"%ed -x {path}"],
                             env={"EDITOR": str(binary), "IPYTHONDIR": str(directory / "ipython")})
         try:
-            terminal.expect(b"Classic    Ln 1", timeout=20)
+            terminal.expect((b"Classic", b"Ln 1"), timeout=20)
             terminal.action(b"\t", b"    value = 1")
             terminal.action(b"\x13", b"Saved")
             terminal.fresh()
@@ -395,7 +424,7 @@ def profiles_and_buffers(binary, directory):
     second.write_text("one two three\nlast row\n")
     terminal = Terminal(binary, [first, second], (28, 100))
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         terminal.expect(b"profile-b.txt")
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
         terminal.action(b"g", b"Select to first nonblank character")
@@ -418,14 +447,14 @@ def profiles_and_buffers(binary, directory):
         terminal.action(b":w\r", b"Saved")
         assert second.read_text() == "e two three\nlast row\n"
         terminal.action(b":bp\r", b"Halpha beta gamma")
-        terminal.action(b"\x1bOS", b"Classic    Ln")
+        terminal.action(b"\x1bOS", (b"Classic", b"Ln"))
         terminal.action(b"\x1a", b"1 alpha beta gamma")
         terminal.action(b"\x19", b"1 Halpha beta gamma")
         # Save As cannot overwrite a file open in the second buffer.
         terminal.action(b"\x1bOR", b"Command: ")
         terminal.action(b"w " + os.fsencode(second) + b"\r", b"Target already open")
         assert second.read_text() == "e two three\nlast row\n"
-        terminal.action(b"\x1b[27u", b"Classic    Ln")
+        terminal.action(b"\x1b[27u", (b"Classic", b"Ln"))
         terminal.action(b"\x13", b"Saved")
         assert first.read_text() == "Halpha beta gamma\nsecond row\nthird row\n"
         # Watch the inactive file, then switch to it by clicking its tab.
@@ -450,13 +479,13 @@ def dirty_buffers(binary, directory):
     second.write_text("second\n")
     terminal = Terminal(binary, [first, second], (24, 100))
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         terminal.action(b"A", b"Afirst")
         terminal.action(b"\x0e", b"second")
         terminal.action(b"B", b"Bsecond")
         terminal.action(QUIT_ALL, b"Unsaved edits")
         terminal.action(b"d", b"Afirst")
-        terminal.action(b"\x1b", b"Classic    Ln")
+        terminal.action(b"\x1b", (b"Classic", b"Ln"))
         terminal.action(b"\x0e", b"Bsecond")
         terminal.action(QUIT_ALL, b"Unsaved edits")
         terminal.action(b"s", b"Afirst")
@@ -481,7 +510,7 @@ def keyboard_and_presentation(binary, directory):
     second.write_text("other buffer\n")
     terminal = Terminal(binary, [first, second], (28, 100))
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         assert b"\x1b[>15u" in terminal.output, "extended keyboard request absent"
         assert b"\x1b[38;2;169;170;146m" + "›keyboard-a.txt".encode() in terminal.output
         assert b"\x1b[38;2;149;131;155m keyboard-b.txt" in terminal.output
@@ -492,7 +521,7 @@ def keyboard_and_presentation(binary, directory):
         assert b"Hold Ctrl, press a listed shortcut" in ESCAPE.sub(b"", terminal.output)
         terminal.expect(b"Ctrl+Shift+s")
         terminal.expect(b"Ctrl+Right")
-        terminal.action(b"\x1b[57442;1:3u", b"Classic    Ln 1")
+        terminal.action(b"\x1b[57442;1:3u", (b"Classic", b"Ln 1"))
         terminal.drain(0.35)
         assert b"Hold Ctrl, press a listed shortcut" not in ESCAPE.sub(b"", terminal.output)
         # Right Ctrl quick press and release should not open a delayed menu.
@@ -509,29 +538,29 @@ def keyboard_and_presentation(binary, directory):
         assert b"\x1b[38;2;161;163;139m" in terminal.output, "olive heading absent"
         terminal.action(b"select all", b"Search: select all")
         terminal.expect(b"Ctrl+a")
-        terminal.action(b"\x01", b"Classic    Ln")
+        terminal.action(b"\x01", (b"Classic", b"Ln"))
         terminal.action(b"REPLACED", b"1 REPLACED")
         terminal.action(b"\x1a" * 8, b"alpha beta gamma")
         # No F2 shortcut; save-as available with both actual shifted encodings.
         terminal.fresh()
         terminal.send(b"\x1bOQ")
         terminal.drain(0.35)
-        assert b"Save As" not in ESCAPE.sub(b"", terminal.output)
-        terminal.action(b"\x1b[115;6u", b"Save As")
-        terminal.action(b"\x1b", b"Classic    Ln")
+        assert b"Command w:" not in ESCAPE.sub(b"", terminal.output)
+        terminal.action(b"\x1b[115;6u", b"Command w: ")
+        terminal.action(b"\x1b", (b"Classic", b"Ln"))
         terminal.action(b"\x1bOP", b"Classic | Help")
         terminal.action(b"save as", b"Search: save as")
-        terminal.action(b"\x1b[115:83;6u", b"Save As")
+        terminal.action(b"\x1b[115:83;6u", b"Command w: ")
         terminal.send(os.fsencode(target) + b"\r")
         terminal.expect(b"Saved")
         assert target.read_text() == first.read_text()
         # Actual Kitty colon forms, plus unshifted semicolon must not trigger.
         for event in (b"\x1b[59:58;6u", b"\x1b[59;6u", b"\x1b[58;5u"):
             terminal.action(event, b"Command: ")
-            terminal.action(b"\x1b", b"Classic    Ln")
+            terminal.action(b"\x1b", (b"Classic", b"Ln"))
             terminal.action(b"\x1bOP", b"Classic | Help")
             terminal.action(event, b"Command: ")
-            terminal.action(b"\x1b", b"Classic    Ln")
+            terminal.action(b"\x1b", (b"Classic", b"Ln"))
         terminal.fresh()
         terminal.send(b"\x1b[59;5u")
         terminal.drain(0.35)
@@ -593,28 +622,28 @@ def buffer_commands_and_numpad(binary, directory):
     third.write_text("third-file\n")
     terminal = Terminal(binary, [first, second], (28, 100))
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         # Keypad navigation is normalized to the corresponding main key.
-        terminal.action(b"\x1b[57420u", b"Classic    Ln 2")
-        terminal.action(b"\x1b[57423u", b"byte 1")
-        terminal.action(b"\x1b[57424u", b"byte 12")
-        terminal.action(b"\x1b[57419u", b"Classic    Ln 1")
+        terminal.action(b"\x1b[57420u", (b"Classic", b"Ln 2"))
+        terminal.action(b"\x1b[57423u", Cursor(1))
+        terminal.action(b"\x1b[57424u", Cursor(12))
+        terminal.action(b"\x1b[57419u", (b"Classic", b"Ln 1"))
         terminal.action(b"\x1b[57405u", b"abc6")
         terminal.action(b"\x1a", b"1 abc")
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
-        terminal.action(b"gg", b"EduSel    NORMAL    Ln 1")
+        terminal.action(b"gg", (b"EduSel    NORMAL", b"Ln 1"))
         terminal.action(b"\x1b[57401uxd", b"1 third")
         terminal.action(b"u", b"1 abc")
         terminal.action(b"\x1bOS", b"Vim    NORMAL")
-        terminal.action(b"gg$", b"byte 3")
+        terminal.action(b"gg$", Cursor(3))
         terminal.action(b"a!\x1b", b"abc!")
-        terminal.action(b"l", b"byte 4")  # cannot cross CRLF
-        terminal.action(b"0h", b"byte 1")
+        terminal.action(b"l", Cursor(4))  # cannot cross CRLF
+        terminal.action(b"0h", Cursor(1))
         terminal.action(b"X", b"1 abc!")
         terminal.action(b"2dw", b"1 ")  # next line remains intact
         terminal.action(b":w\r", b"Saved")
         assert first.read_bytes() == b"\r\nsecond word\r\nthird\r\n"
-        terminal.action(b"G", b"Ln 3 / 4")
+        terminal.action(b"G", b"Ln 3/4")
         # Last visible line (not the empty line after final LF).
         terminal.action(b"gg", b"Ln 1")
         terminal.action(b":o " + os.fsencode(third) + b"\r", b"third-file")
@@ -630,7 +659,7 @@ def buffer_commands_and_numpad(binary, directory):
         terminal.action(b"\x1b", b"Vim    NORMAL")
         terminal.action(b":q\r", b"Unsaved edits")
         terminal.action(b"d", b"other")
-        terminal.action(b":profile classic\r", b"Classic    Ln")
+        terminal.action(b":profile classic\r", (b"Classic", b"Ln"))
         terminal.fresh()
         terminal.send(QUIT_ALL)
         terminal.close()
@@ -657,7 +686,7 @@ def counted_lines_and_close(binary, directory):
         path.write_bytes(original)
         terminal = Terminal(binary, [path, companion], (28, 100))
         try:
-            terminal.expect(b"Classic    Ln 1")
+            terminal.expect((b"Classic", b"Ln 1"))
             if profile:
                 terminal.action(profile, b"EduSel    NORMAL" if name == "edusel" else b"Vim    NORMAL")
             terminal.action(select_delete, b"1 line-6")
@@ -684,12 +713,12 @@ def counted_lines_and_close(binary, directory):
     path.write_bytes(original)
     terminal = Terminal(binary, [path, companion], (28, 100))
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         # Plain digits remain literal, and an escaped count does not leak.
         terminal.action(b"57", b"57line-1")
         terminal.action(b"\x1a\x1a", b"1 line-1")
         terminal.action(b"\x15" + b"5", b"Count: 5")
-        terminal.action(b"\x1b[27u", b"Classic    Ln")
+        terminal.action(b"\x1b[27u", (b"Classic", b"Ln"))
         # Paste is normal editing, not a way to leave a latent count.
         terminal.action(b"\x15" + b"5\x1b[200~PASTE\x1b[201~", b"PASTEline-1")
         terminal.action(b"\x1a", b"1 line-1")
@@ -724,7 +753,7 @@ def counted_lines_and_close(binary, directory):
     # Clean close without prompting. Repeat events must not close the next tab.
     terminal = Terminal(binary, [path, companion], (28, 100))
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         terminal.action(b"\x1b[113;5:1u" + b"\x1b[113;5:2u" * 5, b"1 untouched")
         assert terminal.process.poll() is None
         terminal.fresh()
@@ -746,48 +775,48 @@ def edusel_word_regressions(binary, directory):
     path.write_bytes(original)
     terminal = Terminal(binary, [path, companion], (28, 110))
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
-        terminal.action(b"gl\x1b[27ubb", b"Ln 1 / 12    byte 50")
+        terminal.action(b"gl\x1b[27ubb", Cursor(50, 1, 12))
         terminal.action(b"d", b"exercise buffers.")
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original.replace(b"independent ", b"", 1)
         terminal.action(b"u", b"independent buffers.")
-        terminal.action(b"ggw", b"Ln 1 / 12    byte 5")
+        terminal.action(b"ggw", Cursor(5, 1, 12))
         terminal.drain()
         # 12 lines -> four-cell gutter: fifth byte is the visible space.
         cursor_positions = re.findall(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", terminal.output)
         assert cursor_positions[-1] == (b"2", b"9"), cursor_positions[-1]
-        terminal.action(b"w", b"Ln 1 / 12    byte 8")
+        terminal.action(b"w", Cursor(8, 1, 12))
         terminal.action(b"d", b"Open together")
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original.replace(b"Open it ", b"Open ", 1)
         terminal.action(b"u", b"Open it together")
-        terminal.action(b"gge", b"Ln 1 / 12    byte 4")
-        terminal.action(b"e", b"Ln 1 / 12    byte 7")
+        terminal.action(b"gge", Cursor(4, 1, 12))
+        terminal.action(b"e", Cursor(7, 1, 12))
         terminal.action(b"d", b"Open  together")
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original.replace(b"Open it ", b"Open  ", 1)
         terminal.action(b"u", b"Open it together")
-        terminal.action(b"3gg", b"Ln 3 / 12    byte 1")
-        terminal.action(b"2w", b"Ln 3 / 12    byte 14")
+        terminal.action(b"3gg", Cursor(1, 3, 12))
+        terminal.action(b"2w", Cursor(14, 3, 12))
         terminal.action(b"d", b"3 gamma")
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original.replace(b"alpha  beta   gamma", b"gamma", 1)
         terminal.action(b"u", b"alpha  beta   gamma")
-        terminal.action(b"4ggW", b"Ln 4 / 12    byte 7")
-        terminal.action(b"E", b"Ln 4 / 12    byte 12")
-        terminal.action(b"B", b"Ln 4 / 12    byte 8")
-        terminal.action(b"B", b"Ln 4 / 12    byte 1")
+        terminal.action(b"4ggW", Cursor(7, 4, 12))
+        terminal.action(b"E", Cursor(12, 4, 12))
+        terminal.action(b"B", Cursor(8, 4, 12))
+        terminal.action(b"B", Cursor(1, 4, 12))
         terminal.action(b"d", b"4 ef-gh")
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original.replace(b"ab-cd  ", b"", 1)
         terminal.action(b"u", b"ab-cd  ef-gh")
-        terminal.action(b"10gg", b"Ln 10 / 12    byte 1")
+        terminal.action(b"10gg", Cursor(1, 10, 12))
         terminal.drain()
         assert b"g: press" not in ESCAPE.sub(b"", terminal.output)
-        terminal.action(b"3gg", b"Ln 3 / 12    byte 1")
-        terminal.action(b"gg", b"Ln 1 / 12    byte 1")
+        terminal.action(b"3gg", Cursor(1, 3, 12))
+        terminal.action(b"gg", Cursor(1, 1, 12))
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original
         terminal.fresh()
@@ -809,38 +838,38 @@ def navigation_regressions(binary, directory):
     path.write_bytes(original)
     terminal = Terminal(binary, [path, companion], (28, 100), env={"KITTY_WINDOW_ID": "1"})
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         assert b"\x1b]1337;SetUserVar=edutor_active=MQ==\x07" in terminal.output
-        terminal.action(b"\x07", b"Command: goto ")
-        terminal.action(b"4\r", b"Ln 4 / 8    byte 1")
-        terminal.action(b"\x1bORmove-up 2\r", b"Ln 2 / 8    byte 1")
+        terminal.action(b"\x07", b"Command goto: ")
+        terminal.action(b"4\r", Cursor(1, 4, 8))
+        terminal.action(b"\x1bORmove-up 2\r", Cursor(1, 2, 8))
         terminal.action(b"\x05", b"Select to first nonblank character")
         assert b"Go to line start" not in ESCAPE.sub(b"", terminal.output)
-        terminal.action(b"s", b"Ln 2 / 8    byte 4")
+        terminal.action(b"s", Cursor(4, 2, 8))
         # s now selects indentation directly, no uppercase H continuation.
         terminal.action(b"\x1b[3~", b"2 second long row")
         terminal.action(b"\x1a", b"    second long row")
-        terminal.action(b"\x1b[27u", b"Ln 2 / 8    byte 5")
-        terminal.action(b"\x1bORmove-down 2\r", b"Ln 4 / 8    byte 1")
-        terminal.action(b"\x1b[53;5u\x07", b"Ln 5 / 8    byte 1")
-        terminal.action(b"\x1b[1;5A", b"Ln 1 / 8    byte 1")
-        terminal.action(b"\x1b[57420;5u", b"Ln 8 / 8    byte 1")
-        terminal.action(b"\x1b[57419;5u", b"Ln 1 / 8    byte 1")
-        terminal.action(b"\x05l", b"Ln 1 / 8    byte 16")
-        terminal.action(b"\x05h", b"Ln 1 / 8    byte 1")
-        terminal.action(b"\x05l", b"Ln 1 / 8    byte 16")
+        terminal.action(b"\x1b[27u", Cursor(5, 2, 8))
+        terminal.action(b"\x1bORmove-down 2\r", Cursor(1, 4, 8))
+        terminal.action(b"\x1b[53;5u\x07", Cursor(1, 5, 8))
+        terminal.action(b"\x1b[1;5A", Cursor(1, 1, 8))
+        terminal.action(b"\x1b[57420;5u", Cursor(1, 8, 8))
+        terminal.action(b"\x1b[57419;5u", Cursor(1, 1, 8))
+        terminal.action(b"\x05l", Cursor(16, 1, 8))
+        terminal.action(b"\x05h", Cursor(1, 1, 8))
+        terminal.action(b"\x05l", Cursor(16, 1, 8))
         terminal.action(b"\x1b[3~", b"1 ")
         terminal.action(b"\x1a", b"alpha beta gamma")
-        terminal.action(b"\x05s", b"Ln 1 / 8    byte 1")
-        terminal.action(b"\x05\x1b[108;5u", b"Ln 1 / 8    byte 16")
-        terminal.action(b"\x1b[27u", b"Ln 1 / 8    byte 16")
-        terminal.action(b"\x1b[1;5H", b"Ln 1 / 8    byte 1")
-        terminal.action(b"\x1b[57418;5u", b"Ln 1 / 8    byte 6")
+        terminal.action(b"\x05s", Cursor(1, 1, 8))
+        terminal.action(b"\x05\x1b[108;5u", Cursor(16, 1, 8))
+        terminal.action(b"\x1b[27u", Cursor(16, 1, 8))
+        terminal.action(b"\x1b[1;5H", Cursor(1, 1, 8))
+        terminal.action(b"\x1b[57418;5u", Cursor(6, 1, 8))
         terminal.action(b"\x1b[3~", b"1 beta gamma")
         terminal.action(b"\x1a", b"alpha beta gamma")
-        terminal.action(b"\x1b[1;5H", b"Ln 1 / 8    byte 1")
-        terminal.action(b"\x1b[57418;5u\x1b[27u\x1b[C", b"Ln 1 / 8    byte 7")
-        terminal.action(b"\x1b[57417;2u", b"Ln 1 / 8    byte 6")
+        terminal.action(b"\x1b[1;5H", Cursor(1, 1, 8))
+        terminal.action(b"\x1b[57418;5u\x1b[27u\x1b[C", Cursor(7, 1, 8))
+        terminal.action(b"\x1b[57417;2u", Cursor(6, 1, 8))
         terminal.action(b"\x1b[3~", b"alphabeta gamma")
         terminal.action(b"\x1a", b"alpha beta gamma")
         terminal.action(b"\x0e", b"1 untouched")
@@ -850,24 +879,24 @@ def navigation_regressions(binary, directory):
         terminal.action(b"\x10", b"alpha beta gamma")
         terminal.action(b"\x1bOP", b"Classic | Help")
         terminal.action(b"qa", b"Ctrl+:, qa, Enter")
-        terminal.action(b"\x1b", b"Classic    Ln")
+        terminal.action(b"\x1b", (b"Classic", b"Ln"))
         terminal.action(b"\x1bOP", b"Classic | Help")
         terminal.action(b"count then ctrl+g", b"count then Ctrl+g")
         terminal.expect(b"Go directly to absolute line N")
-        terminal.action(b"\x1b", b"Classic    Ln")
+        terminal.action(b"\x1b", (b"Classic", b"Ln"))
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
-        terminal.action(b"gg3l", b"Ln 1 / 8    byte 4")
-        terminal.action(b"j", b"Ln 2 / 8    byte 4")
-        terminal.action(b"2j", b"Ln 4 / 8    byte 1")
-        terminal.action(b"2k", b"Ln 2 / 8    byte 1")
-        terminal.action(b"5gg", b"Ln 5 / 8    byte 1")
-        terminal.action(b"ggw", b"Ln 1 / 8    byte 6")
-        terminal.action(b"w", b"Ln 1 / 8    byte 11")
-        terminal.action(b"b", b"Ln 1 / 8    byte 7")
-        terminal.action(b"ggfm", b"Ln 1 / 8    byte 14")
-        terminal.action(b"fm", b"Ln 1 / 8    byte 15")
-        terminal.action(b"ggtm", b"Ln 1 / 8    byte 13")
-        terminal.action(b"gggl", b"Ln 1 / 8    byte 16")
+        terminal.action(b"gg3l", Cursor(4, 1, 8))
+        terminal.action(b"j", Cursor(4, 2, 8))
+        terminal.action(b"2j", Cursor(1, 4, 8))
+        terminal.action(b"2k", Cursor(1, 2, 8))
+        terminal.action(b"5gg", Cursor(1, 5, 8))
+        terminal.action(b"ggw", Cursor(6, 1, 8))
+        terminal.action(b"w", Cursor(11, 1, 8))
+        terminal.action(b"b", Cursor(7, 1, 8))
+        terminal.action(b"ggfm", Cursor(14, 1, 8))
+        terminal.action(b"fm", Cursor(15, 1, 8))
+        terminal.action(b"ggtm", Cursor(13, 1, 8))
+        terminal.action(b"gggl", Cursor(16, 1, 8))
         terminal.drain()
         # Real terminal block cursor: line 2, column 19 (gutter + 16th glyph).
         cursor_positions = re.findall(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", terminal.output)
@@ -876,7 +905,7 @@ def navigation_regressions(binary, directory):
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original[len(b"alpha beta gamma"):]
         terminal.action(b"u", b"alpha beta gamma")
-        terminal.action(b"gge\x1b[27u", b"Ln 1 / 8    byte 5")
+        terminal.action(b"gge\x1b[27u", Cursor(5, 1, 8))
         terminal.action(b"gld", b"1 alph")
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == b"alph" + original[len(b"alpha beta gamma"):]
@@ -900,11 +929,11 @@ def till_and_save_dialogs(binary, directory):
     companion.write_bytes(b"second\n")
     terminal = Terminal(binary, [path, companion], (28, 100))
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
-        terminal.action(b"ggt2", b"byte 9")
-        terminal.action(b"t2", b"byte 14")
-        terminal.action(b"t2", b"byte 18")
+        terminal.action(b"ggt2", Cursor(9))
+        terminal.action(b"t2", Cursor(14))
+        terminal.action(b"t2", Cursor(18))
         terminal.action(b"d", b"| ST01 | 244.1244.00")
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original[:14] + original[18:]
@@ -922,10 +951,10 @@ def till_and_save_dialogs(binary, directory):
             assert label in visible, label
         for label in (b"New document", b"Select N whole lines", b"Switch Classic"):
             assert label not in visible, label
-        terminal.action(b" abc", b"Path: abc")
+        terminal.action(b" abc", b"Command w: abc")
         assert b"\x1b[48;2;23;27;32m\x1b[38;2;194;201;212mabc" in terminal.output
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
-        terminal.action(b":w\t", b"Save As")
+        terminal.action(b":w\t", b"Command w: ")
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
         terminal.action(b":w " + os.fsencode(target) + b"\r", b"Saved")
         assert target.read_bytes() == path.read_bytes() == original
@@ -952,7 +981,7 @@ def till_and_save_dialogs(binary, directory):
     second.write_bytes(b"second\n")
     terminal = Terminal(binary, [first, second], (28, 100))
     try:
-        terminal.expect(b"Classic    Ln")
+        terminal.expect((b"Classic", b"Ln"))
         terminal.action(b"A", b"Afirst")
         terminal.action(b"\x0e", b"second")
         terminal.action(b"B", b"Bsecond")
@@ -971,7 +1000,7 @@ def till_and_save_dialogs(binary, directory):
     # Save-all failure after the first successful save retains both buffers.
     terminal = Terminal(binary, [first, second], (28, 100))
     try:
-        terminal.expect(b"Classic    Ln")
+        terminal.expect((b"Classic", b"Ln"))
         terminal.action(b"X", b"XAfirst")
         terminal.action(b"\x0e", b"Bsecond")
         terminal.action(b"Y", b"YBsecond")
@@ -997,12 +1026,12 @@ def till_and_save_dialogs(binary, directory):
     # never closes the document or loses the typed text.
     terminal = Terminal(binary, [], (28, 100))
     try:
-        terminal.expect(b"Classic    Ln")
+        terminal.expect((b"Classic", b"Ln"))
         terminal.action(b"kept text", b"kept text")
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
-        terminal.action(b":wq\r", b"Save As")
+        terminal.action(b":wq\r", b"Command w: ")
         terminal.action(b"\x1b[27u", b"kept text")
-        terminal.action(b":wq\r", b"Save As")
+        terminal.action(b":wq\r", b"Command w: ")
         terminal.action(os.fsencode(directory / "missing-dir" / "new.txt") + b"\r", b"Save failed")
         assert terminal.process.poll() is None
         terminal.action(b":q\r", b"Unsaved edits")
@@ -1023,7 +1052,7 @@ def palette_and_counted_arrows(binary, directory):
     second.write_bytes(b"untouched\n")
     terminal = Terminal(binary, [first, second], (32, 110))
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
         terminal.action(b"\x1bOP", b"EduSel | Help")
         visible = ESCAPE.sub(b"", terminal.output)
@@ -1034,7 +1063,7 @@ def palette_and_counted_arrows(binary, directory):
         visible = ESCAPE.sub(b"", terminal.output)
         assert b"Command: :" not in visible
         terminal.action(b"save", b"Save As")
-        for key, value in [(b"\t", b"w"), (b"\t", b"w "), (b"\t", b"wq"),
+        for key, value in [(b"\t", b"w"), (b"\t", b"wq"),
                            (b"\t", b"wqa"), (b"\t", b"w"), (b"\x1b[Z", b"wqa")]:
             terminal.action(key, b"Command: " + value)
             visible = ESCAPE.sub(b"", terminal.output)
@@ -1050,37 +1079,37 @@ def palette_and_counted_arrows(binary, directory):
         assert b"Save As" not in visible and b"Save all" not in visible
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
         # No duplicate modal arrow operations, even when received from a keypad.
-        terminal.action(b"gg", b"Ln 1 / 7    byte 1")
-        terminal.action(b"\x1b[1;5C\x1b[57420;5u\x1b[1;2B", b"Ln 1 / 7    byte 1")
+        terminal.action(b"gg", Cursor(1, 1, 7))
+        terminal.action(b"\x1b[1;5C\x1b[57420;5u\x1b[1;2B", Cursor(1, 1, 7))
         terminal.action(b"5wd", b"1 zeta")
         terminal.action(b":w\r", b"Saved")
         expected = b"zeta" + original[original.index(b"\r\n"):]
         assert first.read_bytes() == expected
         terminal.action(b"u", b"alpha beta gamma")
         terminal.action(b":w\r", b"Saved")
-        terminal.action(b"gg", b"Ln 1 / 7    byte 1")
-        terminal.action(b"\x1bOS\x1bOS", b"Classic    Ln 1")
+        terminal.action(b"gg", Cursor(1, 1, 7))
+        terminal.action(b"\x1bOS\x1bOS", (b"Classic", b"Ln 1"))
         terminal.action(b"\x1b[53;5u\x1b[C\x1b[3~", b"1 zeta")
         terminal.action(b"\x13", b"Saved")
         assert first.read_bytes() == expected
         terminal.action(b"\x1a", b"alpha beta gamma")
         terminal.action(b"\x13", b"Saved")
         # Backward word motion: compare exact deletion against EduSel.
-        terminal.action(b"\x1b[1;5A", b"Ln 1 / 7    byte 1")
-        terminal.action(b"\x05l\x1b[27u", b"byte 35")
+        terminal.action(b"\x1b[1;5A", Cursor(1, 1, 7))
+        terminal.action(b"\x05l\x1b[27u", Cursor(35))
         terminal.action(b"\x1b[50;5u\x1b[57417u\x1b[3~", b"alpha beta gamma delta ")
         terminal.action(b"\x13", b"Saved")
         assert first.read_bytes() == b"alpha beta gamma delta " + original[original.index(b"\r\n"):]
         terminal.action(b"\x1a", b"alpha beta gamma")
         terminal.action(b"\x13", b"Saved")
         # Count+Up selects five lines including the current line.
-        terminal.action(b"\x1b[53;5u\x07", b"Ln 5 / 7    byte 1")
+        terminal.action(b"\x1b[53;5u\x07", Cursor(1, 5, 7))
         terminal.action(b"\x1b[53;5u\x1b[57419u\x1b[3~", b"1 sixth")
         terminal.action(b"\x13", b"Saved")
         assert first.read_bytes() == b"sixth\r\n"
         terminal.action(b"\x1a", b"alpha beta gamma")
         terminal.action(b"\x13", b"Saved")
-        terminal.action(b"\x1b[51;5u\x07", b"Ln 3 / 7    byte 1")
+        terminal.action(b"\x1b[51;5u\x07", Cursor(1, 3, 7))
         terminal.action(b"\x1b[1;2A\x1b[1;2A\x1b[3~", b"2 fourth")
         terminal.action(b"\x13", b"Saved")
         assert first.read_bytes() == original.replace(b"second\r\nthird\r\n", b"")
@@ -1089,6 +1118,7 @@ def palette_and_counted_arrows(binary, directory):
         # Search descriptions never execute a destructive suggestion.
         terminal.action(b"Z", b"Z")
         terminal.action(b"\x1bORdiscard\r", b"Unknown or not yet implemented command")
+        terminal.action(b"\x1b[27u", (b"Classic", b"Ln"))
         assert terminal.process.poll() is None
         terminal.action(b"\x1bORq!\r", b"1 untouched")
         assert first.read_bytes() == original
@@ -1102,13 +1132,108 @@ def palette_and_counted_arrows(binary, directory):
         raise
     print("palette_and_counted_arrows: clean input, help ordering, contiguous search, Tab cycles, EduSel/Classic shared count selections, keypad, force close/quit without disk changes OK")
 
+def palette_arguments_and_status(binary, directory):
+    # Set explicit working directory and home to a controlled fixture tree.
+    work = directory / "palette-paths"
+    work.mkdir()
+    home = work / "home"
+    home.mkdir()
+    project = home / "python-edu"
+    project.mkdir()
+    (project / "readme.md").write_text("home document\n")
+    for name in ("ab10.txt", "ab02.txt", "ab1.txt", "zab.txt", "a-b.txt", ".ab.txt"):
+        (work / name).write_text("existing " + name)
+    (work / "ab-dir").mkdir()
+    first = work / "first.md"
+    second = work / "second.py"
+    first.write_bytes(b"first\n")
+    second.write_bytes(b"second\n")
+    terminal = Terminal(binary, [first, second], (32, 110), cwd=work, env={"HOME": str(home)})
+    field = b"\x1b[48;2;23;27;32m\x1b[38;2;194;201;212m"
+    try:
+        terminal.expect((b"Classic", b"Ln 1/2", b"F1 Help"))
+        status = ESCAPE.sub(b"", terminal.output).split(b"F1 Help")[-2].rsplit(b"Classic",1)[-1]
+        assert b"Ln 1/2" in status and b"byte " not in status and b"|" not in status
+        assert b"\x1b[38;2;132;141;136m" in terminal.output
+        terminal.action(b"\x1bOS", b"EduSel    NORMAL")
+        # F1 opens exactly the same empty palette in both modal profiles.
+        terminal.action(b"\x1bOP", b"EduSel | Help")
+        terminal.action(b":", b"Command: ")
+        terminal.expect(b"Save and close document")
+        assert field + b" " in terminal.output
+        assert b"Search: :" not in ESCAPE.sub(b"", terminal.output)
+        terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
+        terminal.action(b":w\r", b"Already saved")
+        assert b"Command w:" not in ESCAPE.sub(b"", terminal.output)
+        # Actual w + Tab enters an empty path field, not the first filename.
+        terminal.action(b":w\t", b"Command w: ")
+        terminal.expect(b"ab10.txt")
+        assert b"\x1b[38;2;162;201;224mw" in terminal.output
+        assert field + b" " in terminal.output
+        terminal.action(b"ab", b"Command w: ab")
+        terminal.drain(0.45)
+        frame = ESCAPE.sub(b"", bytes(terminal.output).rsplit(b"\x1b[?25l",1)[-1])
+        names = [b"ab1.txt", b"ab02.txt", b"ab10.txt", b"zab.txt", b"ab-dir/"]
+        assert all(n in frame for n in names), frame
+        assert [frame.index(n) for n in names] == sorted(frame.index(n) for n in names)
+        assert b"a-b.txt" not in frame and b".ab.txt" not in frame
+        for expected in [*names, names[0]]:
+            terminal.action(b"\t", b"Command w: " + expected)
+            assert field + expected in terminal.output
+        terminal.action(b"\x1b[Z", b"Command w: ab-dir/")
+        terminal.action(b"\r", b"Command w: ab-dir/")
+        terminal.drain(0.35)
+        assert (work / "ab-dir").is_dir()
+        terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
+        # Space is exactly equivalent to Tab for entering argument mode.
+        terminal.action(b":w ", b"Command w: ")
+        terminal.action(b"nomatch-xyz", b"Command w: nomatch-xyz")
+        terminal.drain(0.4)
+        frame = ESCAPE.sub(b"", bytes(terminal.output).rsplit(b"\x1b[?25l",1)[-1])
+        assert all(n not in frame for n in names)
+        terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
+        # Rapid path typing plus Tab and Enter before background listing returns.
+        terminal.action(b":w ~/pyth\t\r", b"Command w: ~/python-edu/")
+        assert (project / "readme.md").read_text() == "home document\n"
+        terminal.action(b"new name.mdx", b"Command w: ~/python-edu/new name.mdx")
+        terminal.action(b"\x7f\r", b"Saved")
+        assert (project / "new name.md").read_bytes() == first.read_bytes()
+        terminal.expect(b"~/python-edu/new name.md")
+        # The same argument UI also opens an existing document.
+        terminal.action(b":o\r", b"Command o: ")
+        terminal.action(b"~/python-edu/read\t\r", b"home document")
+        terminal.expect(b"~/python-edu/readme.md")
+        terminal.action(b":goto ", b"Command goto: ")
+        terminal.action(b"0\r", b"Enter a positive line number")
+        terminal.action(b"\x7f1\r", Cursor(1,1,2))
+        terminal.action(b":profile ", b"Command profile: ")
+        terminal.action(b"vi\t\r", b"Vim    NORMAL")
+        terminal.action(b"\x1bOP", b"Vim | Help")
+        terminal.action(b":", b"Command: ")
+        terminal.action(b"hints ", b"Command hints: ")
+        terminal.action(b"of\t\r", b"Hints off")
+        # Switch to Classic and save from its normal shortcut; common label.
+        terminal.action(b":profile classic\r", b"Classic")
+        terminal.action(b"\x1b[115:83;6u", b"Command w: ")
+        terminal.action(b"ab1\t\r", b"Replace existing file?")
+        terminal.action(b"\x1b[27u", b"Classic")
+        assert (work / "ab1.txt").read_text() == "existing ab1.txt"
+        terminal.fresh()
+        terminal.send(QUIT_ALL)
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("palette_arguments_and_status: empty modal help entry, immediate save, common argument label and color, path filtering/natural order, cyclic completion, directory navigation, HOME expansion, fast Tab+Enter, new-file save, validation, shared open and profile choices, overwrite protection, status roles OK")
+
+
 def key_diagnostic(binary, directory):
     path = directory / "diagnostic.txt"
     original = b"unchanged\n"
     path.write_bytes(original)
     terminal = Terminal(binary, [path, directory / "line-companion.txt"], (28, 100))
     try:
-        terminal.expect(b"Classic    Ln 1")
+        terminal.expect((b"Classic", b"Ln 1"))
         terminal.action(b"\x1bORkeys\r", b"Terminal input test")
         terminal.action(b"\x1b[115;6u", b"Press: Char('s')")
         terminal.expect(b"CONTROL | SHIFT" if b"CONTROL | SHIFT" in ESCAPE.sub(b"", terminal.output) else b"SHIFT | CONTROL")
@@ -1116,12 +1241,12 @@ def key_diagnostic(binary, directory):
         secret = b"cd /private/path\n"
         terminal.action(b"\x1b[200~" + secret + b"\x1b[201~", f"Paste: {len(secret)} bytes (not inserted)".encode())
         assert secret not in ESCAPE.sub(b"", terminal.output)
-        terminal.action(b"\x1b[27u", b"Classic    Ln")
+        terminal.action(b"\x1b[27u", (b"Classic", b"Ln"))
         terminal.action(b"\x13", b"Already saved")
         assert path.read_bytes() == original
         # The actual Save As command remains reachable in the normal editor.
-        terminal.action(b"\x1b[115:83;6u", b"Save As")
-        terminal.action(b"\x1b[27u", b"Classic    Ln")
+        terminal.action(b"\x1b[115:83;6u", b"Command w: ")
+        terminal.action(b"\x1b[27u", (b"Classic", b"Ln"))
         terminal.fresh()
         terminal.send(QUIT_ALL)
         terminal.close()
@@ -1148,6 +1273,7 @@ def main():
         navigation_regressions(binary, directory)
         till_and_save_dialogs(binary, directory)
         palette_and_counted_arrows(binary, directory)
+        palette_arguments_and_status(binary, directory)
         key_diagnostic(binary, directory)
         new_file(binary, directory)
         external_changes(binary, directory)
