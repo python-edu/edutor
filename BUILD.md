@@ -52,10 +52,12 @@ Classic Ctrl+Q closes the current document, modal `:q` does the same;
 closing the last exits. `:qa` (Classic F3 palette) quits all, with an
 independent save/discard/cancel decision (s/d/c or Esc) for each dirty buffer.
 The shared wq and wqa commands save before closing, retain buffers on errors,
-and never ask for discard.
+and never ask for discard. Explicit q! / qa! discard changes and close/quit;
+searching for an action does not execute it.
 In Classic, Ctrl+S saves the current path and Ctrl+Shift+S opens Save As
 (when reported by the terminal). F3 opens the legacy fallback palette,
-where `w filename` is available. See README.md for the optional Kitty
+where `w filename` is available. The palette starts empty and Tab/Shift+Tab
+cycle contiguous command/description search results. See README.md for the optional Kitty
 conditional mappings. The final file picker is pending.
 Existing targets require confirmation when
 distinct from the current file. Normal save streams an immutable revision
@@ -97,6 +99,8 @@ and color/reset, count syntax and repeated line selection/deletion, identical
 saved bytes across profiles, clean/dirty close, press/repeat safety and the
 non-mutating key diagnostic, direct line deletion, absolute/relative counts,
 Ctrl/Shift arrows and keypad, document/line navigation independent of Home/End,
+Classic counted arrows and equivalent EduSel operations, empty palette input,
+exact/prefix/substring filtering, cyclic completion, explicit force close/quit,
 repeated w/e/b and W/E/B with exact saved-byte comparisons and 10gg, real selected grapheme
 endpoints and exact CRLF preservation, Kitty marker entry/exit,
 two startup buffers, independent histories and dirty-buffer exit decisions,
@@ -111,7 +115,7 @@ under the working directory; `EDUTOR_TEST_DIR` can select an existing
 disk-backed directory. Allow at least 9.6 GB free for 30 million rows (second save needs a temporary sibling),
 plus build files. PTY timings include process startup for the first view
 and polling; they are not physical screen refresh measurements. See
-[examples/terminal_results_013.txt](examples/terminal_results_013.txt).
+[examples/terminal_results_014.txt](examples/terminal_results_014.txt).
 
 ## Production text storage benchmark
 

@@ -337,7 +337,8 @@ positions, selections, history and clipboards. Display the profile name
 (Classic, EduSel, Vim) in a separate ordinary status field. Modal profiles
 have a separate following field for NORMAL, INSERT or VISUAL. Color only
 the mode text, never the profile label or field background; choose
-clearly distinct but restrained, palette-matched foregrounds.
+clearly distinct but restrained, palette-matched foregrounds with enough contrast.
+Separate bottom status fields with spacing, never vertical pipe separators.
 Use a steady block cursor for Normal
 versus a steady vertical bar for Insert. Normal (and Visual) cursor uses the
 same muted color as the active filename; Insert/Classic use the terminal default
@@ -382,9 +383,16 @@ bottom bar and clickable.
 - Classic counts: Ctrl+digits when separately reported; portable Ctrl+u then
   digits starts the same count parameter, not another operation. The next
   command consumes it; Esc cancels it. Unmodified digits type normally.
-  Ctrl+l selects the current line and each distinct repetition extends by
-  one line; Ctrl+k deletes current/selected lines. A count then Up/Down
-  moves by N lines, to the destination line start for N > 1; Ctrl+g then
+  Shift+Down/Up selects whole lines forward/backward using the EduSel x/X
+  operation; repeating extends the selection. Ctrl+l is unassigned.
+  Ctrl+k deletes current/selected lines. Ctrl+Left/Right selects words as
+  EduSel b/w, including the same grapheme and whitespace boundaries.
+  Count then Up/Down selects N whole lines; count then Left/Right selects N
+  words (e.g. Ctrl+5 then Right). This applies whether Ctrl remains held or
+  is released, as supported by the terminal. Ctrl+n/p remains buffer cycling;
+  N in a count means numeric digits, not the letter n. The pure relative
+  line jump is available through the move-up/move-down palette commands.
+  Ctrl+g then
   the number and Enter jumps to absolute 1-based line N (a count followed
   by Ctrl+g is immediate). Show both count forms and the exact operation
   in generated F1 help. Ctrl+x is reserved for conventional cut.
@@ -393,7 +401,11 @@ bottom bar and clickable.
   nonblank character using the same operation as EduSel gh/gl/gs.
   Esc cancels the selection at the actual active grapheme; no separate
   H/L/S bindings. The second key may be pressed with Ctrl held or released
-  (when reported distinctly). Ordinary arrow and Shift+arrow behavior remains.
+  (when reported distinctly). Plain arrows move one character/line without
+  a count, Shift+Left/Right extends character selection. In EduSel NORMAL,
+  Ctrl+arrow and Shift+Up/Down are unassigned, because w/b, gg/ge, x/X
+  already provide the corresponding operations. Ordinary insertion-context
+  navigation remains available.
   Do not depend on Home/End/PageUp/PageDown being separate physical keys
   or on Num Lock/keyboard firmware remapping; keys combined with arrows
   on the same physical key may report only arrows. Actual Home/End events
@@ -437,7 +449,9 @@ This taxonomy is identical in each profile. Assign each specific operation to
 only one subgroup; an operation that involves several concerns still has one
 canonical entry.
 
-- F1 help shows the five groups and their subgroups. The menu and all
+- F1 help starts with the command palette shortcut and F4 profile switch,
+  then the five groups and their subgroups. Do not list diagnostic keys or
+  redundant palette-only select-lines/delete-lines entries as shortcuts. The menu and all
   submenus show the full shortcut beside each command (if assigned), and
   execute the selected command. No forced menu traversal for direct bindings.
   In Classic, a recognized Ctrl shortcut executes through the normal dispatcher
@@ -446,8 +460,18 @@ canonical entry.
   inside help when the terminal strips Ctrl. Present palette-only actions
   with their actual sequence, e.g. Ctrl+:, qa, Enter, not as "Palette: qa".
 - Command palette opens with `:` in EduSel and Vim, and preferably Ctrl+:
-  in Classic, with terminal-portable access required. It lists/filter all
-  commands with descriptions and current bindings.
+  in Classic, with terminal-portable access required. Opening the palette
+  starts with an empty input; the invocation key is never part of its input.
+  Show actual available command syntax in the left column and short
+  descriptions in the right column; controls belong to a separate footer.
+  Filter case-insensitively with the shared contiguous matching and natural
+  ordering (§10.2), over command syntax and descriptions. An exact command
+  token shows its command family (w shows only save commands). No match
+  yields no rows. Tab and Shift+Tab fill the actual command, cycle the
+  original matching results in both directions and wrap. Do not insert
+  literal argument placeholders. Explicit Enter executes only a valid
+  command, never an inferred search match. Destructive commands require
+  an explicit command invocation, including q! / qa!.
 - A prefix hint displays only available continuations, grouped consistently
   using the same functional taxonomy. Same layout and behavior for every
   profile; only relevant bindings change. Within a prefix popup, order entries
@@ -615,14 +639,13 @@ TOML before implementation and generate the complete table from it.
 | Beginning/end document | Ctrl+Up/Down | gg/ge | gg/G |
 | Move page up/down | PageUp/PageDown * | PageUp/PageDown * | Ctrl+b/Ctrl+f |
 | Go to line | Ctrl+g then N + Enter, or count then Ctrl+g | N gg | N G |
-| Relative line jump | count then Up/Down | N j/k | N j/k |
-| Word forward/back | Ctrl+Right/Left | w/b (select word and intervening spaces) | w/b |
+| Relative line jump | :move-up N / :move-down N | N j/k | N j/k |
+| Word forward/back (with selection in Classic/EduSel) | Ctrl+Right/Left; count then Right/Left | w/b (select word and intervening spaces) | w/b |
 | Word end | Menu | e (no following space) | e |
 | WORD forward/back/end | Menu | W/B/E | W/B/E |
-| Extend character/line selection | Shift+arrows | v/count+v; Shift+arrows in supported contexts | v then movement |
-| Extend word selection | Ctrl+Shift+Left/Right | b/w etc. | v then b/w/e |
-| Select whole line | Ctrl+l | x | V |
-| Select multiple lines | Repeat Ctrl+l; count then Ctrl+l | xx / count+x (or X) | V then j/k |
+| Extend character selection | Shift+Left/Right | v/count+v; Shift+Left/Right in supported contexts | v then movement |
+| Select whole line | Shift+Down/Up | x/X | V |
+| Select multiple lines | Repeat Shift+Down/Up; count then Down/Up | xx / count+x (or X) | V then j/k |
 | Select all | Ctrl+a | % | ggVG |
 | Cancel selection | Esc | Esc | Esc |
 | Delete selection/character | Delete | d | d (operator or visual); x character |
@@ -942,7 +965,13 @@ comments or duplicate active keys. Do not overwrite concurrent external edits.
   drives runtime, template generation, menu and documentation. No manual
   duplication. Settings may be global, language-specific, document-level or
   view-level according to their effect.
-- Keymap edits validate collisions. New theme files are detected automatically.
+- Keymap edits validate collisions. Provide an easy interactive shortcut
+  editor from :config: find the operation, choose its profile/context and
+  press the desired shortcut; show conflicts before applying. Replace the
+  existing binding, do not add a second shortcut. Allow reset to default.
+  Persist validated changes to keymaps.toml and immediately generate help
+  and hints from the effective map. A terminal-intercepted shortcut can
+  be replaced without editing source or recompiling. New theme files are detected automatically.
   Use atomic/safe writes and detect conflicts.
 
 Later sections identify relevant defaults; illustrative setting/key names are
@@ -1122,12 +1151,15 @@ are handled without loss. Preserve text if saving fails.
 The command palette is the same in all profiles; only its opening shortcut
 differs. Typing w shows only implemented save invocations (w, w filename,
 wq, wqa; other save operations only after implementation). Command filtering
-uses command prefixes here, not unrelated matching description words.
+uses command-family prefixes for an exact token, otherwise the shared
+matching rules over command syntax and description.
 Name entry opens the same dark, distinct input field as Classic Save As.
-A space after w explicitly starts the filename; compact w followed by
-filename characters also opens this field when unambiguous. Reserved
-command prefixes are not filename inputs; a space disambiguates names.
-Clearly label Enter, Tab and Esc actions separately, not as command names.
+A space after w explicitly starts the filename; w without a space followed
+by letters is search text or a complete command, never an implicit filename.
+This keeps arbitrary palette search unambiguous. Direct w Tab retains the
+Save As picker action; when cycling search results with Tab, completing w
+does not interrupt the cycle. Clearly label Enter, Tab and Esc actions
+separately, not as command names.
 Already saved named documents need neither a save confirmation nor rewriting.
 Ordinary saving of a modified named document does not ask whether to discard.
 wq and wqa close only after all requested saves succeed; cancel/failure
@@ -1781,7 +1813,8 @@ Important acceptance cases:
   gl Esc b b d, ww d, ee d, 10gg regressions with exact expected saved bytes;
   precise displayed cursor
   and saved bytes (including LF/CRLF, trailing whitespace, gl followed by d);
-- Classic direct Ctrl+k, Ctrl+l repeats, counts and absolute vs relative line
+- Classic direct Ctrl+k, directional whole-line selection repeats, counted
+  word and line selection with shared exact byte ranges, absolute vs relative line
   navigation, Ctrl+n/p buffer cycle; Ctrl/Shift arrows and keypad equivalence;
 - f/F/t/T active grapheme endpoints, reverse selections, single vs counted j/k;
 - pure h/j/k/l vs selection-producing EduSel commands, Esc/i/a/c/d/D semantics;
@@ -1983,3 +2016,22 @@ implemented through the shared mechanisms whenever possible.
   the scoped bare-colon fallback. Normal Classic document typing is unchanged.
 - The complete working-directory picker and additional save operations
   remain separate planned features; do not pretend a path input is a picker.
+
+---
+
+## Clarifications after interactive checkpoint 0.0.13
+
+- The status bar uses spacing instead of vertical separators; only the modal
+  mode text is colored, with slightly increased contrast.
+- Command palette opens empty, uses common contiguous exact/prefix/substring
+  matching, readable command/description columns and cyclic Tab completion.
+  Save As uses an explicit separating space or direct w Tab. Force-close
+  commands q! and qa! deliberately discard; never execute them based only
+  on a search query. F1 starts with palette then profile switching.
+- EduSel NORMAL has no duplicate Ctrl-arrow or Shift-vertical-arrow
+  shortcuts. Classic's Ctrl-horizontal and Shift-vertical arrows share the
+  EduSel word and line operations. A numeric count followed by an arrow
+  selects that number of words/lines. Ctrl+n/p remains buffer switching.
+  Ctrl+l is removed to avoid a second canonical line-selection shortcut.
+- A simple user-facing rebind workflow using validated TOML is required,
+  including conflict reporting and replacement rather than duplication.

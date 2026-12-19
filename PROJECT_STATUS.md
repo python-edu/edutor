@@ -520,3 +520,37 @@ operations and retaining profile-independent editing semantics.
   cursor 4851.060 ms. Early edits, Undo/history, Save As, edits during save
   and full saved-byte equality passed. These are local PTY measurements.
   Complete run: examples/terminal_results_013.txt.
+
+
+## Version 0.0.14 verification
+
+- Linux x86_64, Rust 1.100.1: formatting, all-target check, strict Clippy,
+  72 library + 13 UI + 3 CLI tests (88 total), release build passed.
+- Empty shared command palette, contiguous ranking and natural ordering,
+  cyclic Tab/Shift+Tab completion, separate footer, no implicit execution
+  of search results. Save As w plus space or direct w Tab still opens the
+  guarded path input; q!/qa! are tested explicit discard operations.
+- F1 palette and profile switch first; diagnostic and redundant palette-only
+  line commands removed from F1. The technical key diagnostic remains
+  available explicitly in the palette. Status fields use spaces rather than
+  pipes and only mode names receive the stronger foreground colors.
+- Classic count+direction selects through the same shared word/line
+  operations as EduSel. Ctrl+Left/Right and Shift+Up/Down are canonical;
+  Ctrl+L and redundant EduSel NORMAL modified arrows are removed.
+  Shared operations, endpoint behavior, repeated selections, Kitty/legacy
+  keyboard encodings and main/numeric keypad arrows were tested with exact
+  saved-byte comparisons. Relative pure movement remains in the palette.
+- Full ordinary PTY regression suite passed on the actual extracted archive,
+  including real Git commit and real IPython %ed. 30M-row regressions passed
+  with progressive opening, early editing and exact persisted bytes:
+
+  ```text
+large_preview: rows=30000000 first_view_ms=15.401 preview_before_ready=True burst_1000_ms=10.316 ready_cursor_ms=15420.770 full_ready_and_terminal_restore=true
+large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_during_save_and_full_byte_match=true
+  ```
+
+  Complete run: examples/terminal_results_014.txt. These are local PTY
+  timings; full indexing can vary with CPU and disk load.
+- Interactive TOML rebinding is specified but not yet implemented; no
+  partial config UI is exposed. Full browsable picker, remaining profile
+  parity, actual graphical Kitty/hardware/Windows/macOS testing remain open.

@@ -23,6 +23,6 @@ pub(super) const ACTIVE_FILENAME_HEX: u32 = 0xA9AA92;
 pub(super) const ACTIVE_FILENAME: Color = rgb(ACTIVE_FILENAME_HEX);
 // Muted olive, not the warning-yellow accent.
 pub(super) const SECTION: Color = rgb(0xA1A38B);
-pub(super) const NORMAL_MODE: Color = rgb(0xB8BAA3);
-pub(super) const INSERT_MODE: Color = rgb(0x91B9CF);
-pub(super) const VISUAL_MODE: Color = rgb(0xC6B3CB);
+pub(super) const NORMAL_MODE: Color = rgb(0xC6C8A8);
+pub(super) const INSERT_MODE: Color = rgb(0xA2C9E0);
+pub(super) const VISUAL_MODE: Color = rgb(0xD2BAD9);

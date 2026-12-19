@@ -142,7 +142,7 @@ impl OpeningView {
 
     pub fn status(&self) -> String {
         if let Some(error) = &self.failure {
-            return format!("Opening failed: {error} | Ctrl+S recovery");
+            return format!("Opening failed: {error}    Ctrl+S recovery");
         }
         if let Some(error) = &self.viewport_error {
             return format!("Viewport unavailable: {error}");

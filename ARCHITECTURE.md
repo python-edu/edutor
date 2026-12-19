@@ -1189,3 +1189,17 @@ a buffer is eligible to close only on successful save, not on failure or
 cancel. Already-saved named documents avoid redundant writes. The renderer
 receives input-field and decision emphasis metadata, not a second dialog
 implementation. The complete file picker is still pending.
+
+
+## Shared command palette and directional counts (0.0.14)
+
+The small library matching module provides contiguous ranking and natural
+numeric comparison for selector providers. The UI palette module owns the
+catalog, editable query, completion cycle and two-column candidate rendering.
+Editor coordination alone executes the explicit command and owns file
+lifecycles; force exit refuses to interrupt a background save or handoff.
+Save As retains its dedicated path-input state and overwrite guard.
+Classic counted arrows and canonical modified-arrow bindings dispatch the
+same shared motions/line operations as EduSel; plain arrows remain
+navigation. No editor-mode-specific text mutation is introduced. Effective
+TOML keymap replacement remains a future configuration integration.

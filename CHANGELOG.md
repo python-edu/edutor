@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.14
+
+- Empty shared command palette, contiguous ranked natural search and cyclic Tab completion.
+- Explicit force-close/quit commands; preserve direct Save As and protected saves.
+- Classic counted directional selections reuse EduSel word and whole-line operations, remove duplicate modal modified-arrow bindings and Ctrl+L.
+- F1 palette/profile shortcuts first; spaced status fields and improved mode contrast.
+- Define interactive, conflict-checked TOML shortcut replacement as a requirement.
+
 ## 0.0.13
 
 - Repeat till motions advance past the previous target; preserve exact directional selections.

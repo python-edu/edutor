@@ -4,7 +4,7 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
 
-Version 0.0.13 refines shared selection, saving and presentation. It retains: multiple independent buffers,
+Version 0.0.14 refines shared selection, command search and presentation. It retains: multiple independent buffers,
 three profiles with a tested initial subset, aligned grouped help, extended
 keyboard handling with legacy fallback, and refined built-in Edu Dark colors.
 Existing Unicode editing, progressive opening, Save/Save As and external
@@ -28,11 +28,11 @@ cargo build --release --locked
   profile :wq saves and closes, :wqa saves all modified buffers and quits,
   and :qa quits all, with independent decisions for dirty documents
   (s save, d discard, c or Esc cancel).
-- Classic: Ctrl+L selects a whole line; repeat to extend. Ctrl+K deletes
-  current/selected lines (no second K needed). Ctrl+5 then Ctrl+L selects
-  five lines on enhanced terminals; portable count entry is Ctrl+U then 5
-  then Ctrl+L. Use the same count before Ctrl+K for deletion. Normal
-  digits type normally; Esc cancels a pending count.
+- Classic: Shift+Down/Up selects whole lines (repeat to extend); Ctrl+Right/Left
+  selects words like EduSel w/b. Ctrl+5 then an arrow selects five words
+  or lines; the portable count entry is Ctrl+U then 5. Ctrl+K deletes
+  current/selected lines; count then Ctrl+K deletes N lines. Ctrl+L is
+  unassigned. Normal digits type normally; Esc cancels a pending count.
 - Shared palette commands `:select-lines 5` and `:delete-lines 5` work in
   every profile, using the same operations as the corresponding key bindings.
 - Classic Ctrl+Shift+S opens the Save As path input. Ctrl+: opens the command
@@ -40,8 +40,8 @@ cargo build --release --locked
   command. In modal profiles use `:` directly. F2 is no longer assigned.
 - Classic Ctrl+G, line number and Enter jumps to that line; entering a
   count and pressing Ctrl+G makes the same absolute jump (e.g. Ctrl+5,
-  Ctrl+G). A count before Up/Down moves by that many lines, to the line
-  start for counts greater than one. Ctrl+Up/Down jumps to document start/end.
+  Ctrl+G). For relative movement without selection, use palette
+  move-up N / move-down N. Ctrl+Up/Down without a count jumps to document start/end.
   Ctrl+E then h/l/s selects to line start/end/first nonblank character,
   exactly like EduSel gh/gl/gs. Esc cancels at the active character.
   No separate
@@ -61,8 +61,12 @@ cargo build --release --locked
   `keys`, Enter) to inspect received events without editing or exposing
   clipboard contents; Esc closes. Save As is also available via the palette
   command `w filename`. Typing a filename after w opens the same dark
-  path input. Use a space for ambiguous command-shaped names (e.g. w q).
+  path input only after an explicit space (e.g. w q).
   The full browsable file picker remains pending.
+- Command palette starts empty and searches contiguous command names and
+  descriptions (exact, prefix, substring); Tab/Shift+Tab cycle candidates.
+  q! discards the active buffer; qa! discards all and exits. Enter must
+  explicitly execute the command; search text is not an implicit action.
 - `:hints off` and `:hints on` disable or enable prefix menus for this run.
 
 For Kitty, add these conditional mappings to `~/.config/kitty/kitty.conf`

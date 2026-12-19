@@ -4,6 +4,7 @@ use super::{
     Buffer, Prompt, help,
     input::{Action, Input, Mode, Profile},
     layout::{self, Size},
+    palette::Palette,
     terminal::{Screen, Tab, Terminal},
 };
 use crossterm::event::{
@@ -35,7 +36,7 @@ struct Editor {
     next_id: u64,
     size: Size,
     input: Input,
-    palette: Option<String>,
+    palette: Option<Palette>,
     key_events: Option<VecDeque<String>>,
     pending_exit: Option<PendingExit>,
     cleanup: Vec<thread::JoinHandle<()>>,
@@ -193,6 +194,22 @@ impl Editor {
             self.running = false;
         }
     }
+    /// Force is explicit, never inferred from a search result; do not interrupt a save.
+    fn force_exit(&mut self, close: bool) {
+        if close && self.buffers.len() > 1 {
+            if self.buffer().busy() {
+                self.buffer_mut().message = "Wait for background operations before closing".into();
+                return;
+            }
+            self.pending_exit = Some(PendingExit::Close);
+            self.buffer_mut().running = false;
+            self.advance_exit();
+        } else if self.buffers.iter().any(Buffer::busy) {
+            self.buffer_mut().message = "Wait for background operations before quitting".into();
+        } else {
+            self.running = false;
+        }
+    }
     fn advance_exit(&mut self) {
         if self.pending_exit.is_none() {
             return;
@@ -286,7 +303,7 @@ impl Editor {
         self.buffers[self.active].screen(screen, &self.input)?;
         screen.tabs = self.tabs();
         if !self.prefix.is_empty() {
-            screen.status = format!("{} | {}", screen.status, self.prefix);
+            screen.status = format!("{}    {}", screen.status, self.prefix);
         }
         if let Some(events) = &self.key_events {
             let mut rows = vec!["Terminal input test | Esc closes".to_owned()];
@@ -300,7 +317,7 @@ impl Editor {
             );
             screen.overlay = Some(rows);
         } else if let Some(query) = &self.palette {
-            screen.overlay = Some(palette_lines(query, self.size));
+            screen.overlay = Some(query.lines(self.size));
             screen.overlay_input = Some((0, "Command: ".len()));
         } else if screen.overlay.is_none() && self.hint_visible {
             screen.overlay = Some(help::prefix(
@@ -331,13 +348,16 @@ impl Editor {
             Action::SaveAs => self.buffer_mut().request_save(true)?,
             Action::New => self.open(None)?,
             Action::Buffer(d) => self.cycle(d),
-            Action::Palette => self.palette = Some(String::new()),
-            Action::GoToLine => self.palette = Some("goto ".into()),
+            Action::Palette => self.palette = Some(Palette::default()),
+            Action::GoToLine => self.palette = Some(Palette::with_input("goto ")),
             Action::Notice(msg) => self.buffer_mut().message = msg.into(),
         }
         Ok(())
     }
     fn palette_execute(&mut self, command: String) -> layout::Result<()> {
+        if command == "w " {
+            return self.dispatch(Action::SaveAs);
+        }
         let command = command.trim();
         let (name, arg) = command
             .split_once(' ')
@@ -372,7 +392,7 @@ impl Editor {
                     count: 1,
                 }))?
             }
-            "select-lines" | "delete-lines" => {
+            "select-lines" | "delete-lines" | "move-up" | "move-down" => {
                 let count = if arg.is_empty() {
                     1
                 } else {
@@ -381,13 +401,21 @@ impl Editor {
                         .filter(|n| (1..=100_000).contains(n))
                         .ok_or("Count must be an integer from 1 to 100000")?
                 };
-                let operation = if name == "select-lines" {
-                    Command::SelectLines {
+                let operation = match name {
+                    "select-lines" => Command::SelectLines {
                         direction: Direction::Forward,
                         count,
-                    }
-                } else {
-                    Command::DeleteLines { count }
+                    },
+                    "move-up" | "move-down" => Command::Move {
+                        motion: edutor::commands::Motion::LineStartRelative(if name == "move-up" {
+                            Direction::Backward
+                        } else {
+                            Direction::Forward
+                        }),
+                        behavior: edutor::commands::SelectionBehavior::MoveFromActive,
+                        count,
+                    },
+                    _ => Command::DeleteLines { count },
                 };
                 self.dispatch(Action::Command(operation))?;
             }
@@ -395,8 +423,10 @@ impl Editor {
                 self.input.reset_sequence();
                 self.key_events = Some(VecDeque::new());
             }
-            "q" | "bd" => self.dispatch(Action::Close)?,
-            "qa" => self.dispatch(Action::Quit)?,
+            "q!" if arg.is_empty() => self.force_exit(true),
+            "qa!" if arg.is_empty() => self.force_exit(false),
+            "q" | "bd" if arg.is_empty() => self.dispatch(Action::Close)?,
+            "qa" if arg.is_empty() => self.dispatch(Action::Quit)?,
             "new" | "enew" => self.dispatch(Action::New)?,
             "o" | "e" if !arg.is_empty() => self.open(Some(PathBuf::from(arg)))?,
             "bn" | "bnext" => self.dispatch(Action::Buffer(Direction::Forward))?,
@@ -515,35 +545,51 @@ impl Editor {
             }
             return Ok(());
         }
-        if let Some(query) = &mut self.palette {
+        if let Some(palette) = &mut self.palette {
+            let mut edited = false;
             match event {
                 Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
                     KeyCode::Esc => self.palette = None,
                     KeyCode::Backspace => {
-                        query.pop();
+                        palette.edit(|input| {
+                            input.pop();
+                        });
+                        edited = true;
                     }
                     KeyCode::Enter => {
-                        let cmd = self.palette.take().unwrap();
+                        let cmd = self.palette.take().unwrap().input;
                         self.palette_execute(cmd)?;
                     }
-                    KeyCode::Tab if query == "w" => {
+                    KeyCode::Tab
+                        if palette.save_as_tab()
+                            && !key.modifiers.contains(KeyModifiers::SHIFT) =>
+                    {
                         self.palette = None;
                         self.dispatch(Action::SaveAs)?;
                     }
+                    KeyCode::Tab | KeyCode::BackTab => palette.complete(
+                        key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT),
+                    ),
                     KeyCode::Char(c)
                         if !c.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
                     {
-                        query.push(c)
+                        palette.edit(|input| input.push(c));
+                        edited = true;
                     }
                     _ => {}
                 },
-                Event::Paste(text) => query.extend(text.chars().filter(|c| !c.is_control())),
+                Event::Paste(text) => {
+                    palette.edit(|input| input.extend(text.chars().filter(|c| !c.is_control())));
+                    edited = true;
+                }
                 _ => {}
             }
-            // Keep wq/wqa and reserved wa available as command names. A space explicitly starts
-            // the filename (including names q and qa); other characters
-            // start the shared Save As input immediately.
-            if let Some(path) = self.palette.as_deref().and_then(save_as_argument) {
+            if edited
+                && let Some(path) = self
+                    .palette
+                    .as_ref()
+                    .and_then(|p| p.input.strip_prefix("w "))
+            {
                 let path = path.to_owned();
                 self.palette = None;
                 self.dispatch(Action::SaveAs)?;
@@ -619,48 +665,6 @@ impl Editor {
         }
     }
 }
-const PALETTE: &[(&str, &str)] = &[
-    ("w", "Save"),
-    ("w filename", "Save As"),
-    ("wq", "Save and close document"),
-    ("wqa", "Save all and quit editor"),
-    ("goto line", "Go to line number"),
-    ("first-nonblank", "Go to first nonblank character"),
-    ("new", "New document"),
-    ("o path", "Open document"),
-    ("q", "Close document"),
-    ("qa", "Quit editor"),
-    ("bn", "Next buffer"),
-    ("bp", "Previous buffer"),
-    ("profile name", "Switch Classic, EduSel or Vim"),
-    ("select-lines [N]", "Select N whole lines"),
-    ("delete-lines [N]", "Delete N whole lines"),
-    ("keys", "Inspect terminal key events"),
-    ("hints on / off", "Prefix hints"),
-];
-fn save_as_argument(query: &str) -> Option<&str> {
-    let arg = query.strip_prefix('w')?;
-    if matches!(arg, "" | "q" | "qa" | "a") {
-        None
-    } else {
-        Some(arg.strip_prefix(' ').unwrap_or(arg))
-    }
-}
-fn palette_lines(query: &str, size: Size) -> Vec<String> {
-    let mut rows = vec![format!("Command: :{query}")];
-    let needle = query.to_lowercase();
-    rows.extend(
-        PALETTE
-            .iter()
-            .filter(|(cmd, _)| cmd.starts_with(needle.as_str()))
-            .take(help::capacity(size).saturating_sub(1))
-            .map(|(cmd, desc)| format!("{cmd:<28}  {desc}")),
-    );
-    rows.push(format!("{:<28}  Execute command", "Enter"));
-    rows.push(format!("{:<28}  Cancel", "Esc"));
-    rows
-}
-
 pub(crate) fn run(paths: Vec<PathBuf>) -> layout::Result<()> {
     let mut terminal = Terminal::enter()?;
     let mut editor = Editor::new(paths, Terminal::size()?)?;
@@ -675,7 +679,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> layout::Result<()> {
             if redraw {
                 if let Err(error) = editor.screen(&mut screen) {
                     screen.rows.clear();
-                    screen.status = format!("F1 Help | View unavailable: {error}");
+                    screen.status = format!("F1 Help    View unavailable: {error}");
                     screen.mode_span = None;
                     screen.suppress_cursor = true;
                 }

@@ -98,14 +98,7 @@ struct Binding {
 use Direction::{Backward as B, Forward as Fw};
 impl Binding {
     fn description(&self, profile: Profile) -> &'static str {
-        if profile == Profile::Classic {
-            match self.op {
-                Op::Move(LineStart) => "Select to line start",
-                Op::Move(LineEnd) => "Select to line end",
-                Op::Move(FirstNonWhitespace) => "Select to first nonblank character",
-                _ => self.desc,
-            }
-        } else if profile == Profile::EduSel {
+        if matches!(profile, Profile::Classic | Profile::EduSel) {
             match self.op {
                 Op::Move(LineStart) => "Select to line start",
                 Op::Move(LineEnd) => "Select to line end",
@@ -390,16 +383,16 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Selection",
-        "Select current line; press again to extend",
-        "Ctrl+l",
+        "Select line(s) forward; repeat to extend",
+        "Shift+Down",
         "x",
         "",
         Op::SelectLines(Fw)
     ),
     bind!(
         "Navigate / Selection",
-        "Select line(s) backward",
-        "",
+        "Select line(s) backward; repeat to extend",
+        "Shift+Up",
         "X",
         "",
         Op::SelectLines(B)
@@ -537,7 +530,7 @@ impl Input {
         if self.profile == Profile::Classic {
             "Classic".into()
         } else {
-            format!("{} | {}", self.profile.name(), self.mode.name())
+            format!("{}    {}", self.profile.name(), self.mode.name())
         }
     }
     pub fn reset_sequence(&mut self) {
@@ -749,7 +742,7 @@ impl Input {
         Some(match op {
             Op::Move(m) => {
                 if self.profile == Profile::Classic
-                    && matches!(m, LineStart | LineEnd | FirstNonWhitespace)
+                    && matches!(m, LineStart | LineEnd | FirstNonWhitespace | Word { .. })
                 {
                     return Some(cmds(Command::Move {
                         motion: m,
@@ -993,6 +986,54 @@ impl Input {
         }
         // Ordinary arrows and the main editing keys are usable in all profiles.
         if self.prefix.is_empty() && self.operator.is_none() {
+            let arrow = matches!(event.code, Left | Right | Up | Down);
+            if arrow && self.profile == Profile::Classic {
+                // A count followed by an arrow selects N whole words/lines.
+                // With no count, the canonical modified bindings below apply.
+                if self.count > 0
+                    && !event.modifiers.intersects(
+                        KeyModifiers::ALT
+                            | KeyModifiers::SUPER
+                            | KeyModifiers::META
+                            | KeyModifiers::HYPER,
+                    )
+                {
+                    let n = self.take_count();
+                    let op = match event.code {
+                        Up => Op::SelectLines(B),
+                        Down => Op::SelectLines(Fw),
+                        Left => Op::Move(Word {
+                            kind: W,
+                            direction: B,
+                        }),
+                        Right => Op::Move(Word {
+                            kind: W,
+                            direction: Fw,
+                        }),
+                        _ => unreachable!(),
+                    };
+                    return self.perform(op, n, page, false);
+                }
+                if let Some(token) = key_name(event)
+                    && let Some(binding) = BINDINGS
+                        .iter()
+                        .find(|b| b.keys[Profile::Classic.index()] == token)
+                {
+                    let n = self.take_count();
+                    return self.perform(binding.op, n, page, false);
+                }
+                if ctrl {
+                    self.reset_sequence();
+                    return None;
+                }
+            }
+            if self.profile == Profile::EduSel
+                && self.mode == Mode::Normal
+                && (ctrl && arrow || shift && matches!(event.code, Up | Down))
+            {
+                self.reset_sequence();
+                return None;
+            }
             let navigation = match event.code {
                 Left => Some(if ctrl {
                     Word {
@@ -1191,6 +1232,8 @@ fn key_name(event: KeyEvent) -> Option<String> {
             "Ctrl+{}{name}",
             if shift && name != ":" { "Shift+" } else { "" }
         )
+    } else if shift && matches!(event.code, Left | Right | Up | Down) {
+        format!("Shift+{name}")
     } else {
         name
     })
@@ -1199,7 +1242,7 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
     let mut rows = Vec::new();
     for b in BINDINGS {
         let k = b.keys[profile.index()].trim();
-        if !k.is_empty() {
+        if !k.is_empty() && !matches!(b.op, Op::Palette) {
             let key = if matches!(b.op, Op::Count) {
                 "Ctrl+digits or Ctrl+u digits"
             } else {
@@ -1258,33 +1301,6 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
         }
         rows.push(("Edit / Text", "INSERT: Esc".into(), "Return to Normal"));
     }
-    rows.extend([
-        ("Config / Profiles", "F4".into(), "Cycle profile"),
-        ("Config / Editor", "F1".into(), "Help"),
-    ]);
-    if profile == Profile::Vim {
-        rows.push((
-            "Navigate / Selection",
-            ":select-lines [N]".into(),
-            "Select N whole lines",
-        ));
-    }
-    if profile == Profile::EduSel {
-        rows.push((
-            "Edit / Lines",
-            ":delete-lines [N]".into(),
-            "Delete N whole lines",
-        ));
-    }
-    rows.push((
-        "Config / Editor",
-        if profile == Profile::Classic {
-            "Ctrl+:, keys, Enter".into()
-        } else {
-            ":keys".into()
-        },
-        "Inspect terminal key events",
-    ));
     if profile == Profile::Classic {
         rows.push((
             "File / Documents",
@@ -1294,18 +1310,22 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
         rows.push((
             "Navigate / Movement",
             "count then Up/Down".into(),
-            "Move N lines to the destination line start",
+            "Select N whole lines (N = digits)",
+        ));
+        rows.push((
+            "Navigate / Selection",
+            "count then Left/Right".into(),
+            "Select N words (e.g. Ctrl+5, Right)",
         ));
         rows.push((
             "Navigate / Movement",
             "count then Ctrl+g".into(),
             "Go directly to absolute line N (e.g. Ctrl+5, Ctrl+g)",
         ));
-        rows.push(("Config / Editor", "F3 (fallback)".into(), "Command palette"));
         rows.push((
             "Navigate / Selection",
-            "Shift+movement".into(),
-            "Extend selection",
+            "Shift+Left/Right".into(),
+            "Extend character selection",
         ));
     }
     // Preserve subgroup order even when extra rows were appended.
@@ -1319,6 +1339,18 @@ pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)
         };
         (group, r.0)
     });
+    let palette = if profile == Profile::Classic {
+        "Ctrl+: (F3 fallback)"
+    } else {
+        ":"
+    };
+    rows.splice(
+        0..0,
+        [
+            ("Config / Editor", palette.into(), "Command palette"),
+            ("Config / Editor", "F4".into(), "Switch profile"),
+        ],
+    );
     rows
 }
 
@@ -1462,6 +1494,68 @@ mod tests {
     }
 
     #[test]
+    fn classic_directional_selection_matches_edusel() {
+        for (code, modal, direct_mods) in [
+            (KeyCode::Left, 'b', KeyModifiers::CONTROL),
+            (KeyCode::Right, 'w', KeyModifiers::CONTROL),
+            (KeyCode::Up, 'X', KeyModifiers::SHIFT),
+            (KeyCode::Down, 'x', KeyModifiers::SHIFT),
+        ] {
+            for n in [1, 5] {
+                let mut modal_input = Input::default();
+                modal_input.set_profile(Profile::EduSel);
+                if n != 1 {
+                    assert!(modal_input.key(key('5'), 20, "\n").is_none());
+                }
+                let Some(Action::Command(expected)) = modal_input.key(key(modal), 20, "\n") else {
+                    panic!("modal operation");
+                };
+                for mods in if n == 1 {
+                    vec![direct_mods]
+                } else {
+                    vec![
+                        KeyModifiers::NONE,
+                        KeyModifiers::CONTROL,
+                        KeyModifiers::SHIFT,
+                    ]
+                } {
+                    let mut classic = Input::default();
+                    if n != 1 {
+                        assert!(
+                            classic
+                                .key(
+                                    KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL),
+                                    20,
+                                    "\n"
+                                )
+                                .is_none()
+                        );
+                    }
+                    let Some(Action::Command(actual)) =
+                        classic.key(KeyEvent::new(code, mods), 20, "\n")
+                    else {
+                        panic!("Classic directional selection");
+                    };
+                    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+                    assert!(classic.pending().is_empty());
+                }
+                // Modified navigation cannot duplicate the canonical modal shortcut.
+                assert!(
+                    modal_input
+                        .key(KeyEvent::new(code, direct_mods), 20, "\n")
+                        .is_none()
+                );
+            }
+        }
+        let mut input = Input::default();
+        assert!(input.key(event_from_token("Ctrl+l"), 20, "\n").is_none());
+        assert!(matches!(
+            input.key(event_from_token("Ctrl+n"), 20, "\n"),
+            Some(Action::Buffer(Fw))
+        ));
+    }
+
+    #[test]
     fn classic_counts_and_repeat_safety() {
         let mut i = Input::default();
         let event = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
@@ -1469,7 +1563,9 @@ mod tests {
             matches!(i.key(key('5'), 20, "\n"), Some(Action::Command(Command::InsertText { text, .. })) if text == "5")
         );
         assert!(i.key(event('5'), 20, "\n").is_none());
-        let Some(Action::Command(selection)) = i.key(event('l'), 20, "\n") else {
+        let Some(Action::Command(selection)) =
+            i.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT), 20, "\n")
+        else {
             panic!("select line")
         };
         assert_eq!(selection.id(), "navigate.selection.line_forward");
@@ -1518,7 +1614,7 @@ mod tests {
         i.key(key('5'), 20, "\n");
         i.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), 20, "\n");
         assert!(matches!(
-            i.key(event('l'), 20, "\n"),
+            i.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT), 20, "\n"),
             Some(Action::Command(Command::SelectLines { count: 1, .. }))
         ));
         i.key(event('u'), 20, "\n");
@@ -1528,7 +1624,7 @@ mod tests {
         );
         assert!(i.pending().is_empty());
         assert!(matches!(
-            i.key(event('l'), 20, "\n"),
+            i.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT), 20, "\n"),
             Some(Action::Command(Command::SelectLines { count: 1, .. }))
         ));
     }

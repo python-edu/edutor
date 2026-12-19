@@ -662,6 +662,9 @@ pub fn execute(
             }
             let selections = SelectionSet::new(doc.text(), selections, primary)?;
             cursors.set_selections(selections);
+            // Whole-line selection has the same active grapheme and Escape
+            // semantics in Classic as in the selection-first profile.
+            cursors.inclusive_selection = matches!(command, Command::SelectLines { .. });
             doc.break_group();
             None
         }

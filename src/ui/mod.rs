@@ -8,6 +8,7 @@ pub(crate) use editor::run;
 mod input;
 mod layout;
 mod opening;
+mod palette;
 mod terminal;
 
 use crossterm::event::{
@@ -369,7 +370,7 @@ impl Buffer {
                 (
                     Some(rows),
                     gutter,
-                    format!("{} | {}", input.status(), opening.status()),
+                    format!("{}    {}", input.status(), opening.status()),
                 )
             }
             State::Ready(ready) => {
@@ -379,7 +380,7 @@ impl Buffer {
                     Some(ready.view.rows(text, self.size, Some(0))?),
                     self.size.gutter(text.line_count()),
                     format!(
-                        "{} | Ln {} / {} | byte {}",
+                        "{}    Ln {} / {}    byte {}",
                         input.status(),
                         pos.line.get() + 1,
                         text.line_count(),
@@ -390,7 +391,7 @@ impl Buffer {
             State::Handoff(_) => (
                 None,
                 previous.gutter,
-                format!("{} | Preparing final document…", input.status()),
+                format!("{}    Preparing final document…", input.status()),
             ),
         };
         if let Some(rows) = rows {
@@ -406,10 +407,10 @@ impl Buffer {
         } else if self.message.is_empty() {
             self.file_notice.clone()
         } else {
-            format!("{} | {}", self.file_notice, self.message)
+            format!("{}    {}", self.file_notice, self.message)
         };
         let label = input.status();
-        let base = " F1 Help | ";
+        let base = " F1 Help    ";
         previous.mode_span = (input.profile != Profile::Classic).then(|| {
             let end = base.len() + label.len();
             (end - input.mode.name().len()..end, input.mode)
@@ -417,14 +418,14 @@ impl Buffer {
         previous.status = if extra.is_empty() {
             format!("{base}{status}")
         } else if unicode_width::UnicodeWidthStr::width(
-            format!("{base}{status} | {extra}").as_str(),
+            format!("{base}{status}    {extra}").as_str(),
         ) < self.size.width
         {
-            format!("{base}{status} | {extra}")
+            format!("{base}{status}    {extra}")
         } else {
             // Preserve important feedback in narrow terminals; position may
             // be clipped, but the profile/mode fields stay first.
-            format!("{base}{label} | {extra}{}", &status[label.len()..])
+            format!("{base}{label}    {extra}{}", &status[label.len()..])
         };
         previous.overlay_input = None;
         previous.overlay_mnemonics = false;
