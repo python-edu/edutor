@@ -1075,3 +1075,44 @@ visible before long operation messages. The provisional release withholds
 known incomplete Vim variants and generalized operators, :wq and the premature
 :w Tab picker. New shared, line-bound motions and inclusive cancellation
 operate on underlying Unicode grapheme boundaries and are tested by the core.
+
+---
+
+## Counted shared operations and terminal input (0.0.10)
+
+EduSel is the approved selection-first profile name. The existing stable
+operation IDs `navigate.selection.line_forward` and `edit.lines.delete`
+are independent of any profile. Classic Ctrl+L and Ctrl+K,K, EduSel x and
+Vim dd, where applicable, resolve into the same shared command engine with
+explicit direction and count. The palette exposes the shared counted
+line selection/deletion to every profile, including when a dedicated
+shortcut is withheld. Vim characterwise Visual behavior is not used to
+imitate incomplete linewise Visual behavior. TOML keymap loading is still
+pending: when introduced, the configuration must map stable operation IDs
+to sequences, not redefine operations.
+
+Input owns explicit count entry and chord state, separate from document
+state. Ctrl+U then digits is portable; distinct Ctrl+digit events provide
+direct count entry where available. Consume the count on command dispatch,
+clear it on cancellation or ordinary text entry, and do not treat normal
+digits in Classic as a count by default. Reported Repeat events from Ctrl
+shortcuts/chords are suppressed except for repeatable navigation. Legacy
+terminals that transmit repeated identical press bytes cannot distinguish
+press from repeat. Classic Ctrl+Q dispatches Close; the shared quit-all
+palette operation remains distinct. Hints show complete shortcuts and
+explain the continuation key.
+
+The `:keys` diagnostic is an isolated editor overlay. It receives decoded
+key events and paste length before ordinary dispatch, exits with Esc, and
+does not edit documents or expose clipboard contents. A terminal may intercept
+or transform Ctrl+Shift+S; neither the diagnostic nor the editor can recover
+the intended physical key from a different event. The decoder tests both
+supported shifted-S encodings; F3 opens the palette in Classic if Ctrl+:
+or the Save As shortcut is unavailable.
+
+The terminal adapter requests the active filename RGB color with OSC 12
+on entering modal Normal/Visual, and resets the cursor default with OSC
+112 in Insert/Classic or on exit. Terminals without OSC support may ignore
+the request. The configuration's default color, not an arbitrary previous
+dynamic OSC override, is restored. The core is independent of terminal
+styles.

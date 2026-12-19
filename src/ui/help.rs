@@ -69,7 +69,13 @@ pub(super) fn lines(query: &str, top: usize, profile: Profile, size: Size) -> Ve
     out
 }
 pub(super) fn prefix(prefix: &str, items: Vec<(String, &'static str)>, size: Size) -> Vec<String> {
-    let mut rows = vec![format!("{prefix}  …")];
+    let mut rows = vec![if prefix == "Ctrl" {
+        "Hold Ctrl, press a listed shortcut; release to close".into()
+    } else if prefix.starts_with("Ctrl+") {
+        format!("{prefix}: press next key (Ctrl may stay held)")
+    } else {
+        format!("{prefix}: press next key")
+    }];
     let key_width = items
         .iter()
         .map(|(key, _)| key.len())

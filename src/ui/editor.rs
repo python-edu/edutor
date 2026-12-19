@@ -9,7 +9,10 @@ use super::{
 use crossterm::event::{
     self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use edutor::{commands::Direction, document::DocumentId};
+use edutor::{
+    commands::{Command, Direction},
+    document::DocumentId,
+};
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
@@ -30,6 +33,7 @@ struct Editor {
     size: Size,
     input: Input,
     palette: Option<String>,
+    key_events: Option<VecDeque<String>>,
     pending_exit: Option<PendingExit>,
     cleanup: Vec<thread::JoinHandle<()>>,
     running: bool,
@@ -70,6 +74,7 @@ impl Editor {
             size,
             input: Input::default(),
             palette: None,
+            key_events: None,
             pending_exit: None,
             cleanup: Vec::new(),
             running: true,
@@ -261,7 +266,18 @@ impl Editor {
         if !self.prefix.is_empty() {
             screen.status = format!("{} | {}", screen.status, self.prefix);
         }
-        if let Some(query) = &self.palette {
+        if let Some(events) = &self.key_events {
+            let mut rows = vec!["Terminal input test | Esc closes".to_owned()];
+            rows.push("Press a shortcut; text and commands are not executed.".into());
+            let capacity = help::capacity(self.size).saturating_sub(1);
+            rows.extend(
+                events
+                    .iter()
+                    .skip(events.len().saturating_sub(capacity))
+                    .cloned(),
+            );
+            screen.overlay = Some(rows);
+        } else if let Some(query) = &self.palette {
             screen.overlay = Some(palette_lines(query, self.size));
         } else if screen.overlay.is_none() && self.hint_visible {
             screen.overlay = Some(help::prefix(
@@ -307,6 +323,29 @@ impl Editor {
                 self.buffer_mut().choose_save_path(path)?;
             }
             "saveas" => self.dispatch(Action::SaveAs)?,
+            "select-lines" | "delete-lines" => {
+                let count = if arg.is_empty() {
+                    1
+                } else {
+                    arg.parse::<u32>()
+                        .ok()
+                        .filter(|n| (1..=100_000).contains(n))
+                        .ok_or("Count must be an integer from 1 to 100000")?
+                };
+                let operation = if name == "select-lines" {
+                    Command::SelectLines {
+                        direction: Direction::Forward,
+                        count,
+                    }
+                } else {
+                    Command::DeleteLines { count }
+                };
+                self.dispatch(Action::Command(operation))?;
+            }
+            "keys" if arg.is_empty() => {
+                self.input.reset_sequence();
+                self.key_events = Some(VecDeque::new());
+            }
             "q" | "bd" => self.dispatch(Action::Close)?,
             "qa" => self.dispatch(Action::Quit)?,
             "new" | "enew" => self.dispatch(Action::New)?,
@@ -316,9 +355,9 @@ impl Editor {
             "profile" => {
                 let p = match arg.to_ascii_lowercase().as_str() {
                     "classic" => Profile::Classic,
-                    "select" | "helix2" => Profile::Select,
+                    "edusel" | "select" | "helix2" => Profile::EduSel,
                     "vim" => Profile::Vim,
-                    _ => return Err("profile classic | select | vim".into()),
+                    _ => return Err("profile classic | edusel | vim".into()),
                 };
                 self.input.set_profile(p);
             }
@@ -338,9 +377,49 @@ impl Editor {
         Ok(())
     }
     fn event(&mut self, event: Event, screen: &Screen) -> layout::Result<()> {
+        // Observe decoded terminal events without dispatching shortcuts or
+        // inserting pasted content. Never expose the contents of the clipboard.
+        if self.key_events.is_some() && !matches!(event, Event::Resize(..)) {
+            if matches!(event, Event::Key(key) if key.code == KeyCode::Esc && key.kind == KeyEventKind::Press)
+            {
+                self.key_events = None;
+                self.input.reset_sequence();
+            } else {
+                let description = match event {
+                    Event::Key(key) => Some(format!(
+                        "{:?}: {:?} {:?}",
+                        key.kind, key.code, key.modifiers
+                    )),
+                    Event::Paste(text) => {
+                        Some(format!("Paste: {} bytes (not inserted)", text.len()))
+                    }
+                    _ => None,
+                };
+                if let Some(description) = description {
+                    let events = self.key_events.as_mut().unwrap();
+                    if events.len() == 8 {
+                        events.pop_front();
+                    }
+                    events.push_back(description);
+                }
+            }
+            return Ok(());
+        }
         if matches!(event, Event::FocusLost) {
             self.input.reset_sequence();
             return Ok(());
+        }
+        // Non-key editing or a new caret location cancels a pending count
+        // or chord instead of silently applying it to a later command.
+        if matches!(
+            &event,
+            Event::Paste(_)
+                | Event::Mouse(MouseEvent {
+                    kind: MouseEventKind::Down(_),
+                    ..
+                })
+        ) {
+            self.input.reset_sequence();
         }
         if let Event::Key(key) = event {
             let allow_hint = self.buffer().prompt.is_none()
@@ -467,7 +546,10 @@ const PALETTE: &[(&str, &str)] = &[
     ("qa", "Quit editor"),
     ("bn", "Next buffer"),
     ("bp", "Previous buffer"),
-    ("profile classic / select / vim", "Change profile"),
+    ("profile classic / edusel / vim", "Change profile"),
+    ("select-lines [N]", "Select N whole lines"),
+    ("delete-lines [N]", "Delete N whole lines"),
+    ("keys", "Inspect terminal key events"),
     ("hints on / off", "Prefix hints"),
 ];
 fn palette_lines(query: &str, size: Size) -> Vec<String> {

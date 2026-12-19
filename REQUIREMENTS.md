@@ -1,14 +1,14 @@
 # Edutor requirements
 
-Status: specification agreed on 16 December 2026, supplemented on 18 December 2026.
+Status: specification agreed on 16 December 2026, supplemented on 19 December 2026.
 
 This document defines an independent, open-source terminal text editor written in
 Rust. It is the authoritative functional and non-functional specification, not a
 description of an existing implementation.
 
 The project is named **Edutor**. Its executable and repository name use the
-lowercase form `edutor` (Windows: `edutor.exe`). `Select` is the proposed short name (formerly Helix2)
-for the custom selection-first modal interaction profile.
+lowercase form `edutor` (Windows: `edutor.exe`). `EduSel` is the approved
+name for the custom selection-first modal profile (formerly Helix2 / Select).
 
 Requirements describe the intended behavior. Proposed defaults and outstanding
 key bindings are identified explicitly. Do not write specialized functionality
@@ -324,7 +324,7 @@ not a later add-on.
 | Profile | Purpose |
 |---|---|
 | Classic | Non-modal editing with familiar Windows/editor-style shortcuts |
-| Select | Custom, optimized selection-first modal editing inspired by Helix, without compatibility constraints |
+| EduSel | Custom, optimized selection-first modal editing inspired by Helix, without compatibility constraints |
 | Vim | Familiar Vim-style modal operations, operator/motion conventions and visual selection |
 
 All three expose the same functionality. A profile is a technical way to invoke
@@ -332,12 +332,14 @@ the shared operations, not a different editor or a different feature set.
 Implement a practical subset of Vim conventions, not Vimscript or every Vim
 feature. Do not offer a separate original Helix profile.
 
-F4 cycles through Select, Vim, Classic and back; preserve documents, views,
+F4 cycles through EduSel, Vim, Classic and back; preserve documents, views,
 positions, selections, history and clipboards. Display the profile and mode.
 In modal profiles, use distinct restrained palette-matched status colors for
 Normal, Insert and Visual (if supported), and a steady block cursor for Normal
-versus a steady vertical bar for Insert. Use the same bar in Classic. Restore
-the terminal's configured cursor style when leaving Edutor.
+versus a steady vertical bar for Insert. Normal (and Visual) cursor uses the
+same muted color as the active filename; Insert/Classic use the terminal default
+color. Restore the terminal's configured cursor style and default color when
+leaving Edutor, using supported terminal operations.
 First-launch profile is Classic (proposed default from the discussion); persist
 profile preference in TOML. F1 opens help; `F1 Help` is always visible on the
 bottom bar and clickable.
@@ -362,14 +364,26 @@ bottom bar and clickable.
   The editor cannot distinguish key combinations intercepted by the OS or
   represented identically by a terminal. Provide the same operations through
   menus/palette when a key is unavailable.
-- Provide a key-event diagnostic tool to show received key and modifier events.
+- Provide a key-event diagnostic tool (`:keys`) to show received key and modifier
+  events, including press/repeat/release and paste lengths. Do not execute
+  commands, modify the document, or display pasted clipboard contents in this tool.
 - Classic: when a terminal supports standalone modifier events, holding Ctrl
   displays relevant shortcuts after the hints delay; release dismisses them.
   Quickly executing a shortcut must not require waiting for a hint. Ctrl+g
   and Ctrl+k are continuations/subgroups, not replacements for the Ctrl menu.
 - For chord prefixes such as Ctrl+k, allow a following key without needing to
   release Ctrl where unambiguous. Recognizing that as the same chord is not
-  adding another command.
+  adding another command. Show full Ctrl shortcuts and explain the next key
+  in subgroup hints, explicitly stating that Ctrl may remain held. Suppress
+  reported auto-repeat for destructive shortcut/chord actions, especially
+  line deletion and document closing; distinct presses remain usable.
+- Classic count entry: Ctrl+digit(s) when separately reported; portable Ctrl+u
+  followed by digits starts the same count parameter. The next command consumes
+  the count, Esc cancels it, and ordinary digits continue to insert text unless
+  count entry was explicitly started. Counted operations must use the same
+  shared core as the corresponding modal operation. Ctrl+l selects the current
+  line and each distinct repetition extends by one more line; Ctrl+k,k deletes
+  line(s). Preserve Ctrl+x for the eventual conventional cut operation.
 - Keymaps editable in TOML. Validate duplicate shortcuts, prefix collisions,
   normalized key collisions, contexts, and accessibility of every operation in
   every profile. Test actual terminals on each supported OS.
@@ -379,7 +393,14 @@ bottom bar and clickable.
 Use one command catalog with stable operation IDs, descriptions, parameter and
 availability/context metadata, functional group/subgroup and profile-specific
 binding. A command appears in exactly one functional group/subgroup; no
-duplicate commands or duplicated documentation.
+duplicate commands or duplicated documentation. Each function is implemented
+once independently of the interaction profile; shortcut sequences resolve to
+stable operation IDs and explicit parameters (count, direction, selection
+policy). User-defined bindings must change only the mapping, never duplicate
+or modify operation semantics. All profiles must expose the same operations
+through the palette or a direct binding; profile/mode state determines input
+interpretation only. For example, `:select-lines [count]` and
+`:delete-lines [count]` invoke the same shared commands in each profile.
 
 Five main groups:
 
@@ -401,7 +422,7 @@ canonical entry.
   In Classic, a recognized Ctrl shortcut executes through the normal dispatcher
   directly from open F1 help (without a preceding Esc); unmodified character
   input continues to filter help.
-- Command palette opens with `:` in Select and Vim, and preferably Ctrl+:
+- Command palette opens with `:` in EduSel and Vim, and preferably Ctrl+:
   in Classic, with terminal-portable access required. It lists/filter all
   commands with descriptions and current bindings.
 - A prefix hint displays only available continuations, grouped consistently
@@ -428,7 +449,7 @@ not supplementary external documentation.
   Tutorial entry in F1 Help. No network connection, external program or
   manually downloaded file is required.
 - Provide the same carefully structured learning objectives for Classic,
-  Select and Vim. Instructions and shown shortcuts must match the selected
+  EduSel and Vim. Instructions and shown shortcuts must match the selected
   profile and effective keymap; reuse the command catalog rather than
   maintaining three independent descriptions of commands. Respect customized
   bindings using a clear menu instruction if no binding exists.
@@ -468,7 +489,7 @@ and hands-on tests. The initial implementation should reuse the existing
 document, command, metadata and view infrastructure instead of introducing
 an elaborate lesson engine.
 
-## 5.4 Select semantics (normative)
+## 5.4 EduSel semantics (normative)
 
 NORMAL supports both pure movement and movement combined with selection.
 Do not require a separate SELECT-mode prefix for normal selection-producing
@@ -539,7 +560,7 @@ proposals conflicted, keep the operation available and defer the binding rather
 than duplicate a shortcut. Formalize the final context-sensitive keymap in
 TOML before implementation and generate the complete table from it.
 
-| Operation | Classic | Select | Vim |
+| Operation | Classic | EduSel | Vim |
 |---|---|---|---|
 | Movement by character/line | Arrow keys | h/j/k/l | h/j/k/l |
 | Beginning/end line | Home/End * | gh/gl (with selection) | 0/$ |
@@ -554,8 +575,8 @@ TOML before implementation and generate the complete table from it.
 | Extend character/line selection | Shift+arrows | v/count+v; Shift+arrows in supported contexts | v then movement |
 | Extend word selection | Ctrl+Shift+Left/Right | b/w etc. | v then b/w/e |
 | Select to line beginning/end | Shift+Home/End * | gh/gl | v then 0/$ |
-| Select whole line | Ctrl+k, x | x | V |
-| Select multiple lines | Extend selection | xx / count+x (or X) | V then j/k |
+| Select whole line | Ctrl+l | x | V |
+| Select multiple lines | Repeat Ctrl+l; count then Ctrl+l | xx / count+x (or X) | V then j/k |
 | Select all | Ctrl+a | % | ggVG |
 | Cancel selection | Esc | Esc | Esc |
 | Delete selection/character | Delete | d | d (operator or visual); x character |
@@ -595,8 +616,8 @@ TOML before implementation and generate the complete table from it.
 | Save | Ctrl+s | :w | :w |
 | Save As | Ctrl+Shift+s * | :w then Tab or name | :saveas |
 | Save all | Palette | :wa | :wa |
-| Close document | Ctrl+w * | :q | :bd |
-| Quit editor | Ctrl+q * | :qa | :qa |
+| Close document | Ctrl+q | :q | :bd |
+| Quit editor | :qa | :qa | :qa |
 | Next/previous buffer | Ctrl+g, n/p * | gn/gp | :bnext/:bprevious |
 | Buffer picker | Menu * | Space b | Space b |
 | Next/previous split | Ctrl+g, z/u * | gz/gu | Ctrl+w, w/W * |
@@ -613,8 +634,10 @@ Notes:
 - A colon command is a palette command invocation, not an additional keyboard
   shortcut counted against a dedicated binding. Classic invokes colon commands
   via its palette.
-- Classic reserves Ctrl+g for navigation and Ctrl+k for editing/additional
-  operations. Avoid conflicts with Ctrl+k,k (delete line) and Ctrl+k,s (select
+- Classic Ctrl+q closes the active document immediately when clean; only its
+  unsaved changes prompt a Save/Discard/Cancel decision. Closing the last
+  document exits. `:qa` explicitly requests quit-all. Classic reserves Ctrl+g
+  for navigation and Ctrl+k for editing/additional operations. Avoid conflicts with Ctrl+k,k (delete line) and Ctrl+k,s (select
   matches). Ctrl+d selects next occurrence, not duplicate.
 - The earlier proposed Ctrl+m prefix can collide with Enter; object operations
   belong to the Ctrl+k submenu instead.
@@ -743,12 +766,12 @@ Use two clipboards and a common history; **no named registers**.
 
 | Operation | Internal clipboard | System clipboard |
 |---|---|---|
-| Explicit copy (Classic Ctrl+c, Select/Vim y) | Updated | Updated |
+| Explicit copy (Classic Ctrl+c, EduSel/Vim y) | Updated | Updated |
 | Explicit cut (Classic Ctrl+x) | Updated | Updated |
-| Delete/change (Select/Vim d/D/c; ordinary Delete) | Updated | Unchanged |
+| Delete/change (EduSel/Vim d/D/c; ordinary Delete) | Updated | Unchanged |
 | Copy outside editor | Unchanged | Updated by OS |
-| Internal paste (Select p/P) | Read | — |
-| System paste (Classic Ctrl+v, Select Space p/P) | — | Read |
+| Internal paste (EduSel p/P) | Read | — |
+| System paste (Classic Ctrl+v, EduSel Space p/P) | — | Read |
 
 Deletion must not destroy the last external clipboard content. For example:
 copy row A in editor, copy text B in browser, delete five rows C. Internal paste
@@ -1017,7 +1040,7 @@ not finally required. Do not delay the picker in order to implement a tree.
 
 ## 10.3 Saving and closing
 
-Colon commands (Select canonical spellings; same operations available via
+Colon commands (EduSel canonical spellings; same operations available via
 Classic palette and Vim conventions):
 
 | Invocation | Behavior |
@@ -1058,7 +1081,7 @@ split closing must leave a usable editor or follow explicit quit semantics.
   independent scroll and selections, cyclic split navigation.
 - `:close` closes current view; `:only` removes all other splits while
   retaining all open documents as ordinary buffers, including their unsaved
-  edits. `:vs` and `:hs` create splits in Select.
+  edits. `:vs` and `:hs` create splits in EduSel.
 - Keyboard and mouse create/select/resize/close views. Auto-balance split
   dimensions on creation by default.
 - No restoration of previous editor sessions on application start. Open
@@ -1088,7 +1111,7 @@ engine: search, create selections and perform ordinary common change/edit.
   Enter accepts and closes input, retaining highlighting. n/N navigate cyclically
   and select corresponding match in active document. s selects all matches
   for editing in matching scope; without prior query it can prompt then select.
-- Example Select replacement: / query Enter, s, c, replacement text, Esc.
+- Example EduSel replacement: / query Enter, s, c, replacement text, Esc.
   Replace one chosen match with n/N then c. Classic Ctrl+h is a convenience
   frontend for the same search/selection/edit flow, not a separate text engine.
 - Esc in search input cancels and restores prior state. Outside input,
@@ -1391,7 +1414,7 @@ separate built-in Markdown browser view.
 - Navigate headings/sections and select section including its content.
 - Open links as appropriate documents or external URLs, not a Markdown
   rendering system. Do so by explicit action.
-- `align` / Select & recognizes a Markdown table around cursor and aligns its
+- `align` / EduSel & recognizes a Markdown table around cursor and aligns its
   columns and Markdown header delimiter row automatically with one action.
   For regular multiple-selections align corresponding starts; for an ordinary
   selected block allow specified separator-based alignment.
@@ -1605,15 +1628,24 @@ User maintains the authoritative local Git repository and connected public
 GitHub repository (using gh as desired), named `edutor`:
 `https://github.com/python-edu/edutor`.
 
-Initial rapid development loop:
-1. Agree on a small next implementation scope from this specification.
-2. Work from current authoritative source snapshot/version; implement changes
-   in assistant environment with modular design.
-3. Build, run and test in assistant environment before asking user to run it.
-4. Deliver downloadable changed source/archive and, when useful, verified
-   compiled artifact; preserve suitable layout for extraction into repository.
-   Indicate exactly which tests ran, what failed or remains untested.
-5. User unpacks/installs source in local repo, tests, commits and pushes.
+Initial rapid development loop (mandatory):
+1. Before every implementation checkpoint or change, read the current
+   REQUIREMENTS.md in full. Treat it as authoritative; check the proposed
+   scope and all affected requirements, and record new approved decisions.
+2. Work from the current authoritative source snapshot/version; implement
+   changes in the assistant environment with modular design.
+3. Build, run and test in the assistant environment before asking the user
+   to run anything. The user evaluates ergonomics, not routine correctness.
+4. Deliver the tested binary archive and source-update archive together at
+   every release. Include exact extraction commands from ~/Pobrane, test
+   launch commands, and Git add/commit/push commands in the same response.
+   Source archive paths are relative to the repository root.
+5. Reuse the single user-side test directory ~/edutor-test for every release.
+   Close the previous editor instance before overwriting its binary and test
+   files; do not create version-numbered test directories.
+6. User applies the source update in ~/edutor, reviews status, commits and
+   pushes. Indicate the required source base and disclose exactly which
+   tests ran, what failed or remains untested.
 
 Never claim a build or platform runtime test that has not actually been run.
 When necessary download is inaccessible, provide exact link or explain
@@ -1672,7 +1704,7 @@ Important acceptance cases:
 - text storage edits, boundaries, LF/CRLF, Unicode graphemes/width and tab;
 - repeat x/X and count selection over lines, empty line, last line; w/b/e
   and W/B/E boundaries; no extra next-word character;
-- pure h/j/k/l vs selection-producing Select commands, Esc/i/a/c/d/D semantics;
+- pure h/j/k/l vs selection-producing EduSel commands, Esc/i/a/c/d/D semantics;
 - multi-cursor, rectangular selections, mouse coordinate mapping, overlap,
   one undo for multi-edit and search/c/replace;
 - numpad counts, Ctrl+prefix choices, Kitty detection, legacy fallback and
@@ -1742,7 +1774,7 @@ small and testable:
    positions, transactions and essential tests. Prototype on large file inputs
    early so storage/layout design remains viable.
 2. TUI foundation and normalized input, single-document editing, independent
-   selection model, Classic and Select core behavior; validate Vim semantics
+   selection model, Classic and EduSel core behavior; validate Vim semantics
    against same shared operations.
 3. Document lifecycle, safe I/O, monitor, undo, views/buffers/splits and picker.
 4. Shared lists, command catalog, generated hints/help and config editing.

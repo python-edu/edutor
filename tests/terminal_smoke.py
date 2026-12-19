@@ -22,7 +22,8 @@ import termios
 import time
 
 # Strip CSI and OS control operations, but not visible document text.
-ESCAPE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]")
+ESCAPE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+QUIT_ALL = b"\x1bORqa\r"  # Classic palette fallback, quit all documents
 
 
 class Terminal:
@@ -164,9 +165,9 @@ def normal_edit(binary, directory):
         assert source.read_bytes() == original
         # Undo from the saved revision is dirty; cancel and then discard.
         terminal.action(b"\x1a", b"second line")
-        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.action(QUIT_ALL, b"Unsaved edits")
         terminal.action(b"\x1b", b"F1 Help")
-        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.action(QUIT_ALL, b"Unsaved edits")
         terminal.fresh()
         terminal.send(b"y")
         terminal.close()
@@ -224,7 +225,7 @@ def large_preview(binary, directory, rows):
         # Rapid scroll via actual SGR mouse events on the prepared buffer.
         terminal.action(b"\x1b[<65;10;10M" * 10, b"00000000")
         terminal.fresh()
-        terminal.send(b"\x11")
+        terminal.send(QUIT_ALL)
         terminal.close()
     except BaseException:
         terminal.dispose()
@@ -258,7 +259,7 @@ def large_early_edit(binary, directory, rows):
             assert file.read(16) == b"00000000,123456."
         assert source.stat().st_size == rows * 79
         # A newer edit remains dirty after the older snapshot is saved.
-        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.action(QUIT_ALL, b"Unsaved edits")
         terminal.action(b"\x1b", b"F1 Help")
         terminal.action(b"\x13", b"Saving")
         terminal.expect(b"Saved", timeout=90)
@@ -270,7 +271,7 @@ def large_early_edit(binary, directory, rows):
                 assert saved.read(len(chunk)) == chunk
             assert not saved.read(1)
         terminal.fresh()
-        terminal.send(b"\x11")
+        terminal.send(QUIT_ALL)
         terminal.close()
     except BaseException:
         terminal.dispose()
@@ -303,7 +304,7 @@ def external_changes(binary, directory):
         path.unlink()
         terminal.expect(b"File removed; text retained")
         terminal.expect(b"external B")
-        terminal.action(b"\x11", b"only local text remains")
+        terminal.action(QUIT_ALL, b"only local text remains")
         terminal.action(b"\x1b", b"F1 Help")
         terminal.fresh()
         path.write_text("external C\nsecond line\n")
@@ -331,7 +332,7 @@ def external_changes(binary, directory):
         assert target.read_text() == "external C\nLsecond line\n"
         assert path.read_text() == "external D\nsecond line\n"
         terminal.fresh()
-        terminal.send(b"\x11")
+        terminal.send(QUIT_ALL)
         terminal.close()
     except BaseException:
         terminal.dispose()
@@ -396,16 +397,16 @@ def profiles_and_buffers(binary, directory):
     try:
         terminal.expect(b"Classic | Ln 1")
         terminal.expect(b"profile-b.txt")
-        terminal.action(b"\x1bOS", b"Select NORMAL")
+        terminal.action(b"\x1bOS", b"EduSel NORMAL")
         terminal.action(b"g", b"First non-whitespace")
-        terminal.action(b"\x1b", b"Select NORMAL")
-        terminal.action(b"\x1bOP", b"Select | Help")
+        terminal.action(b"\x1b", b"EduSel NORMAL")
+        terminal.action(b"\x1bOP", b"EduSel | Help")
         terminal.action(b"Undo", b"Search: Undo")
         terminal.expect(b"Undo")
-        terminal.action(b"\x1b", b"Select NORMAL")
+        terminal.action(b"\x1b", b"EduSel NORMAL")
         terminal.action(b"xd", b"1 second row")
         terminal.action(b"u", b"1 alpha beta gamma")
-        terminal.action(b"\x1b", b"Select NORMAL")
+        terminal.action(b"\x1b", b"EduSel NORMAL")
         terminal.action(b"ggiH\x1b", b"Halpha beta gamma")
         terminal.action(b"gn", b"one two three")
         terminal.action(b"\x1bOS", b"Vim NORMAL")
@@ -432,12 +433,12 @@ def profiles_and_buffers(binary, directory):
         terminal.action(b"\x1b[<0;24;1M\x1b[<0;24;1m", b"external buffer")
         terminal.action(b"\x07p", b"Halpha beta gamma")
         terminal.fresh()
-        terminal.send(b"\x11")
+        terminal.send(QUIT_ALL)
         terminal.close()
     except BaseException:
         terminal.dispose()
         raise
-    print("profiles_and_buffers: two startup buffers, F4, grouped prefix/help, Select and Vim edits, independent history, palette save, duplicate target guard, inactive reload, mouse tab and quit OK")
+    print("profiles_and_buffers: two startup buffers, F4, grouped prefix/help, EduSel and Vim edits, independent history, palette save, duplicate target guard, inactive reload, mouse tab and quit OK")
 
 
 def dirty_buffers(binary, directory):
@@ -451,11 +452,11 @@ def dirty_buffers(binary, directory):
         terminal.action(b"A", b"Afirst")
         terminal.action(b"\x07n", b"second")
         terminal.action(b"B", b"Bsecond")
-        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.action(QUIT_ALL, b"Unsaved edits")
         terminal.action(b"y", b"Afirst")
         terminal.action(b"\x1b", b"Classic | Ln")
         terminal.action(b"\x07n", b"Bsecond")
-        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.action(QUIT_ALL, b"Unsaved edits")
         terminal.action(b"s", b"Afirst")
         terminal.expect(b"Unsaved edits")
         terminal.fresh()
@@ -486,7 +487,9 @@ def keyboard_and_presentation(binary, directory):
 
         # Kitty standalone left Ctrl, with a press and a release.
         terminal.action(b"\x1b[57442;5:1u", b"Navigation and buffers")
-        assert b"Ctrl  " in ESCAPE.sub(b"", terminal.output)
+        assert b"Hold Ctrl, press a listed shortcut" in ESCAPE.sub(b"", terminal.output)
+        terminal.expect(b"Ctrl+Shift+s")
+        terminal.expect(b"Ctrl+l")
         terminal.action(b"\x1b[57442;1:3u", b"Classic | Ln 1")
         terminal.drain(0.35)
         assert b"Navigation and buffers" not in ESCAPE.sub(b"", terminal.output)
@@ -540,9 +543,10 @@ def keyboard_and_presentation(binary, directory):
         assert b"Navigation and buffers" not in ESCAPE.sub(b"", terminal.output)
         terminal.send(b"\x1b[57442;1:3u")
         terminal.action(b"\x1b[58;5uhints on\r", b"Hints on")
-        terminal.action(b"\x1bOS", b"Select NORMAL")
-        assert b"\x1b[38;2;151;171;181mSelect NORMAL" in terminal.output
+        terminal.action(b"\x1bOS", b"EduSel NORMAL")
+        assert b"\x1b[38;2;151;171;181mEduSel NORMAL" in terminal.output
         assert b"\x1b[2 q" in terminal.output
+        assert b"\x1b]12;#A9AA92\x1b\\" in terminal.output
         terminal.action(b"g", b"First non-whitespace")
         # Actual menu order is by the shortcut, independent of descriptions.
         visible = ESCAPE.sub(b"", terminal.output)
@@ -550,13 +554,14 @@ def keyboard_and_presentation(binary, directory):
             b"Document end", b"Document start", b"Line start", b"Line end",
             b"Next buffer", b"Previous buffer", b"First non-whitespace")]
         assert all(p >= 0 for p in positions) and positions == sorted(positions), positions
-        terminal.action(b"\x1b", b"Select NORMAL")
-        terminal.action(b"i", b"Select INSERT")
-        assert b"\x1b[38;2;166;182;154mSelect INSERT" in terminal.output
+        terminal.action(b"\x1b", b"EduSel NORMAL")
+        terminal.action(b"i", b"EduSel INSERT")
+        assert b"\x1b[38;2;166;182;154mEduSel INSERT" in terminal.output
         assert b"\x1b[6 q" in terminal.output
+        assert b"\x1b]112\x1b\\" in terminal.output
         # Release does not type twice; extended shifted letter types correctly.
         terminal.action(b"\x1b[97:65;2u\x1b[97:65;2:3u", b"Aalpha beta gamma")
-        terminal.action(b"\x1b[27u", b"Select NORMAL")
+        terminal.action(b"\x1b[27u", b"EduSel NORMAL")
         terminal.action(b"\x1bOS", b"Vim NORMAL")
         assert b"\x1b[2 q" in terminal.output
         terminal.action(b"i", b"Vim INSERT")
@@ -591,8 +596,8 @@ def buffer_commands_and_numpad(binary, directory):
         terminal.action(b"\x1b[57419u", b"Classic | Ln 1")
         terminal.action(b"\x1b[57405u", b"abc6")
         terminal.action(b"\x1a", b"1 abc")
-        terminal.action(b"\x1bOS", b"Select NORMAL")
-        terminal.action(b"gg", b"Select NORMAL | Ln 1")
+        terminal.action(b"\x1bOS", b"EduSel NORMAL")
+        terminal.action(b"gg", b"EduSel NORMAL | Ln 1")
         terminal.action(b"\x1b[57401uxd", b"1 third")
         terminal.action(b"u", b"1 abc")
         terminal.action(b"\x1bOS", b"Vim NORMAL")
@@ -622,12 +627,138 @@ def buffer_commands_and_numpad(binary, directory):
         terminal.action(b"y", b"other")
         terminal.action(b":profile classic\r", b"Classic | Ln")
         terminal.fresh()
-        terminal.send(b"\x11")
+        terminal.send(QUIT_ALL)
         terminal.close()
     except BaseException:
         terminal.dispose()
         raise
     print("buffer_commands_and_numpad: actual keypad arrows/Home/End/number/count, line-local Vim movement/append/delete, G, open/reuse/new/direct Save As/close/cancel/discard/profile command OK")
+
+
+def counted_lines_and_close(binary, directory):
+    companion = directory / "line-companion.txt"
+    companion.write_bytes(b"untouched\n")
+    original = b"".join(f"line-{n}\r\n".encode() for n in range(1, 13))
+    after_five = b"".join(f"line-{n}\r\n".encode() for n in range(6, 13))
+    # Every profile uses the same core selection/deletion and count operations.
+    profiles = [
+        ("classic-ctrl-count", b"", b"\x1b[53;5u\x0c\x1b[3~", b"\x1b[53;5u\x0b\x0b", b"\x1a", b"\x13"),
+        ("classic-portable-count", b"", b"\x15" + b"5\x0c\x1b[3~", b"\x15" + b"5\x0b\x0b", b"\x1a", b"\x13"),
+        ("edusel", b"\x1bOS", b"5xd", b":delete-lines 5\r", b"u", b":w\r"),
+        ("vim", b"\x1bOS\x1bOS", b":select-lines 5\r\x1b[3~", b"5dd", b"u", b":w\r"),
+    ]
+    for name, profile, select_delete, delete, undo, save in profiles:
+        path = directory / f"{name}.txt"
+        path.write_bytes(original)
+        terminal = Terminal(binary, [path, companion], (28, 100))
+        try:
+            terminal.expect(b"Classic | Ln 1")
+            if profile:
+                terminal.action(profile, b"EduSel NORMAL" if name == "edusel" else b"Vim NORMAL")
+            terminal.action(select_delete, b"1 line-6")
+            terminal.action(save, b"Saved")
+            assert path.read_bytes() == after_five, name
+            terminal.action(undo, b"1 line-1")
+            # Undo restores the previous selection as well as text. Reset to
+            # the same initial caret before comparing counted line deletion.
+            terminal.action(b"\x1b[1;5H", b"Ln 1")
+            terminal.action(delete, b"1 line-6")
+            terminal.action(save, b"Saved")
+            assert path.read_bytes() == after_five, name
+            # Close via palette (shared operation); companion remains visible.
+            terminal.action(b"\x1bORq\r" if not profile else b":q\r", b"1 untouched")
+            terminal.fresh()
+            terminal.send(b"\x11" if not profile else b":q\r")
+            terminal.close()
+        except BaseException:
+            terminal.dispose()
+            raise
+    print("counted_lines: Classic enhanced and portable counts, EduSel 5xd, Vim selection palette and 5dd; identical saved bytes, undo, shared delete-lines and close OK")
+
+    path = directory / "repeated-lines.txt"
+    path.write_bytes(original)
+    terminal = Terminal(binary, [path, companion], (28, 100))
+    try:
+        terminal.expect(b"Classic | Ln 1")
+        # Plain digits remain literal, and an escaped count does not leak.
+        terminal.action(b"57", b"57line-1")
+        terminal.action(b"\x1a\x1a", b"1 line-1")
+        terminal.action(b"\x15" + b"5", b"Count: 5")
+        terminal.action(b"\x1b[27u", b"Classic | Ln")
+        # Paste is normal editing, not a way to leave a latent count.
+        terminal.action(b"\x15" + b"5\x1b[200~PASTE\x1b[201~", b"PASTEline-1")
+        terminal.action(b"\x1a", b"1 line-1")
+        # Press Ctrl+l three times, while Ctrl is physically held.
+        terminal.action(b"\x1b[57442;5:1u" + b"\x1b[108;5:1u\x1b[108;5:3u" * 3 +
+                        b"\x1b[57442;1:3u\x1b[3~", b"1 line-4")
+        # Two discrete Ctrl+k presses plus repeat events. Only one line deleted.
+        terminal.action(b"\x1b[107;5:1u\x1b[107;5:2u\x1b[107;5:1u" +
+                        b"\x1b[107;5:2u" * 10, b"1 line-5")
+        terminal.action(b"\x13", b"Saved")
+        assert path.read_bytes() == b"".join(f"line-{n}\r\n".encode() for n in range(5, 13))
+        # Unassigned Ctrl+x is not a destructive line command.
+        terminal.fresh()
+        terminal.send(b"\x18" + b"\x1b[120;5:2u" * 5)
+        terminal.drain(0.2)
+        terminal.action(b"\x13", b"Saved")
+        assert path.read_bytes().startswith(b"line-5\r\n")
+        # A dirty close asks only about this document; Cancel retains it.
+        terminal.action(b"Z", b"Zline-5")
+        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.action(b"\x1b[27u", b"Zline-5")
+        terminal.action(b"\x11", b"Unsaved edits")
+        terminal.action(b"s", b"1 untouched")
+        assert path.read_bytes().startswith(b"Zline-5\r\n")
+        assert companion.read_bytes() == b"untouched\n"
+        terminal.fresh()
+        terminal.send(b"\x11")
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+
+    # Clean close without prompting. Repeat events must not close the next tab.
+    terminal = Terminal(binary, [path, companion], (28, 100))
+    try:
+        terminal.expect(b"Classic | Ln 1")
+        terminal.action(b"\x1b[113;5:1u" + b"\x1b[113;5:2u" * 5, b"1 untouched")
+        assert terminal.process.poll() is None
+        terminal.fresh()
+        terminal.send(b"\x11")
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("repeated_lines_and_close: literal digits, count cancel, held Ctrl, repeated selection, repeat-safe delete, Ctrl+x unassigned, dirty cancel/save, clean immediate close and repeat-safe Ctrl+q OK")
+
+
+def key_diagnostic(binary, directory):
+    path = directory / "diagnostic.txt"
+    original = b"unchanged\n"
+    path.write_bytes(original)
+    terminal = Terminal(binary, [path, directory / "line-companion.txt"], (28, 100))
+    try:
+        terminal.expect(b"Classic | Ln 1")
+        terminal.action(b"\x1bORkeys\r", b"Terminal input test")
+        terminal.action(b"\x1b[115;6u", b"Press: Char('s')")
+        terminal.expect(b"CONTROL | SHIFT" if b"CONTROL | SHIFT" in ESCAPE.sub(b"", terminal.output) else b"SHIFT | CONTROL")
+        terminal.action(b"\x1b[115:83;6u", b"Press: Char('S')")
+        secret = b"cd /private/path\n"
+        terminal.action(b"\x1b[200~" + secret + b"\x1b[201~", f"Paste: {len(secret)} bytes (not inserted)".encode())
+        assert secret not in ESCAPE.sub(b"", terminal.output)
+        terminal.action(b"\x1b[27u", b"Classic | Ln")
+        terminal.action(b"\x13", b"Saved")
+        assert path.read_bytes() == original
+        # The actual Save As command remains reachable in the normal editor.
+        terminal.action(b"\x1b[115:83;6u", b"Save As")
+        terminal.action(b"\x1b[27u", b"Classic | Ln")
+        terminal.fresh()
+        terminal.send(QUIT_ALL)
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("key_diagnostic: both Save As key encodings, paste length without clipboard content, no document mutation, ordinary Save As still works")
 
 
 def main():
@@ -642,6 +773,8 @@ def main():
         keyboard_and_presentation(binary, directory)
         buffer_commands_and_numpad(binary, directory)
         dirty_buffers(binary, directory)
+        counted_lines_and_close(binary, directory)
+        key_diagnostic(binary, directory)
         new_file(binary, directory)
         external_changes(binary, directory)
         callers(binary, directory)

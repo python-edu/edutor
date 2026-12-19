@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.10
+
+- Approved name EduSel; modal Normal/Visual cursor uses active filename color.
+- Classic Ctrl+Q closes the active document; :qa explicitly quits all.
+- Classic Ctrl+L selects lines and repeat extends; Ctrl+K,K deletes lines.
+  Count entry via Ctrl+digits or portable Ctrl+U then digits; suppress reported
+  shortcut auto-repeat, while distinct presses still execute.
+- Shared :select-lines and :delete-lines count commands in all profiles.
+- Ctrl hints show full shortcuts and clarify subgroup continuation behavior.
+- Non-mutating :keys terminal-event diagnostic, including paste length only;
+  F3 palette saveas remains available when the terminal intercepts shortcuts.
+- Expanded regression coverage, no new dependencies.
+
 ## 0.0.9
 
 - Quality-focused checkpoint; mandatory release tests and supported-scope gate.

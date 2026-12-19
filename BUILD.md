@@ -48,8 +48,9 @@ the start:
 
 The program also accepts one file or no files (empty document).
 F4 cycles profiles; F1 opens centered help for the current profile.
-Classic Ctrl+Q or modal `:qa` exits, with an independent Save/Discard/Cancel
-decision for each dirty buffer.
+Classic Ctrl+Q closes the current document, modal `:q` does the same;
+closing the last exits. `:qa` (Classic F3 palette) quits all, with an
+independent Save/Discard/Cancel decision for each dirty buffer.
 In Classic, Ctrl+S saves the current path and Ctrl+Shift+S opens Save As
 (when reported by the terminal). F3 opens the legacy fallback palette,
 where `saveas` is available. The final file picker is pending.
@@ -88,7 +89,10 @@ The Python standard-library test drives an actual pseudo-terminal (PTY),
 checks visible terminal output and RGB theme codes, grouped help/filter,
 F4 switching, keyboard enhancement request/reset, Kitty-format press/release
 and alternate shifted-key bytes, legacy keys, direct Ctrl commands from F1,
-modifier hints and sorted continuations, numeric keypad events, cursor styles,
+modifier hints and sorted continuations, numeric keypad events, cursor styles
+and color/reset, count syntax and repeated line selection/deletion, identical
+saved bytes across profiles, clean/dirty close, press/repeat safety and the
+non-mutating key diagnostic,
 two startup buffers, independent histories and dirty-buffer exit decisions,
 ordinary save and Save As, terminal restoration, external changes, dirty
 conflicts and overwrite confirmation including a changed confirmed target.
@@ -101,7 +105,7 @@ under the working directory; `EDUTOR_TEST_DIR` can select an existing
 disk-backed directory. Allow at least 9.6 GB free for 30 million rows (second save needs a temporary sibling),
 plus build files. PTY timings include process startup for the first view
 and polling; they are not physical screen refresh measurements. See
-[examples/terminal_results_009.txt](examples/terminal_results_009.txt).
+[examples/terminal_results_010.txt](examples/terminal_results_010.txt).
 
 ## Production text storage benchmark
 

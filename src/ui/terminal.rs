@@ -47,6 +47,7 @@ pub(super) fn overlay_capacity(size: Size) -> usize {
 
 pub(crate) struct Terminal {
     out: BufWriter<Stdout>,
+    modal_cursor_color: bool,
     #[cfg(unix)]
     keyboard_pushed: bool,
 }
@@ -63,6 +64,7 @@ impl Terminal {
         // are cleaned up as well.
         let mut guard = Self {
             out: BufWriter::new(io::stdout()),
+            modal_cursor_color: false,
             #[cfg(unix)]
             keyboard_pushed: false,
         };
@@ -109,6 +111,17 @@ impl Terminal {
             return Ok(());
         }
         let out = &mut self.out;
+        // OSC cursor color is presentation only; terminals without support
+        // ignore it. Reset to the terminal default in Insert/Classic and on exit.
+        let modal_color = matches!(screen.mode_span, Some((_, Mode::Normal | Mode::Visual)));
+        if modal_color != self.modal_cursor_color {
+            if modal_color {
+                write!(out, "\x1b]12;#{ACTIVE_FILENAME_HEX:06X}\x1b\\")?;
+            } else {
+                write!(out, "\x1b]112\x1b\\")?;
+            }
+            self.modal_cursor_color = modal_color;
+        }
         queue!(
             out,
             Hide,
@@ -312,6 +325,9 @@ impl Drop for Terminal {
         #[cfg(unix)]
         if self.keyboard_pushed {
             let _ = execute!(self.out, crossterm::event::PopKeyboardEnhancementFlags);
+        }
+        if self.modal_cursor_color {
+            let _ = write!(self.out, "\x1b]112\x1b\\");
         }
         let _ = execute!(
             self.out,

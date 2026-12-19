@@ -369,10 +369,54 @@ Ctrl or distinguish Ctrl+Shift+S/Ctrl+: cannot provide those events to
 Edutor; the palette offers a portable alternative. Configuration remains
 in-memory until TOML is implemented.
 
+## Version 0.0.10 verification
+
+The source update is based on the exact delivered 0.0.9 tree (not a fresh
+unverified GitHub checkout). The approved selection-first name is EduSel.
+
+- Classic Ctrl+L selects whole lines and each distinct press extends the
+  range. Ctrl+K,K uses the existing shared line deletion command.
+  Ctrl+digits (enhanced protocol) and Ctrl+U then digits (portable) supply
+  the common count parameter; ordinary text entry is unchanged. Cancel,
+  paste, and new mouse caret actions clear pending input.
+- Ctrl+Q closes just the active document; :qa explicitly quits all.
+  Dirty close asks Save/Discard/Cancel. Reported shortcut Repeat events
+  are suppressed except for repeatable navigation. Ctrl+X is unassigned
+  until cut is implemented.
+- Normal/Visual cursor requests the active filename color (#A9AA92).
+  Classic/Insert and terminal exit restore the terminal default color.
+  Ctrl hints now name full shortcuts and subgroup continuations.
+- Shared :select-lines [N] and :delete-lines [N] work in every profile.
+  Vim V is still withheld; the palette supports line selection with Delete.
+  No separate per-profile line editing implementation is introduced.
+- :keys safely displays actual decoded events and paste length without
+  invoking commands or modifying the buffer. This diagnoses input delivered
+  by the terminal, not the physical keyboard itself. F3 then saveas remains
+  the usable fallback if Ctrl+Shift+S or Ctrl+: is intercepted.
+- Linux x86_64 Rust 1.100.1: fmt, check, strict Clippy, release build and
+  79 Rust tests (66 library, 10 UI, 3 CLI). All 98 canonical key bindings
+  passed dispatch/collision checks (Classic 29, EduSel 39, Vim 30).
+  End-to-end PTY tests compare the same CRLF file bytes after selecting
+  and deleting five lines in the three profiles; verify counted/repeated
+  Classic shortcuts, immediate close, dirty close, Cancel, save, repeat
+  events, ordinary typing and paste, cursor color/reset and diagnostic
+  safety. The previous regression suite, including real Git and IPython
+  callers, is retained.
+- The extracted Linux binary is tested with a 30-million-row fixture
+  and a second open buffer. See examples/terminal_results_010.txt for
+  actual timings and full-byte verification. No added third-party
+  dependencies.
+
+The physical graphical terminal, OS interception, Windows and macOS
+remain untested. Legacy repeat bytes may be indistinguishable from
+separate presses. Unsupported OSC sequences may be ignored; OSC 112 resets
+the configured default rather than an arbitrary previous dynamic color.
+Save As remains a typed-path dialog. Full command availability across
+profiles, TOML user-defined bindings, picker, syntax, dictionaries and
+other planned functions are not complete; they are not advertised as ready.
+
 ## Next checkpoint
 
-Retain this tested subset and quality gate; implement the common picker
-before advertising :w Tab file browsing. Then implement TOML-backed settings
-and themes, with focused tests for every newly exposed operation. Do not
-expand features at the expense of correctness. Resource licensing and the
-final project license remain open decisions.
+Preserve the release gate and shared stable operation IDs. Implement the
+common picker and TOML-backed keymap and settings, exposing only tested
+operations and retaining profile-independent editing semantics.
