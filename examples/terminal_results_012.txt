@@ -1,0 +1,16 @@
+normal_edit: keyboard, selection, Undo/Redo, mouse, CRLF, F1, resize, overlay/filter, Save As, ordinary save, quit, TTY restore OK
+profiles_and_buffers: two startup buffers, F4, grouped prefix/help, EduSel and Vim edits, independent history, palette save, duplicate target guard, inactive reload, mouse tab and quit OK
+keyboard_and_presentation: extended/legacy decoding, left/right Ctrl press/release, quick chords, direct F1 shortcuts, F2 absent, both Save As encodings, three colon encodings, hints toggle, sorted g popup, RGB tab/section/mode colors, cursor shapes and cleanup OK
+buffer_commands_and_numpad: actual keypad arrows/Home/End/number/count, line-local Vim movement/append/delete, G, open/reuse/new/direct Save As/close/cancel/discard/profile command OK
+dirty_buffers: all modified buffers prompted, Cancel retains both, selective Save/Discard OK
+counted_lines: Classic enhanced and portable counts, EduSel 5xd, Vim selection palette and 5dd; identical saved bytes, undo, shared delete-lines and close OK
+repeated_lines_and_close: literal digits, count cancel, held Ctrl, repeated selection, repeat-safe delete, Ctrl+x unassigned, dirty cancel/save, clean immediate close and repeat-safe Ctrl+q OK
+edusel_word_regressions: reported gl Esc b b, exact saved bytes after b/w/e/W/B/E, repeated motions, counts, CRLF and 10gg verified
+navigation_regressions: Kitty enter/exit marker, counts/goto, Ctrl/Shift arrows and keypad, buffers/new/close, Classic help, EduSel j/k counts, inclusive word/find/gl cursor, exact CRLF preservation and deletion OK
+key_diagnostic: both Save As key encodings, paste length without clipboard content, no document mutation, ordinary Save As still works
+new_file: empty launch, bracketed UTF-8 paste, Save As, clean exit OK
+external_changes: in-place reload, rename, delete, reappear, dirty conflict, checked overwrite, rebind OK
+caller_git: real git commit with Edutor, saved message OK
+caller_ipython: real %ed -x, same Classic behavior and literal Tab OK
+large_preview: rows=30000000 first_view_ms=15.891 preview_before_ready=True burst_1000_ms=10.303 ready_cursor_ms=8902.281 full_ready_and_terminal_restore=true
+large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_during_save_and_full_byte_match=true

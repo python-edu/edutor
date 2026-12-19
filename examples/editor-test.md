@@ -77,7 +77,7 @@ Another longer line for vertical navigation.
 
 ## Last section
 
-Test paragraph navigation between this section and the sections above.
+Test absolute and relative line jumps between sections.
 Test selecting several consecutive lines, deleting them, and undoing.
 Test Save As under a different name, leaving the original file intact.
 The final line ends with a period.

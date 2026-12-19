@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.12
+
+- Correct EduSel w/W (word and following horizontal spaces), restore e/E
+  (word end without spaces), and fix b/B so repeated reverse selections
+  do not overlap an adjacent word's first glyph. Preserve physical newline
+  boundaries for single forward word selections. Complete counted gg.
+- Verify shared semantics and the reported EduSel input/selection/deletion
+  regressions before adding Classic mappings. Ctrl+Up/Down goes to document
+  start/end; Ctrl+E h/l/s moves to line start/end/first nonblank; H/L/S
+  selects to those positions. Explicit absolute vs relative count help.
+  Remove unused paragraph-jump implementation and its private work budget.
+- The Classic palette remains Ctrl+: (F3 fallback); shorten its profile
+  entry and retain the same w filename mechanism.
+- Added exact repeated word, cursor, selection, deletion, line-jump and
+  shifted navigation PTY regressions.
+
 ## 0.0.11
 
 - Direct Classic Ctrl+K, Ctrl+G, Ctrl+N/P; Ctrl+Shift+N creates a document.

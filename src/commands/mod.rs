@@ -54,7 +54,6 @@ pub enum Motion {
     LineCaret(Direction),
     /// Relative physical line jump to column one.
     LineStartRelative(Direction),
-    Paragraph(Direction),
     LineLast,
     LastLineStart,
     WordOnLine,
@@ -142,8 +141,6 @@ impl Command {
                 Motion::Line(Direction::Backward)
                 | Motion::LineCaret(Direction::Backward)
                 | Motion::LineStartRelative(Direction::Backward) => "navigate.line.up",
-                Motion::Paragraph(Direction::Forward) => "navigate.paragraph.next",
-                Motion::Paragraph(Direction::Backward) => "navigate.paragraph.previous",
                 Motion::LineLast => "navigate.line.last_character",
                 Motion::LastLineStart => "navigate.document.last_line_start",
                 Motion::WordOnLine => "navigate.word.next_on_line",
@@ -242,7 +239,6 @@ pub enum CommandError {
     Document(DocumentError),
     ZeroCount,
     GraphemeContext,
-    ParagraphLimit,
 }
 pub type Result<T> = std::result::Result<T, CommandError>;
 
@@ -252,10 +248,6 @@ impl fmt::Display for CommandError {
             Self::Document(error) => write!(out, "{error}"),
             Self::ZeroCount => write!(out, "command count must be positive"),
             Self::GraphemeContext => write!(out, "unable to resolve Unicode grapheme context"),
-            Self::ParagraphLimit => write!(
-                out,
-                "Paragraph is too large for immediate navigation; use Go to line"
-            ),
         }
     }
 }
@@ -474,6 +466,13 @@ pub fn execute(
             let primary = cursors.selections.primary_index();
             for (index, &selection) in cursors.selections.as_slice().iter().enumerate() {
                 let preferred = cursors.preferred.get(index).copied().flatten();
+                if behavior == SelectionBehavior::FromActive
+                    && let Some(next) =
+                        motion::word_selection(doc.text(), &mut g, selection, motion, count)?
+                {
+                    selections.push(next);
+                    continue;
+                }
                 let (visual_anchor, visual_head) =
                     if behavior == SelectionBehavior::Inclusive && !selection.is_caret() {
                         if selection.is_backward() {
@@ -486,10 +485,7 @@ pub fn execute(
                         SelectionBehavior::MoveFromActive | SelectionBehavior::FromActive
                     ) {
                         let head = if behavior == SelectionBehavior::FromActive
-                            && matches!(
-                                motion,
-                                Motion::WordEnd(_) | Motion::Character(Direction::Forward)
-                            )
+                            && matches!(motion, Motion::Character(Direction::Forward))
                             && !selection.is_caret()
                             && !selection.is_backward()
                         {

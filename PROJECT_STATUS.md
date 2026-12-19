@@ -453,3 +453,38 @@ operations and retaining profile-independent editing semantics.
   false destination or unbounded synchronous scan. Full async traversal,
   the final file picker (w Tab), full profile parity and editable keymap
   TOML are still pending. No new unrelated functionality exposed.
+
+## Version 0.0.12 verification
+
+- The previous checkpoint's word-selection acceptance tests used the wrong
+  semantics; the user reported w/e equivalence and overlapping reverse word
+  selection. The new exact expectations distinguish w/W with trailing spaces
+  from e/E without them, and verify gl Esc b b d on the actual reported text.
+  User-facing count syntax is N gg, not N g. No Git history rewrite.
+- Shared Rust tests were run before the user-facing EduSel regression against
+  the actual built executable, and that regression passed before Classic
+  bindings were changed. For the final build: cargo fmt --check, cargo check
+  --all-targets, cargo clippy --all-targets -- -D warnings, cargo test
+  (70 library, 10 UI/binary, 3 CLI tests; 83 passed), release build.
+- Extracted Linux x86_64 executable passed the regression suite in a real
+  pseudo-terminal with Kitty protocol and legacy events; exact saved bytes
+  after the reported gl Esc b b d, ww d, ee d, W/E/B, counted words, LF and
+  CRLF, visible block cursor on the trailing space, and 10gg. Separate
+  Classic navigation checks verify Ctrl+Up/Down, numeric-keypad equivalent
+  arrow events, Ctrl+E h/l/s and uppercase H/L/S, absolute and relative counts,
+  line selection and indentation deletion/undo. The earlier real Git
+  commit and IPython %ed scenarios, Save As, independent buffers and
+  terminal cleanup also passed.
+- 30 million rows: first visible viewport 15.891 ms, 1,000-arrow burst
+  10.303 ms, full ready cursor 8902.281 ms. Early edits, Undo/history,
+  Save As, edits during save and full saved-byte comparison passed.
+  Raw test run: examples/terminal_results_012.txt. PTY timings are not
+  physical monitor latency or a hardware-independent performance guarantee.
+- The unused paragraph-jump implementation has been removed. The Classic
+  Ctrl+E line-navigation group displaces the prior unimplemented editing
+  group proposals; reconsider future editing bindings before adding them.
+- Full interaction parity, TOML keymap loading, final browsable Save As
+  picker, actual physical keyboard layouts and GUI Kitty key interception,
+  Windows and macOS remain unverified or pending. Kitty conditional maps
+  require compatible installed version and user consent; no automatic
+  modification to terminal configuration is made.

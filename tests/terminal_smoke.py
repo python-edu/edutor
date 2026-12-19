@@ -732,10 +732,75 @@ def counted_lines_and_close(binary, directory):
     print("repeated_lines_and_close: literal digits, count cancel, held Ctrl, repeated selection, repeat-safe delete, Ctrl+x unassigned, dirty cancel/save, clean immediate close and repeat-safe Ctrl+q OK")
 
 
+def edusel_word_regressions(binary, directory):
+    companion = directory / "edusel-companion.txt"
+    companion.write_text("other\n")
+    path = directory / "edusel-words.txt"
+    # Exact reported gl Esc b b scenario, plus forward and end-of-word
+    # selections on real text. Compare persisted contents, not only status.
+    original = b"Open it together with editor-test.py to exercise independent buffers.\r\n" + b"alpha beta gamma\r\n" + b"alpha  beta   gamma\r\n" + b"ab-cd  ef-gh\r\n" + b"line\r\n" * 7
+    path.write_bytes(original)
+    terminal = Terminal(binary, [path, companion], (28, 110))
+    try:
+        terminal.expect(b"Classic | Ln 1")
+        terminal.action(b"\x1bOS", b"EduSel NORMAL")
+        terminal.action(b"gl\x1b[27ubb", b"Ln 1 / 12 | byte 50")
+        terminal.action(b"d", b"exercise buffers.")
+        terminal.action(b":w\r", b"Saved")
+        assert path.read_bytes() == original.replace(b"independent ", b"", 1)
+        terminal.action(b"u", b"independent buffers.")
+        terminal.action(b"ggw", b"Ln 1 / 12 | byte 5")
+        terminal.drain()
+        # 12 lines -> four-cell gutter: fifth byte is the visible space.
+        cursor_positions = re.findall(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", terminal.output)
+        assert cursor_positions[-1] == (b"2", b"9"), cursor_positions[-1]
+        terminal.action(b"w", b"Ln 1 / 12 | byte 8")
+        terminal.action(b"d", b"Open together")
+        terminal.action(b":w\r", b"Saved")
+        assert path.read_bytes() == original.replace(b"Open it ", b"Open ", 1)
+        terminal.action(b"u", b"Open it together")
+        terminal.action(b"gge", b"Ln 1 / 12 | byte 4")
+        terminal.action(b"e", b"Ln 1 / 12 | byte 7")
+        terminal.action(b"d", b"Open  together")
+        terminal.action(b":w\r", b"Saved")
+        assert path.read_bytes() == original.replace(b"Open it ", b"Open  ", 1)
+        terminal.action(b"u", b"Open it together")
+        terminal.action(b"3gg", b"Ln 3 / 12 | byte 1")
+        terminal.action(b"2w", b"Ln 3 / 12 | byte 14")
+        terminal.action(b"d", b"3 gamma")
+        terminal.action(b":w\r", b"Saved")
+        assert path.read_bytes() == original.replace(b"alpha  beta   gamma", b"gamma", 1)
+        terminal.action(b"u", b"alpha  beta   gamma")
+        terminal.action(b"4ggW", b"Ln 4 / 12 | byte 7")
+        terminal.action(b"E", b"Ln 4 / 12 | byte 12")
+        terminal.action(b"B", b"Ln 4 / 12 | byte 8")
+        terminal.action(b"B", b"Ln 4 / 12 | byte 1")
+        terminal.action(b"d", b"4 ef-gh")
+        terminal.action(b":w\r", b"Saved")
+        assert path.read_bytes() == original.replace(b"ab-cd  ", b"", 1)
+        terminal.action(b"u", b"ab-cd  ef-gh")
+        terminal.action(b"10gg", b"Ln 10 / 12 | byte 1")
+        terminal.drain()
+        assert b"g: press" not in ESCAPE.sub(b"", terminal.output)
+        terminal.action(b"3gg", b"Ln 3 / 12 | byte 1")
+        terminal.action(b"gg", b"Ln 1 / 12 | byte 1")
+        terminal.action(b":w\r", b"Saved")
+        assert path.read_bytes() == original
+        terminal.fresh()
+        terminal.send(b":qa\r")
+        terminal.close()
+    except BaseException:
+        if terminal.process.poll() is None:
+            terminal.dispose()
+        raise
+    print("edusel_word_regressions: reported gl Esc b b, exact saved bytes after b/w/e/W/B/E, repeated motions, counts, CRLF and 10gg verified")
+
+
+
 def navigation_regressions(binary, directory):
     path = directory / "navigation.txt"
     companion = directory / "line-companion.txt"
-    original = b"alpha beta gamma\r\nsecond long row\r\n\r\nparagraph next\r\nlast row\r\n\r\nfinal paragraph\r\n"
+    original = b"alpha beta gamma\r\n    second long row\r\n\r\nparagraph next\r\nlast row\r\n\r\nfinal paragraph\r\n"
     path.write_bytes(original)
     terminal = Terminal(binary, [path, companion], (28, 100), env={"KITTY_WINDOW_ID": "1"})
     try:
@@ -744,10 +809,24 @@ def navigation_regressions(binary, directory):
         terminal.action(b"\x07", b"Command: goto ")
         terminal.action(b"4\r", b"Ln 4 / 8 | byte 1")
         terminal.action(b"\x1b[50;5u\x1b[A", b"Ln 2 / 8 | byte 1")
+        terminal.action(b"\x05s", b"Ln 2 / 8 | byte 5")
+        terminal.action(b"\x05H", b"Ln 2 / 8 | byte 1")
+        terminal.action(b"\x1b[3~", b"2 second long row")
+        terminal.action(b"\x1a", b"    second long row")
+        terminal.action(b"\x05s", b"Ln 2 / 8 | byte 5")
+        terminal.action(b"\x1b[50;5u\x1b[B", b"Ln 4 / 8 | byte 1")
         terminal.action(b"\x1b[53;5u\x07", b"Ln 5 / 8 | byte 1")
-        terminal.action(b"\x1b[1;5A", b"Ln 4 / 8 | byte 1")
-        terminal.action(b"\x1b[57420;5u", b"Ln 7 / 8 | byte 1")
-        terminal.action(b"\x1b[57419;5u", b"Ln 4 / 8 | byte 1")
+        terminal.action(b"\x1b[1;5A", b"Ln 1 / 8 | byte 1")
+        terminal.action(b"\x1b[57420;5u", b"Ln 8 / 8 | byte 1")
+        terminal.action(b"\x1b[57419;5u", b"Ln 1 / 8 | byte 1")
+        terminal.action(b"\x05l", b"Ln 1 / 8 | byte 17")
+        terminal.action(b"\x05h", b"Ln 1 / 8 | byte 1")
+        terminal.action(b"\x05L", b"Ln 1 / 8 | byte 17")
+        terminal.action(b"\x1b[3~", b"1 ")
+        terminal.action(b"\x1a", b"alpha beta gamma")
+        terminal.action(b"\x05s", b"Ln 1 / 8 | byte 1")
+        terminal.action(b"\x05\x1b[108:76;6u", b"Ln 1 / 8 | byte 17")
+        terminal.action(b"\x1b[27u", b"Ln 1 / 8 | byte 17")
         terminal.action(b"\x1b[1;5H", b"Ln 1 / 8 | byte 1")
         terminal.action(b"\x1b[57418;5u", b"Ln 1 / 8 | byte 7")
         terminal.action(b"\x1b[57417;2u", b"Ln 1 / 8 | byte 6")
@@ -761,14 +840,18 @@ def navigation_regressions(binary, directory):
         terminal.action(b"\x1bOP", b"Classic | Help")
         terminal.action(b"qa", b"Palette: qa")
         terminal.action(b"\x1b", b"Classic | Ln")
+        terminal.action(b"\x1bOP", b"Classic | Help")
+        terminal.action(b"count then ctrl+g", b"count then Ctrl+g")
+        terminal.expect(b"Go directly to absolute line N")
+        terminal.action(b"\x1b", b"Classic | Ln")
         terminal.action(b"\x1bOS", b"EduSel NORMAL")
         terminal.action(b"gg3l", b"Ln 1 / 8 | byte 4")
         terminal.action(b"j", b"Ln 2 / 8 | byte 4")
         terminal.action(b"2j", b"Ln 4 / 8 | byte 1")
         terminal.action(b"2k", b"Ln 2 / 8 | byte 1")
-        terminal.action(b"5g", b"Ln 5 / 8 | byte 1")
-        terminal.action(b"ggw", b"Ln 1 / 8 | byte 5")
-        terminal.action(b"w", b"Ln 1 / 8 | byte 10")
+        terminal.action(b"5gg", b"Ln 5 / 8 | byte 1")
+        terminal.action(b"ggw", b"Ln 1 / 8 | byte 6")
+        terminal.action(b"w", b"Ln 1 / 8 | byte 11")
         terminal.action(b"b", b"Ln 1 / 8 | byte 7")
         terminal.action(b"ggfm", b"Ln 1 / 8 | byte 14")
         terminal.action(b"fm", b"Ln 1 / 8 | byte 15")
@@ -782,7 +865,7 @@ def navigation_regressions(binary, directory):
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original[len(b"alpha beta gamma"):]
         terminal.action(b"u", b"alpha beta gamma")
-        terminal.action(b"ggw\x1b[27u", b"Ln 1 / 8 | byte 5")
+        terminal.action(b"gge\x1b[27u", b"Ln 1 / 8 | byte 5")
         terminal.action(b"gld", b"1 alph")
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == b"alph" + original[len(b"alpha beta gamma"):]
@@ -839,6 +922,7 @@ def main():
         buffer_commands_and_numpad(binary, directory)
         dirty_buffers(binary, directory)
         counted_lines_and_close(binary, directory)
+        edusel_word_regressions(binary, directory)
         navigation_regressions(binary, directory)
         key_diagnostic(binary, directory)
         new_file(binary, directory)

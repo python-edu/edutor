@@ -4,7 +4,7 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
 
-Version 0.0.11 is a quality-focused checkpoint: multiple independent buffers,
+Version 0.0.12 corrects word selection and navigation. It retains: multiple independent buffers,
 three profiles with a tested initial subset, aligned grouped help, extended
 keyboard handling with legacy fallback, and refined built-in Edu Dark colors.
 Existing Unicode editing, progressive opening, Save/Save As and external
@@ -35,13 +35,19 @@ cargo build --release --locked
 - Classic Ctrl+Shift+S opens the Save As path input. Ctrl+: opens the command
   palette; F3 is a legacy-terminal fallback for the palette and its Save As
   command. In modal profiles use `:` directly. F2 is no longer assigned.
-- Classic Ctrl+G, line number and Enter jumps to that line; a count before
-  Up/Down moves by that many lines. Ctrl+Up/Down goes to paragraph boundaries.
-  Ctrl+Shift+N creates a new document.
+- Classic Ctrl+G, line number and Enter jumps to that line; entering a
+  count and pressing Ctrl+G makes the same absolute jump (e.g. Ctrl+5,
+  Ctrl+G). A count before Up/Down moves by that many lines, to the line
+  start for counts greater than one. Ctrl+Up/Down jumps to document start/end.
+  Ctrl+E then h/l/s moves to line start/end/first nonblank character;
+  uppercase H/L/S extends the selection to those positions. No separate
+  Home/End keys are required. Ctrl+Shift+N creates a new document.
 - EduSel j/k keeps the column for a single step, counted jumps of multiple
-  lines go to the line start. w/W select through the word/nonblank-run end;
-  b/B select backward to the start. The block cursor marks the real active
-  selected character, and gl does not select a newline.
+  lines go to the line start. 10gg goes to line 10; gg goes to document start.
+  w/W selects a word/WORD plus following horizontal spaces; e/E selects
+  only through its last grapheme. b/B selects backward without overlapping
+  the first glyph of the word on the right. The block cursor marks the real
+  active selected character, and gl does not select a newline.
 - Modal Normal/Visual uses a block cursor in the active filename color;
   Insert/Classic a vertical bar in the terminal default color. Modal status
   labels have distinct muted colors.
@@ -59,7 +65,7 @@ map --when-focus-on var:edutor_active ctrl+shift+s
 map --when-focus-on var:edutor_active ctrl+shift+n
 ```
 
-Reload Kitty's configuration or restart Kitty. Edutor sets the Kitty window
+Reload Kitty's configuration (e.g. `kill -SIGUSR1 "$KITTY_PID"` inside Kitty on Linux) or restart Kitty. Edutor sets the Kitty window
 variable on entry and clears it on a normal exit. Requires a Kitty version
 supporting conditional mappings. Edutor never changes your terminal config;
 F3, then `w filename`, Enter works without the shifted shortcut.
@@ -67,7 +73,7 @@ A terminal multiplexer or global OS shortcut may still consume events.
 
 The profiles are not complete emulations. The released Vim subset includes
 characterwise Visual mode and explicitly supported dd, dw (within the current
-line) and cc operators. Unfinished word-end/find variants, visual line mode,
+line) and cc operators. Unfinished Vim word-end/find variants, visual line mode,
 generalized operators, :wq and :w Tab file-picker behavior are withheld.
 The shared line commands already have common operation IDs. Full profile
 parity and editable TOML keymaps, the shared file picker, clipboard history,

@@ -1147,3 +1147,29 @@ conditional mapping is opt-in. The editor cannot override OS-level key
 grabs, and a multiplexer may filter the OSC marker or shortcut. Abrupt
 termination that bypasses cleanup can leave the variable until the window
 is closed or the marker cleared. No settings are silently changed.
+
+
+## Exact EduSel word ranges and navigation parity (0.0.12)
+
+The shared motion layer now constructs fresh directional word selections
+separately from ordinary insertion-point word movements. It uses the same
+class/word-boundary primitives, not another profile-specific word parser.
+The prior generic FromActive adjustment incorrectly included the origin glyph
+for every backward word operation; a reverse repetition starts at an
+exclusive origin and therefore cannot consume the next word's first glyph.
+Word selection begins at the next actual word for forward repetitions.
+Word forward includes trailing horizontal spaces only, word end excludes
+them. The block cursor renders the last selected grapheme, not the half-open
+range end. The previous paragraph-jump implementation is removed; document
+start/end use the existing shared motions.
+
+Counts remain pending through a prefix: EduSel consumes a count on the full
+gg sequence, Classic consumes it on Ctrl+G or the corresponding counted
+operation. Classic uses Ctrl+E continuations h/l/s and H/L/S for the same
+line-boundary motion IDs with Move/Extend parameters. Normal arrows and
+keypad normalization are unchanged. Ctrl+Up/Down uses DocumentStart/End
+instead of paragraph scans. Confirm real terminal events separately from
+the user's keyboard firmware or Kitty key interception.
+
+Regression process is shared semantic tests, EduSel actual executable
+(including exact saved bytes), then Classic dispatch and executable tests.

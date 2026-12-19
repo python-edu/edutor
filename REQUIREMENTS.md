@@ -381,11 +381,21 @@ bottom bar and clickable.
   command consumes it; Esc cancels it. Unmodified digits type normally.
   Ctrl+l selects the current line and each distinct repetition extends by
   one line; Ctrl+k deletes current/selected lines. A count then Up/Down
-  moves by N lines; Ctrl+g then the number and Enter jumps to absolute
-  1-based line N (a count followed by Ctrl+g is immediate). Ctrl+x is reserved
-  for conventional cut. Ctrl+Up/Down goes to paragraph boundaries; blank
-  or whitespace-only lines separate paragraphs. The same rules apply to
-  the dedicated and numeric-keypad navigation keys.
+  moves by N lines, to the destination line start for N > 1; Ctrl+g then
+  the number and Enter jumps to absolute 1-based line N (a count followed
+  by Ctrl+g is immediate). Show both count forms and the exact operation
+  in generated F1 help. Ctrl+x is reserved for conventional cut.
+  Ctrl+Up/Down goes to the beginning/end of the document. Ctrl+e is a
+  line navigation and selection group: h/l/s move to start/end/first
+  nonblank character; H/L/S select to those same positions by extending the
+  range. The second key may be pressed with Ctrl held or released (when
+  reported distinctly). Ordinary arrow and Shift+arrow behavior remains.
+  Do not depend on Home/End/PageUp/PageDown being separate physical keys
+  or on Num Lock/keyboard firmware remapping; keys combined with arrows
+  on the same physical key may report only arrows. Actual Home/End events
+  may still work conventionally when the terminal supplies them.
+  Paragraph-jump shortcuts are not required. Do not retain unused specialized
+  paragraph navigation code. Paragraph text objects remain separately planned.
 - Prefer editor shortcuts in the focused editor, not global remapping.
   A terminal owns its key interception: use app-scoped cooperation if
   supported (e.g. Kitty user-variable conditional shortcut mappings).
@@ -510,9 +520,10 @@ range extension.
 | count + j/k (N > 1) | Move by N lines, to the beginning of the destination line |
 | gh, gl | Move and select to beginning/end of line |
 | gs | Select to first nonblank character |
-| w, W | Select through end of word/nonblank run, excluding following whitespace |
-| b, B | Select backward to exact start of word/nonblank run |
-| count + w/W/b/B | Select specified number of units |
+| w, W | Select current word/WORD and following horizontal whitespace up to, but excluding, the next unit |
+| e, E | Select through the end of the word/WORD itself, without preceding or following whitespace |
+| b, B | Select backward to word/WORD start, including intervening spaces but not the first character of the unit to its right |
+| count + w/W/b/B/e/E | Select specified number of units |
 | x, X | Select whole line(s) forward/downward or backward/upward |
 | xx, xxx, XX, XXX | Each repeat extends by one additional whole line in its direction |
 | count + x/X | Select the specified number of lines |
@@ -540,10 +551,9 @@ range extension.
 | m i / m a + object | Select inside / around object |
 | mm | Navigate to matching bracket |
 | gg / ge | Beginning / end of document |
-| count + g | Go to specified 1-based line |
+| count + gg | Go to specified 1-based line (e.g. 10gg); plain gg goes to document start |
 | gn / gp | Next / previous buffer (cyclic) |
 | gz / gu | Next / previous split (cyclic) |
-| { / } | Navigate/select to paragraph boundary (proposed) |
 | Space b | Buffer picker |
 | Space c | Toggle comment |
 | Space d | Duplicate line or selection without copying to clipboard |
@@ -556,10 +566,19 @@ range extension.
 Important: in EduSel the active block cursor must indicate the actual last
 selected grapheme for forward selections and the first for reversed selections,
 not the exclusive storage boundary. The same active endpoint governs Esc and D.
-Word and find/till commands use exact inclusive visible endpoints. No extra
-character from the following word or trailing whitespace is selected by w/W.
-Repeated forward word motions continue from the next unit. The storage range
-remains half-open and Unicode-safe. LF/CRLF is never drawn as a selectable
+Word and find/till commands use exact inclusive visible endpoints. w/W
+includes actual spaces/tabs after the word, but not a character from the next
+word; the cursor is on the last selected space when present. e/E ends at
+the last real grapheme of the word, with neither leading nor trailing space.
+Repeated forward word selections start at the next word, not on the space
+before it. Repeated b/B must not overlap by a single glyph: with
+"alpha beta gamma", gl Esc b b selects exactly "beta " with the cursor
+on b, and d leaves "alpha gamma". From a bare cursor inside a word,
+b/B includes the origin glyph; at the first glyph of a word it excludes
+that glyph when selecting the previous word. A single forward word
+selection does not include LF/CRLF after a last word; a counted selection
+spanning words on multiple lines may contain the intervening line endings.
+The storage range remains half-open and Unicode-safe. LF/CRLF is never drawn as a selectable
 fake space or extra glyph; real trailing spaces remain real editable content.
 gl selects through the final real character (including actual trailing spaces),
 not through the line ending. Deleting its selection must preserve the next line.
@@ -580,18 +599,19 @@ TOML before implementation and generate the complete table from it.
 | Operation | Classic | EduSel | Vim |
 |---|---|---|---|
 | Movement by character/line | Arrow keys | h/j/k/l | h/j/k/l |
-| Beginning/end line | Home/End * | gh/gl (with selection) | 0/$ |
-| First non-whitespace | Menu | gs | ^ |
-| Beginning/end document | Ctrl+Home/End * | gg/ge | gg/G |
+| Beginning/end line | Ctrl+e h/l | gh/gl (with selection) | 0/$ |
+| First non-whitespace | Ctrl+e s | gs | ^ |
+| Beginning/end document | Ctrl+Up/Down | gg/ge | gg/G |
 | Move page up/down | PageUp/PageDown * | PageUp/PageDown * | Ctrl+b/Ctrl+f |
-| Go to line | Ctrl+g then number + Enter | count+g | count+G |
-| Word forward/back | Ctrl+Right/Left | w/b (select to end/start) | w/b |
-| Word end | Menu | w (same operation, no duplicate e) | e |
-| WORD forward/back/end | Menu | W/B (select to end/start) | W/B/E |
-| Paragraph up/down | Ctrl+Up/Down | {/} * | {/} |
+| Go to line | Ctrl+g then N + Enter, or count then Ctrl+g | N gg | N G |
+| Relative line jump | count then Up/Down | N j/k | N j/k |
+| Word forward/back | Ctrl+Right/Left | w/b (select word and intervening spaces) | w/b |
+| Word end | Menu | e (no following space) | e |
+| WORD forward/back/end | Menu | W/B/E | W/B/E |
 | Extend character/line selection | Shift+arrows | v/count+v; Shift+arrows in supported contexts | v then movement |
 | Extend word selection | Ctrl+Shift+Left/Right | b/w etc. | v then b/w/e |
-| Select to line beginning/end | Shift+Home/End * | gh/gl | v then 0/$ |
+| Select to line beginning/end | Ctrl+e H/L | gh/gl | v then 0/$ |
+| Select to first nonblank | Ctrl+e S | gs | v then ^ |
 | Select whole line | Ctrl+l | x | V |
 | Select multiple lines | Repeat Ctrl+l; count then Ctrl+l | xx / count+x (or X) | V then j/k |
 | Select all | Ctrl+a | % | ggVG |
@@ -603,30 +623,30 @@ TOML before implementation and generate the complete table from it.
 | Replace character | Menu * | r + char * | r + char |
 | New line below/above | Ctrl+Enter / Ctrl+Shift+Enter * | o/O | o/O |
 | Delete line | Ctrl+k | xd | dd |
-| Copy line | Ctrl+e, y | xy | yy |
+| Copy line | Menu * | xy | yy |
 | Join lines | Menu * | J * | J |
-| Duplicate | Ctrl+e, d | Space d | Space d |
+| Duplicate | Menu * | Space d | Space d |
 | Move line(s) up/down | Menu * | Space k/j | Space k/j |
 | Indent / unindent | Tab / Shift+Tab | Tab / Shift+Tab | Tab / Shift+Tab |
-| Toggle comment | Ctrl+e, c | Space c | Space c |
+| Toggle comment | Menu * | Space c | Space c |
 | Copy | Ctrl+c | y | y |
 | Cut to both clipboards | Ctrl+x | Menu * | Menu * |
 | System paste | Ctrl+v | Space p | Space p |
-| Internal paste | Ctrl+e, p * | p / P | p / P |
-| Clipboard history | Ctrl+e, h | Space h | Space h |
+| Internal paste | Menu * | p / P | p / P |
+| Clipboard history | Menu * | Space h | Space h |
 | Undo / Redo | Ctrl+z / Ctrl+y | u/U | u/Ctrl+r |
-| Lowercase / uppercase | Ctrl+e, l/u | Space l/u | gu/gU (operator/visual) |
+| Lowercase / uppercase | Menu * | Space l/u | gu/gU (operator/visual) |
 | Toggle case | Menu * | ~ | ~ |
-| Align | Ctrl+e, & | & | :align |
-| Select object inside/around | Ctrl+e, m submenu * | mi/ma + object | vi/va + object |
+| Align | Menu * | & | :align |
+| Select object inside/around | Menu * | mi/ma + object | vi/va + object |
 | Matching bracket | Menu * | mm | % |
 | Add cursor below/above | Menu * | Space v, j/k * | Space v, j/k * |
 | Add cursor by mouse | Ctrl+click | Ctrl+click | Ctrl+click |
-| Rectangular selection | Ctrl+e, v submenu * | Space v, v * | Ctrl+v in NORMAL |
+| Rectangular selection | Menu * | Space v, v * | Ctrl+v in NORMAL |
 | Add next matching occurrence | Ctrl+d | Space v, n * | Space v, n * |
 | Find | Ctrl+f | / | / |
 | Next/previous match | F3/Shift+F3 * | n/N | n/N |
-| Select all matches | Ctrl+e, s | s | Space s * |
+| Select all matches | Menu * | s | Space s * |
 | Find/replace convenience | Ctrl+h | Search + select + c | Shared search and edit |
 | New document | Ctrl+Shift+n * | :new | :enew |
 | Open document | Ctrl+o | :o | :e |
@@ -655,8 +675,9 @@ Notes:
   unsaved changes prompt a Save/Discard/Cancel decision. Closing the last
   document exits. Palette command qa explicitly requests quit-all. Classic
   Ctrl+g and Ctrl+k are direct actions. Ctrl+d selects next occurrence,
-  not duplicate. Ctrl+e entries are future proposals only; do not expose
-  the subgroup before real commands are implemented. The earlier Ctrl+m
+  not duplicate. Ctrl+e is now reserved for the implemented line movement
+  and selection subgroup; reassess previous proposed editing/clipboard
+  bindings before implementing them. The earlier Ctrl+m
   prefix can collide with Enter, so object operations use the menu until
   a useful non-conflicting group is implemented.
 - Classic standard Shift+navigation combines movement and selection, while
@@ -700,10 +721,11 @@ does not move the cursor.
 Use one word boundary implementation for movement, selections, double-click
 and related operations. Word units consist of runs of letters, digits and
 underscore (Unicode-aware), or runs of punctuation. Whitespace separates
-units. A WORD is a non-whitespace run. Retain distinct word-start/end operations in the shared engine. Vim retains
-its w/b/e and W/B/E semantics as applicable; EduSel w/W selects through the
-word end, so e/E would duplicate that action and are not separate bindings.
-Test start/end motion semantics separately. Default
+units. A WORD is a non-whitespace run. Retain distinct word-start/end operations in
+the shared engine. Vim retains its w/b/e and W/B/E semantics as applicable;
+EduSel w/W selects a word with trailing horizontal whitespace, e/E selects
+only through its last grapheme, and b/B selects toward its beginning.
+Test each motion separately and in repeated command sequences. Default
 snake_case and camelCase are not split (configurable). Allow language-appropriate
 word settings. Keep word movement identical in CSV, do not redefine w as
 movement between fields.
@@ -1654,8 +1676,14 @@ Initial rapid development loop (mandatory):
 1. Before every implementation checkpoint or change, read the current
    REQUIREMENTS.md in full. Treat it as authoritative; check the proposed
    scope and all affected requirements, and record new approved decisions.
-2. Work from the current authoritative source snapshot/version; implement
-   changes in the assistant environment with modular design.
+2. Work from the current authoritative source snapshot/version. Implement
+   each shared operation independently of shortcuts. Specify exact input,
+   selection range, cursor position, output text and undo before coding;
+   verify the shared operation first, then its EduSel binding and complete
+   real-editor regression. Only after EduSel passes may the operation be
+   exposed through Classic (then Vim as applicable), using the identical
+   shared mechanism. Do not expand a different profile in parallel with
+   an unverified operation.
 3. Build, run and test in the assistant environment before asking the user
    to run anything. The user evaluates ergonomics, not routine correctness.
 4. Deliver the tested binary archive and source-update archive together at
@@ -1724,8 +1752,10 @@ do not weaken tests to make bad behavior pass. Test small and large inputs.
 
 Important acceptance cases:
 - text storage edits, boundaries, LF/CRLF, Unicode graphemes/width and tab;
-- repeat x/X and count selection over lines, empty line, last line; w/b
-  and W/B boundaries in EduSel, Vim word-start/end; precise displayed cursor
+- repeat x/X and count selection over lines, empty line, last line; repeated
+  w/b/e and W/B/E in EduSel, Vim word-start/end; include the literal
+  gl Esc b b d, ww d, ee d, 10gg regressions with exact expected saved bytes;
+  precise displayed cursor
   and saved bytes (including LF/CRLF, trailing whitespace, gl followed by d);
 - Classic direct Ctrl+k, Ctrl+l repeats, counts and absolute vs relative line
   navigation, Ctrl+n/p buffer cycle; Ctrl/Shift arrows and keypad equivalence;
@@ -1897,3 +1927,18 @@ implemented through the shared mechanisms whenever possible.
 - Every release must pass regression tests for the reported issues, including
   real command dispatch and exact persisted contents. Never substitute manual
   trial by the user for developer-side testing. Deliver only working operations.
+
+---
+
+## Clarifications after interactive checkpoint 0.0.11
+
+- Correct the prior mistaken equivalence of w and e. Use accepted examples
+  as test oracles, not the implementation's current behavior.
+- Work in strict order: shared function and its tests, EduSel interaction
+  and end-to-end semantic tests, then Classic bindings and tests, then Vim.
+- Avoid dependence on dedicated Home/End/Page keys for essential navigation.
+  Ctrl+Up/Down is document start/end, not paragraph navigation. The
+  Classic line-navigation subgroup is Ctrl+e (h/l/s and H/L/S). Keep
+  direct count then Ctrl+g and explain its absolute meaning in help.
+- Use 10gg for absolute line 10 in EduSel; the full gg sequence consumes
+  the count, never the first g alone.

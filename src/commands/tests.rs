@@ -682,7 +682,7 @@ fn edusel_motions_select_real_graphemes_and_preserve_line_endings() {
             &mut cursors,
             movement(Motion::WordEnd(WordKind::Word), FromActive, 1),
         );
-        assert_eq!(selected(&doc, &cursors), " beta");
+        assert_eq!(selected(&doc, &cursors), "beta");
         assert_eq!(cursors.display_head(doc.text(), true).unwrap(), offset(9));
         run(
             &mut doc,
@@ -755,7 +755,7 @@ fn edusel_find_and_till_have_inclusive_visual_endpoints() {
 }
 
 #[test]
-fn counted_line_start_jumps_and_paragraphs() {
+fn counted_line_start_jumps() {
     use Direction::{Backward, Forward};
     let (mut doc, mut cursors) = setup("abcde\nabcde\n \nsecond\nthird\n\nlast", vec![caret(3)], 0);
     run(
@@ -777,26 +777,103 @@ fn counted_line_start_jumps_and_paragraphs() {
     run(
         &mut doc,
         &mut cursors,
-        movement(Motion::Paragraph(Forward), SelectionBehavior::Move, 1),
+        movement(
+            Motion::LineStartRelative(Backward),
+            SelectionBehavior::MoveFromActive,
+            2,
+        ),
     );
-    assert_eq!(cursors.selections().primary(), caret(28));
+    assert_eq!(cursors.selections().primary(), caret(6));
+}
+
+#[test]
+fn edusel_word_steps_have_exact_nonoverlapping_ranges_and_deletion() {
+    use Direction::{Backward, Forward};
+    let word = |direction| Motion::Word {
+        kind: WordKind::Word,
+        direction,
+    };
+    for ending in ["\n", "\r\n"] {
+        let source = format!("alpha beta gamma{ending}next");
+        let (mut doc, mut cursors) = setup(&source, vec![caret(0)], 0);
+        let step = |m| movement(m, SelectionBehavior::FromActive, 1);
+        for (m, expected, head) in [
+            (word(Forward), "alpha ", 5),
+            (word(Forward), "beta ", 10),
+            (word(Forward), "gamma", 15),
+        ] {
+            run(&mut doc, &mut cursors, step(m));
+            assert_eq!(selected(&doc, &cursors), expected);
+            assert_eq!(
+                cursors.display_head(doc.text(), true).unwrap(),
+                offset(head)
+            );
+        }
+        run(&mut doc, &mut cursors, Command::CancelInclusiveSelection);
+        run(&mut doc, &mut cursors, step(word(Backward)));
+        assert_eq!(selected(&doc, &cursors), "gamma");
+        run(&mut doc, &mut cursors, step(word(Backward)));
+        assert_eq!(selected(&doc, &cursors), "beta ");
+        assert_eq!(cursors.display_head(doc.text(), true).unwrap(), offset(6));
+        run(&mut doc, &mut cursors, delete(Forward, 1));
+        assert_eq!(contents(&doc), format!("alpha gamma{ending}next"));
+        let (mut doc, mut cursors) = setup(&source, vec![caret(0)], 0);
+        for (expected, head) in [
+            ("alpha", 4),
+            ("beta", 9),
+            ("gamma", 15),
+            ("next", source.len() as u64 - 1),
+        ] {
+            run(
+                &mut doc,
+                &mut cursors,
+                step(Motion::WordEnd(WordKind::Word)),
+            );
+            assert_eq!(selected(&doc, &cursors), expected);
+            assert_eq!(
+                cursors.display_head(doc.text(), true).unwrap(),
+                offset(head)
+            );
+        }
+    }
+    let source = "alpha  beta   gamma";
+    let (mut doc, mut cursors) = setup(source, vec![caret(0)], 0);
     run(
         &mut doc,
         &mut cursors,
-        movement(Motion::Paragraph(Backward), SelectionBehavior::Move, 1),
+        movement(word(Forward), SelectionBehavior::FromActive, 2),
     );
-    assert_eq!(cursors.selections().primary(), caret(14));
-    let (mut doc, mut cursors) = setup(&"a\n".repeat(20_001), vec![caret(0)], 0);
-    let version = doc.version();
-    assert!(matches!(
-        execute(
-            &mut doc,
-            version,
-            VIEW,
-            &mut cursors,
-            movement(Motion::Paragraph(Forward), SelectionBehavior::Move, 1)
+    assert_eq!(selected(&doc, &cursors), "alpha  beta   ");
+    run(&mut doc, &mut cursors, delete(Forward, 1));
+    assert_eq!(contents(&doc), "gamma");
+    let (mut doc, mut cursors) = setup("zażółć  gęślą jaźń", vec![caret(0)], 0);
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(
+            Motion::Word {
+                kind: WordKind::Broad,
+                direction: Forward,
+            },
+            SelectionBehavior::FromActive,
+            1,
         ),
-        Err(CommandError::ParagraphLimit)
-    ));
-    assert_eq!(cursors.selections().primary(), caret(0));
+    );
+    assert_eq!(selected(&doc, &cursors), "zażółć  ");
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(
+            Motion::WordEnd(WordKind::Broad),
+            SelectionBehavior::FromActive,
+            1,
+        ),
+    );
+    assert_eq!(selected(&doc, &cursors), "gęślą");
+    run(
+        &mut doc,
+        &mut cursors,
+        movement(word(Backward), SelectionBehavior::FromActive, 1),
+    );
+    assert_eq!(selected(&doc, &cursors), "gęślą");
 }

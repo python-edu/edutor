@@ -131,6 +131,84 @@ fn word_end(g: &mut Graphemes<'_>, mut at: ByteOffset, kind: WordKind) -> Result
     Ok(at)
 }
 
+/// Fresh, directional word selections. A visible block cursor is not a
+/// range boundary. In particular, adjoining selections must never overlap
+/// at the first glyph of the word on the right.
+pub(super) fn word_selection(
+    text: &TextBuffer,
+    g: &mut Graphemes<'_>,
+    selection: Selection,
+    motion: Motion,
+    count: u32,
+) -> Result<Option<Selection>> {
+    let (kind, direction, trailing) = match motion {
+        Motion::Word { kind, direction } => (kind, direction, true),
+        Motion::WordEnd(kind) => (kind, Direction::Forward, false),
+        _ => return Ok(None),
+    };
+    let head = selection.head;
+    match direction {
+        Direction::Forward => {
+            // Begin at the next unselected boundary, not the last displayed
+            // selected glyph. Skip whitespace before the first selected word.
+            let mut start = head;
+            while class(g, start, kind)? == Some(Class::Space) {
+                start = g.next(start)?;
+            }
+            if class(g, start, kind)?.is_none() {
+                return Ok(Some(selection));
+            }
+            let mut end = start;
+            for _ in 0..count {
+                let mut next = end;
+                while class(g, next, kind)? == Some(Class::Space) {
+                    next = g.next(next)?;
+                }
+                if class(g, next, kind)?.is_none() {
+                    break;
+                }
+                end = word_end(g, next, kind)?;
+                if trailing {
+                    // Include actual horizontal whitespace following the word,
+                    // but do not delete a line separator with a single word.
+                    let limit = line_content_end(text, text.line_of(next)?)?;
+                    while end < limit && class(g, end, kind)? == Some(Class::Space) {
+                        end = g.next(end)?;
+                    }
+                }
+            }
+            Ok(Some(Selection::new(start, end)))
+        }
+        Direction::Backward => {
+            let mut start = head;
+            for _ in 0..count {
+                let next = previous_word(g, start, kind)?;
+                if next == start {
+                    break;
+                }
+                start = next;
+            }
+            if start == head {
+                return Ok(Some(selection));
+            }
+            // From a bare cursor inside a word (or on its trailing space),
+            // include that glyph. At a word start, or when continuing a
+            // backward selection, the origin is strictly exclusive.
+            let before = g.prev(head)?;
+            let end = if selection.is_caret()
+                && head < line_content_end(text, text.line_of(head)?)?
+                && (class(g, head, kind)? == Some(Class::Space)
+                    || class(g, before, kind)? == class(g, head, kind)?)
+            {
+                g.next(head)?
+            } else {
+                head
+            };
+            Ok(Some(Selection::new(end, start)))
+        }
+    }
+}
+
 fn find(
     text: &TextBuffer,
     g: &mut Graphemes<'_>,
@@ -178,83 +256,6 @@ fn find(
         }
     }
     Ok(None)
-}
-
-/// Blank lines separate paragraphs. Limit synchronous work in a pathological
-/// multi-megabyte paragraph; never silently approximate the destination.
-fn paragraph(
-    text: &TextBuffer,
-    g: &mut Graphemes<'_>,
-    head: ByteOffset,
-    direction: Direction,
-    count: u32,
-) -> Result<ByteOffset> {
-    const MAX_SCAN: u64 = 20_000;
-    let mut budget = MAX_SCAN;
-    let mut blank = |line: u64| -> Result<bool> {
-        if budget == 0 {
-            return Err(super::CommandError::ParagraphLimit);
-        }
-        budget -= 1;
-        let line = LineIndex::new(line);
-        let mut at = text.line_start(line)?;
-        let end = line_content_end(text, line)?;
-        while at < end {
-            if budget == 0 {
-                return Err(super::CommandError::ParagraphLimit);
-            }
-            budget -= 1;
-            if !g.first_char(at)?.is_some_and(char::is_whitespace) {
-                return Ok(false);
-            }
-            at = g.next(at)?;
-        }
-        Ok(true)
-    };
-    let last = text.line_count() - 1;
-    let mut line = text.line_of(head)?.get();
-    let mut at = head;
-    for _ in 0..count {
-        let old = line;
-        match direction {
-            Direction::Forward => {
-                while line < last && !blank(line)? {
-                    line += 1;
-                }
-                while line < last && blank(line)? {
-                    line += 1;
-                }
-            }
-            Direction::Backward => {
-                // In the middle of a paragraph, go to its beginning first.
-                let mut start = line;
-                if !blank(start)? {
-                    while start > 0 && !blank(start - 1)? {
-                        start -= 1;
-                    }
-                }
-                if start < line || at > text.line_start(LineIndex::new(start))? && !blank(start)? {
-                    line = start;
-                } else if start > 0 {
-                    line = start - 1;
-                    while line > 0 && blank(line)? {
-                        line -= 1;
-                    }
-                    while line > 0 && !blank(line - 1)? {
-                        line -= 1;
-                    }
-                }
-            }
-        }
-        at = text.line_start(LineIndex::new(line))?;
-        if line == old && direction == Direction::Forward {
-            break;
-        }
-        if line == 0 && direction == Direction::Backward {
-            break;
-        }
-    }
-    Ok(at)
 }
 
 /// Target and optional preferred logical grapheme column. None for a failed
@@ -345,7 +346,6 @@ pub(super) fn target(
             };
             text.line_start(LineIndex::new(next))?
         }
-        Motion::Paragraph(direction) => paragraph(text, g, head, direction, count)?,
         Motion::LineStart => text.line_start(line()?)?,
         Motion::LineEnd => line_content_end(text, line()?)?,
         Motion::FirstNonWhitespace => {

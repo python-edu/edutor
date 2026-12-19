@@ -94,7 +94,8 @@ modifier hints and sorted continuations, numeric keypad events, cursor styles
 and color/reset, count syntax and repeated line selection/deletion, identical
 saved bytes across profiles, clean/dirty close, press/repeat safety and the
 non-mutating key diagnostic, direct line deletion, absolute/relative counts,
-Ctrl/Shift arrows and keypad, paragraph navigation, real selected grapheme
+Ctrl/Shift arrows and keypad, document/line navigation independent of Home/End,
+repeated w/e/b and W/E/B with exact saved-byte comparisons and 10gg, real selected grapheme
 endpoints and exact CRLF preservation, Kitty marker entry/exit,
 two startup buffers, independent histories and dirty-buffer exit decisions,
 ordinary save and Save As, terminal restoration, external changes, dirty
@@ -108,7 +109,7 @@ under the working directory; `EDUTOR_TEST_DIR` can select an existing
 disk-backed directory. Allow at least 9.6 GB free for 30 million rows (second save needs a temporary sibling),
 plus build files. PTY timings include process startup for the first view
 and polling; they are not physical screen refresh measurements. See
-[examples/terminal_results_011.txt](examples/terminal_results_011.txt).
+[examples/terminal_results_012.txt](examples/terminal_results_012.txt).
 
 ## Production text storage benchmark
 

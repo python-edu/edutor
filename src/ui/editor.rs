@@ -571,7 +571,7 @@ const PALETTE: &[(&str, &str)] = &[
     ("qa", "Quit editor"),
     ("bn", "Next buffer"),
     ("bp", "Previous buffer"),
-    ("profile classic / edusel / vim", "Change profile"),
+    ("profile name", "Switch Classic, EduSel or Vim"),
     ("select-lines [N]", "Select N whole lines"),
     ("delete-lines [N]", "Delete N whole lines"),
     ("keys", "Inspect terminal key events"),
