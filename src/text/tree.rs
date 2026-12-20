@@ -165,7 +165,7 @@ pub(super) fn is_boundary(node: &Node, offset: u64) -> Result<bool> {
         return Ok(true);
     }
     match &node.kind {
-        Kind::Branch(a, b) if offset < a.bytes => is_boundary(a, offset),
+        Kind::Branch(a, _b) if offset < a.bytes => is_boundary(a, offset),
         Kind::Branch(a, b) => is_boundary(b, offset - a.bytes),
         Kind::Leaf(p) => p.backing.with_bytes(p.start + offset, 1, |bytes| {
             Ok(bytes[0] & 0b1100_0000 != 0b1000_0000)

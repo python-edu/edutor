@@ -123,7 +123,7 @@ impl Opening {
     pub fn start(source: PathBuf, cache_root: PathBuf) -> Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
                 old.checked_add(1)
             })
             .map_err(|_| TextError::TooLarge)?;
