@@ -337,9 +337,11 @@ impl Terminal {
                         if matches!(n, 0 | 7 | 17) {
                             queue!(
                                 out,
+                                SetForegroundColor(MNEMONIC),
                                 SetAttribute(Attribute::Bold),
                                 Print(ch),
-                                SetAttribute(Attribute::NormalIntensity)
+                                SetAttribute(Attribute::NormalIntensity),
+                                SetForegroundColor(WIDGET_TEXT)
                             )?;
                         } else {
                             queue!(out, Print(ch))?;

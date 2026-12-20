@@ -2,7 +2,7 @@
 //! from arguments; completion never implicitly executes a search match.
 use super::{
     layout::Size,
-    menu::{self, Family},
+    menu::{self},
     paths,
     terminal::overlay_capacity,
 };
@@ -10,149 +10,17 @@ use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use edutor::matching::{natural_cmp, rank};
 use std::path::PathBuf;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Id {
-    Save,
-    SaveClose,
-    SaveQuit,
-    Goto,
-    FirstNonblank,
-    New,
-    Open,
-    Close,
-    ForceClose,
-    Quit,
-    ForceQuit,
-    Next,
-    Previous,
-    Profile,
-    SelectLines,
-    DeleteLines,
-    Up,
-    Down,
-    Keys,
-    Hints,
-    Shortcuts,
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Arg {
-    None,
-    Path {
-        required: bool,
-    },
-    Line,
-    Count,
-    Choice {
-        values: &'static [&'static str],
-        required: bool,
-    },
-}
-impl Arg {
-    fn required(self) -> bool {
-        match self {
-            Self::Line => true,
-            Self::Path { required } | Self::Choice { required, .. } => required,
-            _ => false,
-        }
-    }
-}
-#[derive(Clone, Copy)]
-struct Entry {
-    id: Id,
-    name: &'static str,
-    syntax: &'static str,
-    arg: Arg,
-    description: &'static str,
-    aliases: &'static [&'static str],
-    argument_usage: Option<(&'static str, &'static str)>,
-}
 use Id::*;
-const fn command(
-    id: Id,
-    name: &'static str,
-    syntax: &'static str,
-    arg: Arg,
-    description: &'static str,
-    aliases: &'static [&'static str],
-) -> Entry {
-    Entry {
-        id,
-        name,
-        syntax,
-        arg,
-        description,
-        aliases,
-        argument_usage: None,
-    }
-}
-impl Entry {
-    const fn with_argument_usage(
-        mut self,
-        syntax: &'static str,
-        description: &'static str,
-    ) -> Self {
-        self.argument_usage = Some((syntax, description));
-        self
-    }
-}
-#[rustfmt::skip]
-const ENTRIES: &[Entry] = &[
-    command(Save, "w", "w", Arg::Path { required: false }, "Save file", &[]).with_argument_usage("w <path>", "Save As (type new filename)"),
-    command(SaveClose, "wq", "wq", Arg::None, "Save and close file", &[]),
-    command(SaveQuit, "wqa", "wqa", Arg::None, "Save all files and quit editor", &[]),
-    command(Goto, "goto", "goto <N>", Arg::Line, "Go to line number", &[]),
-    command(FirstNonblank, "first-nonblank", "first-nonblank", Arg::None, "Go to first nonblank character", &[]),
-    command(New, "new", "new", Arg::None, "Open new file", &["enew"]),
-    command(Open, "o", "o <path>", Arg::Path { required: true }, "Open file", &["e"]),
-    command(Close, "q", "q", Arg::None, "Close file", &["bd"]),
-    command(ForceClose, "q!", "q!", Arg::None, "Close file (discard changes)", &[]),
-    command(Quit, "qa", "qa", Arg::None, "Quit editor", &[]),
-    command(ForceQuit, "qa!", "qa!", Arg::None, "Quit editor (discard all changes)", &[]),
-    command(Next, "bn", "bn", Arg::None, "Switch to next buffer", &["bnext"]),
-    command(Previous, "bp", "bp", Arg::None, "Switch to previous buffer", &["bprevious"]),
-    command(Profile, "profile", "profile <name>", Arg::Choice { values: &["classic", "edusel", "vim"], required: true }, "Switch profile: Classic, EduSel, Vim", &[]),
-    command(SelectLines, "select-lines", "select-lines [N]", Arg::Count, "Select N whole lines", &[]),
-    command(DeleteLines, "delete-lines", "delete-lines [N]", Arg::Count, "Delete N whole lines", &[]),
-    command(Up, "move-up", "move-up <N>", Arg::Count, "Move up by N lines to line start (e.g. 5)", &[]),
-    command(Down, "move-down", "move-down <N>", Arg::Count, "Move down by N lines to line start (e.g. 5)", &[]),
-    command(Keys, "keys", "keys", Arg::None, "Inspect terminal key events", &[]),
-    command(Shortcuts, "shortcuts", "shortcuts", Arg::None, "Show all shortcuts", &[]),
-    command(Hints, "hints", "hints [on/off]", Arg::Choice { values: &["on", "off"], required: false }, "Toggle prefix hints", &[]),
-];
-fn entry(id: Id) -> &'static Entry {
-    ENTRIES.iter().find(|e| e.id == id).unwrap()
-}
-fn lookup(name: &str) -> Option<&'static Entry> {
-    ENTRIES
-        .iter()
-        .find(|e| e.name == name || e.aliases.contains(&name))
-}
+use edutor::interaction::palette::{Arg, ENTRIES, Entry, entry, lookup};
+pub(super) use edutor::interaction::palette::{Id, description, description_aliases, family, name};
+
 /// A selected palette entry uses its same typed argument validation.
 pub(super) fn invocation(id: Id) -> Option<Invocation> {
     parse(entry(id), "", false)
         .ok()
         .filter(|_| !entry(id).arg.required())
 }
-pub(super) fn description(id: Id, arguments: bool) -> &'static str {
-    let e = entry(id);
-    if arguments {
-        e.argument_usage.map_or(e.description, |(_, desc)| desc)
-    } else {
-        e.description
-    }
-}
-/// Shared semantic order for save invocations and their direct bindings.
-pub(super) fn family(id: Id, arguments: bool) -> Family {
-    match id {
-        Save => Some(("Save", u8::from(arguments))),
-        SaveClose => Some(("Save", 2)),
-        SaveQuit => Some(("Save", 3)),
-        _ => None,
-    }
-}
-pub(super) fn name(id: Id) -> &'static str {
-    entry(id).name
-}
+
 #[derive(Clone, Copy)]
 struct Suggestion {
     entry: &'static Entry,
@@ -162,7 +30,7 @@ struct Suggestion {
 }
 fn matches(query: &str) -> Vec<Suggestion> {
     let query = query.trim();
-    let command_prefix = ENTRIES.iter().any(|e| e.name.eq_ignore_ascii_case(query));
+    let command_prefix = ENTRIES.iter().any(|e| e.name == query);
     let entries = ENTRIES.iter().flat_map(|e| {
         let primary = Suggestion {
             entry: e,
@@ -178,31 +46,40 @@ fn matches(query: &str) -> Vec<Suggestion> {
         }))
     });
     let mut results: Vec<_> = entries
-        .filter_map(|s| {
-            let name_rank = rank(s.syntax, query);
+        .filter_map(|mut s| {
             let r = if command_prefix {
-                name_rank.filter(|&r| r <= 1)
+                // A complete typed command is deliberately a closed family
+                // (e.g. w only lists save invocations).
+                menu::shortcut_rank(s.syntax, query)?
+            } else if let Some(r) = menu::shortcut_rank(s.syntax, query) {
+                r
             } else {
-                rank(s.description, query)
-            }?;
-            Some((r, s))
+                let (r, description, _) = menu::descriptive_match(
+                    s.description,
+                    description_aliases(s.entry.id),
+                    family(s.entry.id, s.argument_variant),
+                    query,
+                )?;
+                s.description = description;
+                r + 2
+            };
+            let order = family(s.entry.id, s.argument_variant).map(|(key, order)| {
+                let group = s.description.split_whitespace().next().unwrap_or(key);
+                (group, order)
+            });
+            Some((r, s, order))
         })
         .collect();
-    results.sort_by(|(ar, a), (br, b)| {
+    results.sort_by(|(ar, a, af), (br, b, bf)| {
         ar.cmp(br).then_with(|| {
             if command_prefix {
                 natural_cmp(a.syntax, b.syntax)
             } else {
-                menu::description_cmp(
-                    a.description,
-                    family(a.entry.id, a.argument_variant),
-                    b.description,
-                    family(b.entry.id, b.argument_variant),
-                )
+                menu::description_cmp(a.description, *af, b.description, *bf)
             }
         })
     });
-    results.into_iter().map(|(_, s)| s).collect()
+    results.into_iter().map(|(_, s, _)| s).collect()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -226,6 +103,7 @@ pub(super) enum Outcome {
 struct Cycle {
     query: String,
     index: usize,
+    typed: bool,
 }
 #[derive(Default)]
 pub(super) struct Palette {
@@ -279,6 +157,21 @@ impl Palette {
             && e.arg != Arg::None
         {
             self.begin_arguments(e.id);
+            return;
+        }
+        if self.command.is_none()
+            && let Some(cycle) = &mut self.cycle
+        {
+            // As in Help, a typed command after choosing a result replaces
+            // the selected command, not the original descriptive query.
+            if !cycle.typed {
+                self.input.clear();
+                self.caret = 0;
+                cycle.typed = true;
+            }
+            self.input.insert(self.caret, ch);
+            self.caret += ch.len_utf8();
+            self.error.clear();
             return;
         }
         self.input.insert(self.caret, ch);
@@ -354,7 +247,11 @@ impl Palette {
             }
             self.input = selected.entry.name.into();
             self.caret = self.input.len();
-            self.cycle = Some(Cycle { query, index });
+            self.cycle = Some(Cycle {
+                query,
+                index,
+                typed: false,
+            });
         } else {
             if self.cycle.is_none() {
                 self.update_listing();
@@ -373,7 +270,11 @@ impl Palette {
             let index = self.next_index(values.len(), backwards);
             self.input = values[index].clone();
             self.caret = self.input.len();
-            self.cycle = Some(Cycle { query, index });
+            self.cycle = Some(Cycle {
+                query,
+                index,
+                typed: false,
+            });
         }
     }
     pub fn tick(&mut self) -> (bool, Outcome) {
@@ -419,8 +320,13 @@ impl Palette {
             }
             parse(e, "", false)
         } else {
-            // Keep the search non-destructive; invalid input is never guessed.
-            self.error = "Unknown or not yet implemented command".into();
+            // Like Help, first Enter on a descriptive search is only a
+            // selection. Exact typed commands above retain direct execution.
+            if self.cycle.is_none() && !matches(&self.input).is_empty() {
+                self.complete(false);
+            } else {
+                self.error = "Unknown or not yet implemented command".into();
+            }
             return Outcome::Stay;
         };
         match result {
@@ -451,7 +357,11 @@ impl Palette {
                     self.changed();
                 }
                 KeyCode::Backspace => {
-                    if self.input.is_empty() && self.command.is_some() && !self.fixed_command {
+                    if self.command.is_none() && self.cycle.is_some() {
+                        self.input = self.cycle.take().unwrap().query;
+                        self.caret = self.input.len();
+                    } else if self.input.is_empty() && self.command.is_some() && !self.fixed_command
+                    {
                         self.input = entry(self.command.take().unwrap()).name.into();
                         self.caret = self.input.len();
                         self.listing = None;
@@ -545,41 +455,42 @@ impl Palette {
                 rows.push(notice.into());
             }
         } else {
-            let entries = matches(query);
-            let column = entries.iter().map(|s| s.syntax.len()).max().unwrap_or(1);
-            let selected = if self.cycle.is_some() {
-                entries
-                    .iter()
-                    .position(|s| s.entry.name == self.input)
-                    .unwrap_or(0)
-            } else {
-                0
-            };
+            let mut entries = matches(query);
+            if self.cycle.as_ref().is_some_and(|c| c.typed)
+                && let Some(command) = lookup(&self.input)
+                && !entries.iter().any(|s| s.entry.id == command.id)
+            {
+                entries = matches(command.name);
+            }
+            // Match F1: main menu stays command-first during filtering;
+            // the selected result group displays descriptions first.
+            let descriptions_first = !query.is_empty() && self.cycle.is_some();
+            let columns = menu::Columns::new(
+                size,
+                entries.iter().map(|s| (s.syntax, s.description)),
+                descriptions_first,
+            );
+            let selected = self.cycle.as_ref().and_then(|_| {
+                let command = lookup(&self.input)?;
+                entries.iter().position(|s| s.entry.id == command.id)
+            });
             let start = selected
+                .unwrap_or(0)
                 .saturating_sub(capacity - 1)
                 .min(entries.len().saturating_sub(capacity));
-            let command_query = ENTRIES
-                .iter()
-                .any(|e| e.name.eq_ignore_ascii_case(query.trim()));
             for (i, s) in entries.into_iter().enumerate().skip(start).take(capacity) {
-                let text = format!("{:<column$}  {}", s.syntax, s.description);
-                let search = if command_query {
-                    0..s.syntax.len()
+                let chosen = selected == Some(i);
+                let (text, key, description) = columns.row(s.syntax, s.description, chosen);
+                let q = if self.cycle.is_some() {
+                    ""
                 } else {
-                    column + 2..text.len()
+                    query.trim()
                 };
-                // Exact command-token search highlights syntax. Description
-                // searches always highlight the matched description.
-                rows.result(
-                    text,
-                    search,
-                    if self.cycle.is_some() {
-                        ""
-                    } else {
-                        query.trim()
-                    },
-                    self.cycle.is_some() && i == selected,
-                );
+                if menu::shortcut_rank(s.syntax, q).is_some() {
+                    rows.shortcut_result(text, key, q, chosen);
+                } else {
+                    rows.result(text, description, q, chosen);
+                }
             }
         }
         if !self.error.is_empty() {
@@ -600,7 +511,13 @@ impl Palette {
         } else {
             "run"
         };
-        rows.push(format!("Tab: complete   Enter: {enter}   Esc: cancel"));
+        rows.push(if self.command.is_none() && self.cycle.is_some() {
+            "Tab: next  Enter: run  Backspace: search  Esc: cancel".into()
+        } else if self.command.is_none() && !query.is_empty() && lookup(query.trim()).is_none() {
+            "Tab/↑↓: choose  Enter: select  Esc: cancel".into()
+        } else {
+            format!("Tab: complete   Enter: {enter}   Esc: cancel")
+        });
         rows
     }
 }
@@ -650,6 +567,62 @@ fn parse(e: &Entry, input: &str, argument: bool) -> Result<Invocation, &'static 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_search_layout_selection_and_multiple_action_groups() {
+        let size = Size {
+            width: 120,
+            height: 32,
+        };
+        let mut p = Palette::default();
+        let initial = p.lines(size);
+        assert!(
+            initial
+                .lines
+                .iter()
+                .any(|line| line.trim_start().starts_with("w ") && line.contains("Save file"))
+        );
+        for ch in "clo".chars() {
+            p.type_char(ch);
+        }
+        let rows = p.lines(size);
+        assert!(rows.lines[1].trim_start().starts_with("q "));
+        assert!(
+            rows.lines
+                .iter()
+                .any(|r| r.trim_start().starts_with("wq ") && r.contains("Close file after saving"))
+        );
+        assert!(rows.lines.iter().any(|r| r.trim_start().starts_with("wqa ")
+            && r.contains("Close editor after saving all files")));
+        assert!(matches!(p.enter(), Outcome::Stay));
+        let rows = p.lines(size);
+        assert_eq!(rows.spans.len(), 1);
+        assert_eq!(rows.spans[0].role, menu::Role::Selected);
+        assert!(rows.lines[1].starts_with("> Close file"));
+        p.type_char('w');
+        p.type_char('q');
+        assert_eq!(p.input, "wq");
+        assert_eq!(p.query(), "clo");
+        assert!(matches!(
+            p.enter(),
+            Outcome::Run(Invocation {
+                id: SaveClose,
+                value: Value::None
+            })
+        ));
+        let mut p = Palette::default();
+        for ch in "discard".chars() {
+            p.type_char(ch);
+        }
+        assert!(matches!(p.enter(), Outcome::Stay));
+        assert!(p.cycle.is_some());
+        // Restore the original search rather than silently running or losing it.
+        p.event(Event::Key(crossterm::event::KeyEvent::new(
+            KeyCode::Backspace,
+            KeyModifiers::NONE,
+        )));
+        assert_eq!(p.input, "discard");
+        assert!(p.cycle.is_none());
+    }
     #[test]
     fn command_family_and_contiguous_search() {
         let names = |q| matches(q).iter().map(|s| s.syntax).collect::<Vec<_>>();

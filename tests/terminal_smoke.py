@@ -596,7 +596,7 @@ def keyboard_and_presentation(binary, directory):
         visible = ESCAPE.sub(b"", terminal.output)
         positions = [visible.rfind(name) for name in (
             b"Go to last line", b"Go to first line", b"Select to line start", b"Select to line end",
-            b"Next buffer", b"Previous buffer", b"Select to first nonblank character")]
+            b"Switch to next buffer", b"Switch to previous buffer", b"Select to first nonblank character")]
         assert all(p >= 0 for p in positions) and positions == sorted(positions), positions
         terminal.action(b"\x1b", b"EduSel    NORMAL")
         terminal.action(b"i", b"EduSel    INSERT")
@@ -975,6 +975,8 @@ def till_and_save_dialogs(binary, directory):
         terminal.action(b"iY\x1b[27u", b"Ysecond")
         terminal.action(b":q\r", b"save   discard   cancel (Esc)")
         assert b"\x1b[1ms\x1b[22m" in terminal.output
+        for letter in (b"s", b"d", b"c"):
+            assert b"\x1b[38;2;224;161;160m\x1b[1m" + letter + b"\x1b[22m\x1b[38;2;170;179;192m" in terminal.output
         terminal.action(b"c", b"Ysecond")
         terminal.fresh()
         terminal.send(b":wqa\r")
@@ -1127,7 +1129,7 @@ def palette_and_counted_arrows(binary, directory):
         terminal.action(b"\x13", b"Saved")
         # Search descriptions never execute a destructive suggestion.
         terminal.action(b"Z", b"Z")
-        terminal.action(b"\x1b[58;5udiscard\r", b"Unknown or not yet implemented command")
+        terminal.action(b"\x1b[58;5udiscard\r", (b"Command: q!", b"> Close file (discard changes)"))
         terminal.action(b"\x1b[27u", (b"Classic", b"Ln"))
         assert terminal.process.poll() is None
         terminal.action(b"\x1b[58;5uq!\r", b"1 untouched")
@@ -1270,7 +1272,7 @@ def searchable_shortcuts(binary, directory):
         t.action(b"gl\x1b[27u", Cursor(16, 1, 3))
         t.action(b"\x1bOP", (b"EduSel | Help", b"Show all shortcuts"))
         frame = ESCAPE.sub(b"", t.output)
-        ordered = [b"Open command palette (type commands)", b"Switch profile: Classic, EduSel, Vim", b"Enter Insert mode to type text",
+        ordered = [b"Open command palette (type commands)", b"Switch profile: Classic, EduSel, Vim", b"Insert before cursor/selection (type text in Insert mode)",
                    b"Cancel selection", b"Open file", b"Save file", b"Save As",
                    b"Close file", b"Close file (discard changes)", b"h / Nh", b"l / Nl",
                    b"j / Nj", b"k / Nk", b"Go to first line", b"Go to last line",
@@ -1332,7 +1334,7 @@ def searchable_shortcuts(binary, directory):
     except BaseException:
         t.dispose()
         raise
-    print("searchable_shortcuts: quick order and paired rows, all profiles, both entry points, description-only matching, typed shortcut dispatch, cyclic selection, nested directory traversal, exact persisted bytes OK")
+    print("searchable_shortcuts: quick order and paired rows, all profiles, both entry points, shortcut and description matching, typed shortcut dispatch, cyclic selection, nested directory traversal, exact persisted bytes OK")
 
 
 def counted_help_shortcuts(binary, directory):
@@ -1454,6 +1456,70 @@ def styled_help_results(binary, directory):
     print("styled_help_results: all profiles, semantic save/insert order, unchanged quit ranking, whole row RGB, match spans only in Search, palette/path, no text mutation OK")
 
 
+def shared_menu_search(binary, directory):
+    first = directory / "shared-menu.md"
+    second = directory / "shared-menu.py"
+    original = b"alpha beta gamma\nsecond line\nthird line\n"
+    first.write_bytes(original)
+    second.write_text("untouched\n")
+    t = Terminal(binary, [first, second], (36, 124), cwd=directory)
+    try:
+        t.expect(b"Classic")
+        t.action(b"\x1bOS", b"EduSel    NORMAL")
+        t.action(b"\x1bOPg", (b"Search: g", b"Go to first line", b"Go to last line"))
+        frame = ESCAPE.sub(b"", t.output)
+        assert frame.find(b"Go to first line") < frame.find(b"Go to last line")
+        t.action(b"e", b"Search: ge")
+        t.action(b"\r", b"Shortcut: ge")
+        t.action(b"\r", Cursor(1, 4, 4))
+        t.action(b"\x1bOPgg", b"Search: gg")
+        t.action(b"\r", b"Shortcut: gg")
+        t.action(b"\r", Cursor(1, 1, 4))
+        t.action(b"iZ\x1b[27u", b"Zalpha")
+        t.action(b"\x1bOPu", (b"Search: u", b"Undo / Redo", b"u / U"))
+        t.action(b"\r", b"Shortcut: u")
+        t.action(b"\r", b"alpha beta gamma")
+        t.action(b"\x1bOPU", (b"Search: U", b"Undo / Redo", b"u / U"))
+        t.action(b"\r", b"Shortcut: U")
+        t.action(b"\r", b"Zalpha")
+        t.action(b"\x1bOPu\r\r", b"alpha beta gamma")
+        t.action(b"\x1bOPx", (b"Search: x", b"Select lines forward / backward"))
+        t.action(b"\r", b"Shortcut: x")
+        t.action(b"\r", b"Ln")
+        t.action(b"\x1b[27u", b"F1 Help")
+        for profile in (b"EduSel", b"Vim", b"Classic"):
+            palette = b"\x1b[58;5u" if profile == b"Classic" else b":"
+            t.action(b"\x1bOP", profile + b" | Help")
+            t.action(b"clo", (b"Close file after saving", b"Close editor after saving all files"))
+            frame = ESCAPE.sub(b"", t.output)
+            assert re.search(rb"(?:Ctrl\+: )?wq +Close file after saving|:wq +Close file after saving", frame), frame
+            t.action(b"\r", b"Shortcut:")
+            frame = ESCAPE.sub(b"", t.output)
+            assert re.search(rb"Close file after saving +(?:Ctrl\+: wq|:wq)", frame), frame
+            t.action(b"\x7f", b"Search: clo")
+            t.action(b"\x1b[27u", b"F1 Help")
+            t.action(palette, b"Command: ")
+            frame = ESCAPE.sub(b"", t.output)
+            assert re.search(rb"w +Save file", frame)
+            t.action(b"sa", b"Save file")
+            frame = ESCAPE.sub(b"", t.output)
+            assert re.search(rb"w +Save file", frame)
+            t.action(b"\r", (b"Command: w", b"> Save file"))
+            t.action(b"\t", (b"Command: wq", b"> Save and close file"))
+            t.action(b"\x7f", b"Command: sa")
+            t.action(b"\x1b[27u", b"F1 Help")
+            t.action(b"\x1bOS", b"F1 Help")
+        t.action(b":w\r", b"Already saved")
+        t.send(b":qa\r")
+        t.close()
+        assert first.read_bytes() == original
+        assert second.read_text() == "untouched\n"
+    except BaseException:
+        t.dispose()
+        raise
+    print("shared_menu_search: shortcut-first g/gg/ge/x, case-sensitive Undo/Redo pair dispatch, shared Close and Save search groups and palette layout/selection in all profiles, exact file bytes OK")
+
+
 def key_diagnostic(binary, directory):
     path = directory / "diagnostic.txt"
     original = b"unchanged\n"
@@ -1504,6 +1570,7 @@ def main():
         searchable_shortcuts(binary, directory)
         counted_help_shortcuts(binary, directory)
         styled_help_results(binary, directory)
+        shared_menu_search(binary, directory)
         key_diagnostic(binary, directory)
         new_file(binary, directory)
         external_changes(binary, directory)

@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod document;
 pub mod files;
+pub mod interaction;
 pub mod matching;
 pub mod text;
 

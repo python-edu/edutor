@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.19
+
+- Separate reusable interaction metadata and search ranking from the terminal UI; curated help resolves stable operation IDs. No key changes or new features.
+- Record the staged portable-core and TOML keymap plan. Runtime TOML overrides are not yet enabled.
+
+- Warm red confirmation mnemonics, with normal label colors unchanged.
+- F1 and palette use shared two-column search/selection presentation; exact palette commands keep the fast path.
+- Actual case-sensitive shortcut exact/prefix matches precede descriptive matches; paired inverse actions retain their actual independent execution.
+- Shared canonical descriptions for Help and binding hints; Save/Close alternate description groups without duplicate operations.
+- Enter on a descriptive palette search selects before executing; type a command or cycle and explicitly run.
+
 ## 0.0.18
 
 - One contrasting foreground for both columns of the selected result; live match highlights only during Search, with a blank line before controls.

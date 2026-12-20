@@ -34,3 +34,6 @@ pub(super) const COMMAND: Color = rgb(0xA2C9E0);
 pub(super) const MENU_SELECTED: Color = rgb(0xE1B9DD);
 // Matching text is distinct in search focus only.
 pub(super) const MENU_MATCH: Color = rgb(0xC6C8A8);
+
+// Warm muted red for actionable confirmation mnemonics, not error styling.
+pub(super) const MNEMONIC: Color = rgb(0xE0A1A0);

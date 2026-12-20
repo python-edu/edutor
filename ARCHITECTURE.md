@@ -1302,3 +1302,52 @@ consumes the pending count. No separate movement/selection implementation or
 new keyboard binding is introduced. Classic plain arrows with a count are
 selection operations, not a counted variant of its single-step move row.
 The F3 palette fallback has been removed in both editor and Help.
+
+## Common command search and description sources (0.0.19)
+
+Binding descriptions (including profile-dependent semantics) are resolved in
+Input once and reused by prefix hints and Help; direct file commands reference
+the typed palette catalog descriptions. Quick pairs share executable entries
+with the full list and preserve case-sensitive independent operations.
+Palette metadata supplies semantic alternate descriptions for Save/Close,
+selected only when they improve the match rank. No additional key bindings
+or duplicate executable rows result. ui/menu.rs owns the shared shortcut rank,
+description variant matching, two-column arrangement and highlight spans.
+Main lists show keys first, including live filtering. Explicit entry into
+a filtered group switches the common renderer to descriptions first;
+returning to search restores the main arrangement. The exact palette token fast path retains command-family
+filtering and direct execution or argument completion. Descriptive Enter
+instead selects first; a subsequent explicit invocation executes. Quit
+mnemonics have a separate theme foreground.
+
+
+## Portable interaction boundary (0.0.19)
+
+The first internal separation keeps the existing single Cargo package and
+all user-visible behavior. The library's `src/interaction/` owns profile and
+mode names, default key bindings and stable interaction IDs, description and
+count/family metadata, typed palette command definitions, aliases, and shared
+semantic search ranking. It imports the shared motion/operation types and
+matching rules but neither terminal event types nor UI widgets/filesystem
+services. The editing engine does not import it.
+
+- `interaction/bindings.rs`: catalog and lookup by stable ID; descriptions
+  for overlapping palette operations use the palette metadata.
+- `interaction/palette.rs`: typed command/argument metadata and descriptions.
+- `interaction/mod.rs`: profile/mode and reusable matching/order policy.
+- `ui/input.rs`: existing terminal event normalization, input sequence state
+  machine and dispatch into shared commands or editor actions.
+- `ui/help.rs`: quick help chooses catalog entries by operation ID instead
+  of default keys. It owns presentation, special context rows and UI state.
+- `ui/palette.rs`: existing interactive search/argument state machine,
+  argument validation, path expansion and resolved invocation.
+- `ui/menu.rs`: terminal-facing row/column and highlighting metadata.
+
+The extraction is intentionally incremental: Input still depends on
+Crossterm and includes context-specific arrow/typing/operator rules; F1/F4
+and some special Help entries still have explicit dispatcher paths. These
+must be integrated into a validated effective keymap before TOML overrides
+can be exposed. A catalog of defaults is not a configuration loader. No
+new dependencies, bindings, repositories or separate public crates are
+introduced. The next steps, including the TOML mapping and eventual
+JupyterLab adapter, are agreed in REQUIREMENTS.md §2.1.1.

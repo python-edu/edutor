@@ -104,6 +104,74 @@ implementation units where that is simpler. Dependencies must be directed and
 acyclic. Document ownership and interfaces. Avoid direct access to other
 modules' internals.
 
+## 2.1.1 Portable interaction layer (approved 20 December 2026)
+
+- Develop and test the interaction design (primarily EduSel and Classic,
+  preserving Vim support in Edutor) in the running Edutor application.
+  Keep one repository and Cargo package for now; do not start a parallel
+  editor, extension project or separate repository merely to move code.
+- Distinguish the shared editing engine (documents, ranges, transactions,
+  undo, movement and text operations), the interaction layer (profile and
+  mode, stable operation IDs, keys/counts/prefixes, descriptions, argument
+  metadata, command resolution and shared search rules), and the host
+  adapter (terminal/browser events, widgets, files, clipboard, host services).
+  The core must not depend on the interaction layer or host UI.
+- Begin by separating the catalog and its reusable lookup and ranking
+  policies inside Edutor's library. Keep definitions and descriptions
+  centralized, including ordered quick help based on operation IDs rather
+  than literal default keys. Keep profile-specific semantics explicit and
+  preserve all approved shortcuts, counts, selection rules and menu flows.
+  An identifier is not necessarily a text-engine command: entering Insert
+  or opening the palette has interaction/host effects.
+- Next implement an effective, context-aware keymap loaded from user TOML,
+  with the embedded map as defaults. Replace one binding rather than add
+  aliases; validate normalized collisions, prefixes, protected ordinary
+  typing and special context behavior. The same effective map must drive
+  dispatch, F1, hints, palette display and tutorial. A change of binding
+  must not change the operation itself. Use a standard TOML parser; do not
+  pretend a reference file or incomplete loader is a working configuration.
+- Once the interaction contract and basic operations are stable and
+  regression-tested, finish the host-independent key event/command
+  resolution boundary and consider extracting an independent Rust crate
+  (working project name Edu Core) within the same Cargo workspace.
+  Do not freeze an external API while the workflow is still evolving.
+- Edutor remains the reference host and acceptance-test environment. Build
+  a small JupyterLab adapter as the first later proof of reuse, then consider
+  adapters for other editors (e.g. VS Code). The host supplies its document,
+  cursor, selection, editing and UI APIs, with clearly mapped semantics.
+  Reuse common interaction rules, IDs and configuration; do not port
+  Edutor's terminal renderer, storage engine or filesystem implementation
+  unnecessarily. Host capability differences must be reported honestly;
+  an unavailable feature is not automatically equivalent to a similar one.
+- Consider a separate repository/distribution only after at least two
+  hosts demonstrate that the reusable boundary is appropriate. Keep
+  cross-host behavioral tests for the shared operations and mappings.
+  Continue the normal Edutor release/test cycle throughout; the user
+  tests ergonomics in the running editor, without needing a second
+  development workflow. Do not invent extra shortcuts or change approved
+  behavior to facilitate the extraction (§20.1).
+
+Example of the planned keymap format (illustrative, not a loaded config
+until the effective-map implementation is released):
+
+```toml
+[classic.normal]
+"file.save" = "Ctrl+s"
+"navigate.word.next" = "Ctrl+Right"
+
+[edusel.normal]
+"navigate.word.next" = "w"
+"navigate.document.start" = "g g"
+```
+
+Classic is non-modal; its `normal` context denotes ordinary editing, not
+an additional mode. A quoted dotted operation ID is independent of the
+shortcut, and a space separates successive keys. The final schema must
+cover all applicable contexts and support partial user overrides. In this
+example the two word bindings invoke the same existing selection behavior
+in Classic and EduSel. The persistence/interactive shortcut editor and
+invalid-configuration recovery remain governed by §8.
+
 ## 2.2 Cross-cutting requirements
 
 - A01. Each function has one implementation. Keyboard commands, mouse actions,
@@ -425,8 +493,16 @@ bottom bar and clickable.
 
 Use one command catalog with stable operation IDs, descriptions, parameter and
 availability/context metadata, functional group/subgroup and profile-specific
-binding. A command appears in exactly one functional group/subgroup; no
-duplicate commands or duplicated documentation. Each function is implemented
+binding. A command has one canonical functional group/subgroup and description source;
+no duplicate commands, bindings or independently maintained documentation.
+An operation may have secondary searchable action-group descriptions, stored
+with its canonical metadata. For example wq and wqa belong to Save and must
+also be found in Close, with Close-leading equivalent wording when that
+matches better. Return each operation/usage only once per result list.
+Compose paired quick-help rows from the same operation metadata; exact
+shortcut searches for a paired action show the same pair, prioritizing the
+actual case-sensitive action the user typed. A pair still has independently
+executable operations. Each function is implemented
 once independently of the interaction profile; shortcut sequences resolve to
 stable operation IDs and explicit parameters (count, direction, selection
 policy). User-defined bindings must change only the mapping, never duplicate
@@ -461,10 +537,19 @@ canonical entry.
   the left and effective shortcuts on the right, with no duplicates or
   unreleased actions. The initial quick list has shortcuts on the left.
   Typing a description in either help window immediately filters the full
-  catalog and uses the full-list layout. Use clear English operation and
+  catalog. The main F1 window remains shortcut-first while typing/filtering;
+  only after explicitly entering the filtered group with Enter, Tab/Shift+Tab
+  or a selection arrow does the layout switch to description-first.
+  Returning to Search restores the main window arrangement. The explicitly
+  opened full :shortcuts list retains its description-first arrangement. Use clear English operation and
   object words (Open file, Open new file, Save file, Save As, Delete line,
-  etc.). Filter descriptions only, not key text or group names, using
-  the shared exact/prefix/substring natural matching (§10.2).
+  etc.). In command/shortcut lists, first match actual displayed shortcut
+  text case-sensitively: exact, then prefix. Append ordinary description
+  matches using shared case-insensitive exact/prefix/substring natural
+  matching (§10.2), excluding duplicate operations. Thus F1 g first shows
+  actual g-prefixed shortcuts, and u and U prioritize different actions.
+  F1 colon still opens the empty palette, not a search. Apply this priority
+  to future searchable shortcut/command menus (not file or text search).
   When a command family has a meaningful order, use explicit shared catalog
   metadata to order its matching variants within the same match rank. Sort
   groups naturally by the first action word of the description (Save,
@@ -486,9 +571,9 @@ canonical entry.
   focus. On explicit choice (Tab or Enter), retain the original search
   internally but hide all match highlights; only the full selected row has
   the selection foreground. Restore match highlights when returning to
-  Search. Highlight the searched column during search, not unrelated
-  shortcut text; an exact palette command-token search highlights command
-  syntax, and a path argument search highlights the matching filename
+  Search. Highlight the actual matched column: case-sensitive shortcut or
+  command prefixes in the key column, or matching description text in the
+  description column. Path argument search highlights the matching filename
   component. No fuzzy highlighting. Match and selection presentation must
   not change strings or break Unicode graphemes.
 - Use concise beginner-oriented quick-help descriptions: explain that the
@@ -527,13 +612,21 @@ canonical entry.
   existing F1 palette entry (including the scoped colon behavior) or replace
   the binding through the planned keymap configuration. Opening the palette
   starts with an empty input; the invocation key is never part of its input.
-  Show actual available command syntax in the left column and short
-  descriptions in the right column; controls belong to a separate footer.
+  Initially show actual available command syntax in the left column and
+  short descriptions in the right column, just as in quick F1. Keep this
+  arrangement during live filtering. Only when the user explicitly enters
+  a filtered group (Enter, Tab/Shift+Tab or selection arrows) present
+  descriptions on the left and commands on the right, retaining the group
+  layout while cycling. Returning to Search restores the original column
+  order. Controls belong to a separate footer. Reuse these two window types
+  for future intentional command menus (e.g. Space-leader menus). Exact
+  command entry and argument fields retain their existing fast paths.
   Leave an empty line between results/content and the last control line in
   every overlay that has such a footer.
-  Filter descriptions case-insensitively using the shared contiguous matching
-  and natural ordering (§10.2). An exact command token shows its command
-  family (w shows only save commands), preserving literal command entry.
+  Apply the same shortcut-first then description match ordering as Help.
+  Exception: an exact command token shows only its command family (w shows
+  only save commands), preserving literal command entry. This exception is
+  necessary for the agreed fast w Enter, w Tab/Space, wq and wqa workflows.
   No match yields no rows. Intentional windows update immediately on typing,
   deletion and completion: no artificial debounce/idle delay. Only automatic
   prefix hints keep their configurable 250 ms delay. Older results are
@@ -541,9 +634,15 @@ canonical entry.
   Tab and Shift+Tab select/fill actual commands or arguments, cycle the
   original matching results in both directions and wrap. A command with
   multiple usage rows is one canonical operation when cycling command names.
-  Do not insert literal argument placeholders. Explicit Enter executes only
-  a valid command, never an inferred search match. Destructive commands
-  require an explicit command invocation, including q! / qa!.
+  Do not insert literal argument placeholders. Enter on a non-exact
+  descriptive query selects a result without executing, like F1; a further
+  Enter on the explicit selected command executes (or opens its required
+  argument field). A valid exact typed command executes directly, preserving
+  the fast path. Typing in command-selection focus chooses an explicit
+  command instead of appending to the suggested command name; Backspace
+  restores the original query. Destructive commands require an explicit
+  invocation, including q! / qa!; a descriptive search Enter alone never
+  executes or discards edits.
 - Use a single command catalog describing supported command names, arguments
   (paths, counts, line numbers, enumerated choices, etc.), their validation,
   requirements/defaults and descriptions. A common palette/input mechanism
@@ -575,7 +674,8 @@ canonical entry.
 - A prefix hint displays only available continuations, grouped consistently
   using the same functional taxonomy. Same layout and behavior for every
   profile; only relevant bindings change. Within a prefix popup, order entries
-  alphabetically by the displayed shortcut, not the command description.
+  alphabetically by the displayed shortcut, not the command description,
+  until an intentional search changes the result layout/order.
 - Show contextual hints after a prefix automatically; default delay 250 ms.
   Accept the next key immediately even before the hints render. Nested
   prefixes update the list, Esc dismisses or goes back appropriately.
@@ -1285,8 +1385,9 @@ wq and wqa close only after all requested saves succeed; cancel/failure
 retains unsaved buffers and text.
 
 Prompt save / discard / cancel for closing modified document or exiting; use
-lowercase labels with the first letter visibly emphasized and executable
-as a mnemonic (s/d/c, with Esc also cancelling). Do not silently lose edits. Force variants explicitly discard. The last visible
+lowercase labels with the first letter visibly emphasized in a restrained,
+contrasting warm red semantic theme foreground (not diagnostic error red)
+and executable as a mnemonic (s/d/c, with Esc also cancelling). Do not silently lose edits. Force variants explicitly discard. The last visible
 split closing must leave a usable editor or follow explicit quit semantics.
 
 ## 10.4 Buffers and splits
@@ -1851,6 +1952,11 @@ Initial rapid development loop (mandatory):
 1. Before every implementation checkpoint or change, read the current
    REQUIREMENTS.md in full. Treat it as authoritative; check the proposed
    scope and all affected requirements, and record new approved decisions.
+   If a proposed change conflicts with a previous requirement, risks undoing
+   a recently approved behavior, or has an ambiguous consequence, report the
+   conflict and consequence to the user before changing that behavior. Obtain
+   clarification for conflicting decisions; do not silently make additional
+   changes or invent alternate bindings.
 2. Work from the current authoritative source snapshot/version. Implement
    each shared operation independently of shortcuts. Specify exact input,
    selection range, cursor position, output text and undo before coding;
@@ -2183,8 +2289,9 @@ implemented through the shared mechanisms whenever possible.
 
 ## Clarifications after interactive checkpoint 0.0.15
 
-- Compact F1 order, paired keys, :shortcuts, description-only matching, and
-  explicit shortcut selection/execution follow §5.3 in every profile.
+- Compact F1 order, paired keys, :shortcuts and explicit shortcut
+  selection/execution follow §5.3 in every profile. Description-only matching
+  was superseded by shortcut-first matching after checkpoint 0.0.18.
 - Enter opens a selected directory. Tab remains cyclic on its current level.
   The same shared path UI is used by open and save.
 - Intentional window results update on each edit with no deliberate delay;
@@ -2223,3 +2330,22 @@ implemented through the shared mechanisms whenever possible.
   counted shortcut, opposite direction, invalid input and exact caret
   positions. Prefix grouping is driven by the leading action word of
   descriptions, within the unchanged match ranks and semantic variant order.
+
+---
+
+## Clarifications after interactive checkpoint 0.0.18
+
+- Confirmation mnemonics have a separate muted warm-red foreground.
+- Main Help, palette and future intentional command menus are key-first
+  both on opening and during live filtering. Only explicit entry into a
+  filtered group changes to description-first; returning to Search restores
+  the main layout. The explicitly opened full :shortcuts list stays
+  description-first. Exact typed palette commands retain the existing
+  command-family and argument-entry fast paths.
+- Search actual exact/prefix shortcuts first, then descriptions; paired
+  actions retain distinct case-sensitive execution. Canonical descriptions
+  are shared between binding hints/help and palette where they describe the
+  same action; secondary action groups improve discoverability without extra
+  bindings or duplicate results.
+- The conflict-reporting rule in §20.1 is mandatory before altering previously
+  agreed behavior.

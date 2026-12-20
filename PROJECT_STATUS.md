@@ -667,3 +667,31 @@ large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_du
 - Physical Kitty appearance/input, Windows/macOS runtime and planned
   configuration/keymap editor remain unverified. PTY protocol tests do not
   measure graphical GUI paint or key interception.
+
+## Version 0.0.19 verification
+
+- Linux x86_64: formatting, all-target check, strict Clippy,
+  75 library + 23 UI + 3 CLI tests (101 total), release build passed.
+- The portable interaction plan is recorded in REQUIREMENTS.md §2.1.1.
+  `src/interaction/` now owns default binding IDs, descriptions, profiles,
+  modes, typed palette metadata and search ranking, with no UI dependency.
+  Curated quick help resolves stable catalog IDs rather than fixed keys.
+  Catalog tests check ID uniqueness, prefix collisions and shared file
+  command metadata. The existing terminal dispatcher is unchanged.
+- Common Help and palette search prioritizes actual shortcut matches,
+  respects independent case-sensitive paired actions, and switches column
+  order only on explicit selection. Save/Close alternate descriptions
+  do not duplicate operations. Muted warm-red confirmation mnemonics
+  and exact palette fast paths are covered by the real terminal tests.
+- The extracted Linux binary passed all ordinary terminal regressions
+  (including Git and IPython callers) and both 30,000,000-row (2.37 GB)
+  scenarios. Useful first frame 15.632 ms; 1,000-scroll burst 10.395 ms;
+  final ready cursor 5,297.359 ms; early edits/history/save and exact byte
+  match passed. Local path suggestion test (24 observations): median
+  2.2 ms, max 2.3 ms. These are PTY timings, not GUI paint.
+  See examples/terminal_results_019.txt.
+- No new shortcut or editing operation was introduced. Runtime user TOML
+  keymap loading, complete host-independent dispatch and an external
+  adapter are not implemented. They are separate next steps, not newly
+  exposed features. Physical Kitty input/appearance and native
+  Windows/macOS runtime tests remain open.

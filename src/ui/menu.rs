@@ -1,18 +1,60 @@
 //! Shared presentation metadata for searchable overlays. Text remains separate
 //! from styling; neither filtering nor terminal rendering interprets ANSI text.
-use edutor::matching::{natural_cmp, ranges};
-use std::{cmp::Ordering, ops::Range};
+use edutor::matching::ranges;
+use std::ops::Range;
 
-/// An optional semantic family and order within it. Match rank always wins.
-/// Otherwise group by the leading action word, then sort descriptions naturally.
-pub(super) type Family = Option<(&'static str, u8)>;
+pub(super) use edutor::interaction::{Family, description_cmp, descriptive_match, shortcut_rank};
 
-pub(super) fn description_cmp(a: &str, af: Family, b: &str, bf: Family) -> Ordering {
-    let (a_key, a_order) = af.unwrap_or((a.split_whitespace().next().unwrap_or(a), 0));
-    let (b_key, b_order) = bf.unwrap_or((b.split_whitespace().next().unwrap_or(b), 0));
-    natural_cmp(a_key, b_key)
-        .then(a_order.cmp(&b_order))
-        .then_with(|| natural_cmp(a, b))
+/// Shared two-column presentation for command/help lists. Initial menus
+/// present keys first; a selected result group presents descriptions first.
+pub(super) struct Columns {
+    key_width: usize,
+    desc_width: usize,
+    descriptions_first: bool,
+}
+impl Columns {
+    pub fn new<'a>(
+        size: super::layout::Size,
+        items: impl Iterator<Item = (&'a str, &'a str)>,
+        descriptions_first: bool,
+    ) -> Self {
+        let (key, desc) = items.fold((1, 1), |(k, d), (key, desc)| {
+            (k.max(key.len()), d.max(desc.len()))
+        });
+        let width = size.width.saturating_sub(12).max(10);
+        let key_width = key.min((width / 2).max(5));
+        let desc_width = desc.min(width.saturating_sub(key_width + 3).max(1));
+        Self {
+            key_width,
+            desc_width,
+            descriptions_first,
+        }
+    }
+
+    pub fn row(
+        &self,
+        key: &str,
+        description: &str,
+        selected: bool,
+    ) -> (String, Range<usize>, Range<usize>) {
+        use super::layout::fit;
+        let marker = if selected { '>' } else { ' ' };
+        let key = fit(key, self.key_width);
+        let description = fit(description, self.desc_width);
+        let (left, right, col) = if self.descriptions_first {
+            (&description, &key, self.desc_width)
+        } else {
+            (&key, &description, self.key_width)
+        };
+        let text = format!("{marker} {left:<col$}  {right}");
+        let left_range = 2..2 + left.len();
+        let right_range = text.len() - right.len()..text.len();
+        if self.descriptions_first {
+            (text, right_range, left_range)
+        } else {
+            (text, left_range, right_range)
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,6 +90,32 @@ impl Rows {
                 self.spans.push(Span {
                     row,
                     range: search.start + found.start..search.start + found.end,
+                    role: Role::Match,
+                });
+            }
+        }
+        self.push(text);
+    }
+    /// Highlight only the exact case-sensitive typed shortcut prefix; paired
+    /// labels may contain both lower- and uppercase inverse shortcuts.
+    pub fn shortcut_result(
+        &mut self,
+        text: String,
+        search: Range<usize>,
+        query: &str,
+        selected: bool,
+    ) {
+        if selected || query.is_empty() {
+            self.result(text, search, "", selected);
+            return;
+        }
+        let row = self.lines.len();
+        let column = &text[search.clone()];
+        for (start, _) in column.match_indices(query) {
+            if start == 0 || column[..start].ends_with(" / ") {
+                self.spans.push(Span {
+                    row,
+                    range: search.start + start..search.start + start + query.len(),
                     role: Role::Match,
                 });
             }

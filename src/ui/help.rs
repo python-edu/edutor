@@ -8,7 +8,7 @@ use super::{
     terminal::overlay_capacity,
 };
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind};
-use edutor::matching::{natural_cmp, rank};
+use edutor::{interaction::bindings::by_id, matching::natural_cmp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Run {
@@ -27,6 +27,7 @@ pub(super) struct Entry {
     run: Run,
     family: Family,
     counted: Option<&'static str>,
+    aliases: &'static [&'static str],
 }
 fn compact(key: &str) -> String {
     if key.split_whitespace().all(|s| s.chars().count() == 1) {
@@ -44,6 +45,7 @@ impl Entry {
             run,
             family: None,
             counted: None,
+            aliases: &[],
         }
     }
     pub fn with_count(mut self, sequence: &'static str) -> Self {
@@ -54,6 +56,10 @@ impl Entry {
         self.family = family;
         self
     }
+    fn with_aliases(mut self, aliases: &'static [&'static str]) -> Self {
+        self.aliases = aliases;
+        self
+    }
     pub fn with_group(mut self, group: &'static str) -> Self {
         self.group = group;
         self
@@ -62,18 +68,14 @@ impl Entry {
 
 fn catalog(profile: Profile) -> Vec<Entry> {
     let mut entries = input::help(profile);
-    let palette_key = if profile == Profile::Classic {
-        "Ctrl+:"
-    } else {
-        ":"
-    };
+    let palette_key = by_id("ui.palette").unwrap().key(profile);
     entries.extend([
         Entry::new(
-            "Open command palette (type commands)",
+            input::palette_description(profile),
             palette_key,
             Run::OpenPalette,
         ),
-        Entry::new("Switch profile: Classic, EduSel, Vim", "F4", Run::Profile),
+        Entry::new(palette::description(Id::Profile, true), "F4", Run::Profile),
     ]);
     // Do not duplicate operations already available as direct bindings.
     let mut commands = vec![
@@ -139,7 +141,8 @@ fn catalog(profile: Profile) -> Vec<Entry> {
         );
         entries.push(
             Entry::new(palette::description(id, args), &key, Run::Palette(id, args))
-                .with_family(palette::family(id, args)),
+                .with_family(palette::family(id, args))
+                .with_aliases(palette::description_aliases(id)),
         );
     }
     entries
@@ -160,60 +163,75 @@ fn single(entry: Entry) -> Row {
     }
 }
 fn quick(profile: Profile, catalog: &[Entry]) -> Vec<Row> {
+    // Curate the operations, not their default shortcuts. This order
+    // remains meaningful when a profile's keymap is eventually replaced.
     let keys: &[(&str, &str, &str)] = match profile {
         Profile::EduSel => &[
-            ("i", "", "Enter Insert mode to type text"),
-            ("Esc", "", ""),
-            ("h", "", ""),
-            ("l", "", ""),
-            ("j", "", ""),
-            ("k", "", ""),
-            ("gg", "", ""),
-            ("ge", "", ""),
-            ("x", "X", "Select lines forward / backward"),
-            ("d", "", ""),
-            ("u", "U", "Undo / Redo"),
+            ("mode.insert.before", "", ""),
+            ("navigate.selection.cancel", "", ""),
+            ("navigate.character.left", "", ""),
+            ("navigate.character.right", "", ""),
+            ("navigate.line.down", "", ""),
+            ("navigate.line.up", "", ""),
+            ("navigate.document.start", "", ""),
+            ("navigate.document.end", "", ""),
+            (
+                "navigate.selection.line_forward",
+                "navigate.selection.line_backward",
+                "Select lines forward / backward",
+            ),
+            ("edit.text.delete_forward", "", ""),
+            ("edit.history.undo", "edit.history.redo", ""),
         ],
         Profile::Vim => &[
-            ("i", "", "Enter Insert mode to type text"),
-            ("Esc", "", ""),
-            ("h", "", ""),
-            ("l", "", ""),
-            ("j", "", ""),
-            ("k", "", ""),
-            ("gg", "", ""),
-            ("G", "", ""),
-            ("x", "X", "Delete character forward / backward"),
-            ("dd", "", ""),
-            ("u", "Ctrl+r", "Undo / Redo"),
+            ("mode.insert.before", "", ""),
+            ("navigate.selection.cancel", "", ""),
+            ("navigate.character.left", "", ""),
+            ("navigate.character.right", "", ""),
+            ("navigate.line.down", "", ""),
+            ("navigate.line.up", "", ""),
+            ("navigate.document.start", "", ""),
+            ("navigate.document.end", "", ""),
+            (
+                "edit.text.delete_forward",
+                "edit.text.delete_backward",
+                "Delete character forward / backward",
+            ),
+            ("edit.lines.delete", "", ""),
+            ("edit.history.undo", "edit.history.redo", ""),
         ],
         Profile::Classic => &[
-            ("Esc", "", ""),
-            ("Left", "", "Move left one character"),
-            ("Right", "", "Move right one character"),
-            ("Down", "", "Move down one line"),
-            ("Up", "", "Move up one line"),
-            ("Ctrl+Up", "", ""),
-            ("Ctrl+Down", "", ""),
-            ("Shift+Down", "Shift+Up", "Select lines forward / backward"),
-            ("Delete", "", ""),
-            ("Ctrl+z", "Ctrl+y", "Undo / Redo"),
+            ("navigate.selection.cancel", "", ""),
+            ("navigate.character.left", "", ""),
+            ("navigate.character.right", "", ""),
+            ("navigate.line.down", "", ""),
+            ("navigate.line.up", "", ""),
+            ("navigate.document.start", "", ""),
+            ("navigate.document.end", "", ""),
+            (
+                "navigate.selection.line_forward",
+                "navigate.selection.line_backward",
+                "Select lines forward / backward",
+            ),
+            ("edit.text.delete_forward", "", ""),
+            ("edit.history.undo", "edit.history.redo", ""),
         ],
     };
+    let binding_run = |id| Run::Keys(by_id(id).expect("curated operation exists").key(profile));
     let by_run = |run| catalog.iter().find(|e| e.run == run).cloned().map(single);
     let mut rows: Vec<_> = [Run::OpenPalette, Run::Profile]
         .into_iter()
         .filter_map(by_run)
         .collect();
-    for (index, (key, second, desc)) in keys.iter().enumerate() {
+    for (index, (id, other_id, desc)) in keys.iter().enumerate() {
         // Put the file commands immediately after mode/cancel, before movement.
         if index == if profile == Profile::Classic { 1 } else { 2 } {
             let file = if profile == Profile::Classic {
                 [
                     Run::Palette(Id::Open, true),
-                    Run::Keys("Ctrl+s"),
-                    Run::Keys("Ctrl+Shift+s"),
-                    Run::Keys("Ctrl+q"),
+                    binding_run("file.save"),
+                    binding_run("file.save_as"),
+                    binding_run("file.close"),
                     Run::Palette(Id::ForceClose, false),
                 ]
             } else {
@@ -227,20 +245,35 @@ fn quick(profile: Profile, catalog: &[Entry]) -> Vec<Row> {
             };
             rows.extend(file.into_iter().filter_map(by_run));
         }
-        let Some(first) = catalog.iter().find(|e| e.shortcut == *key).cloned() else {
+        let Some(first) = catalog.iter().find(|e| e.run == binding_run(id)).cloned() else {
             continue;
         };
         let mut row = single(first);
         if !desc.is_empty() {
             row.description = (*desc).into();
         }
-        if !second.is_empty() {
-            if let Some(other) = catalog.iter().find(|e| e.shortcut == *second).cloned() {
-                row.label = format!("{key} / {second}");
+        if !other_id.is_empty() {
+            if let Some(other) = catalog
+                .iter()
+                .find(|e| e.run == binding_run(other_id))
+                .cloned()
+            {
+                row.label = format!("{} / {}", row.label, other.shortcut);
+                if desc.is_empty() {
+                    row.description = format!("{} / {}", row.description, other.description);
+                }
                 row.entries.push(other);
             }
-        } else if profile != Profile::Classic && matches!(*key, "h" | "l" | "j" | "k") {
-            row.label = format!("{key} / N{key}");
+        } else if profile != Profile::Classic
+            && matches!(
+                *id,
+                "navigate.character.left"
+                    | "navigate.character.right"
+                    | "navigate.line.down"
+                    | "navigate.line.up"
+            )
+        {
+            row.label = format!("{} / N{}", row.label, row.label);
         }
         rows.push(row);
     }
@@ -282,8 +315,21 @@ impl Help {
             return quick(profile, &catalog);
         }
         let mut entries: Vec<_> = catalog
-            .into_iter()
-            .filter_map(|e| rank(e.description, &self.query).map(|r| (r, e)))
+            .iter()
+            .cloned()
+            .filter_map(|mut e| {
+                let key_rank = menu::shortcut_rank(&e.shortcut, &self.query);
+                let desc = menu::descriptive_match(e.description, e.aliases, e.family, &self.query);
+                let r = if let Some(r) = key_rank {
+                    r
+                } else {
+                    let (r, description, family) = desc?;
+                    e.description = description;
+                    e.family = family;
+                    r + 2
+                };
+                Some((r, e))
+            })
             .collect();
         entries.sort_by(|(ar, a), (br, b)| {
             ar.cmp(br)
@@ -293,7 +339,20 @@ impl Help {
                 .then_with(|| a.group.cmp(b.group))
                 .then_with(|| natural_cmp(&a.shortcut, &b.shortcut))
         });
-        entries.into_iter().map(|(_, e)| single(e)).collect()
+        // On an explicitly typed member of a paired quick-help row, show
+        // that very same pair with the matching action first in the choices.
+        // This keeps both inverse actions discoverable without duplicate rows.
+        let pair = quick(profile, &catalog)
+            .into_iter()
+            .find(|r| r.entries.len() > 1 && r.entries.iter().any(|e| e.shortcut == self.query));
+        let mut rows = Vec::new();
+        if let Some(mut pair) = pair {
+            pair.entries.sort_by_key(|e| e.shortcut != self.query);
+            entries.retain(|(_, e)| !pair.entries.iter().any(|p| p.run == e.run));
+            rows.push(pair);
+        }
+        rows.extend(entries.into_iter().map(|(_, e)| single(e)));
+        rows
     }
     fn choices(&self, profile: Profile) -> Vec<Entry> {
         self.rows(profile)
@@ -505,43 +564,29 @@ impl Help {
             self.top
         }
         .min(rows.len().saturating_sub(cap));
-        let full = self.full || !self.query.is_empty();
-        let width = size.width.saturating_sub(12).max(10);
-        let max_key = rows.iter().map(|r| r.label.len()).max().unwrap_or(1);
-        let key_width = max_key.min((width / 2).max(5));
-        let desc_width = rows
-            .iter()
-            .map(|r| r.description.len())
-            .max()
-            .unwrap_or(1)
-            .min(width.saturating_sub(key_width + 3).max(1));
+        // F1 remains key-first while filtering; entering a searched group
+        // changes the arrangement. The explicitly opened full list already
+        // uses the description-first arrangement.
+        let full = self.full || (!self.query.is_empty() && self.choosing());
+        let columns = menu::Columns::new(
+            size,
+            rows.iter()
+                .map(|r| (r.label.as_str(), r.description.as_str())),
+            full,
+        );
         for (i, row) in rows.iter().enumerate().skip(top).take(cap) {
-            let mark = if selected_row == Some(i) { '>' } else { ' ' };
-            let (left, right, col) = if full {
-                (
-                    fit(&row.description, desc_width),
-                    fit(&row.label, key_width),
-                    desc_width,
-                )
+            let (text, key, description) =
+                columns.row(&row.label, &row.description, selected_row == Some(i));
+            let query = if self.choosing() { "" } else { &self.query };
+            if row
+                .entries
+                .iter()
+                .any(|e| menu::shortcut_rank(&e.shortcut, query).is_some())
+            {
+                out.shortcut_result(text, key, query, selected_row == Some(i));
             } else {
-                (
-                    fit(&row.label, key_width),
-                    fit(&row.description, desc_width),
-                    key_width,
-                )
-            };
-            let text = format!("{mark} {left:<col$}  {right}");
-            let description = if full {
-                2..2 + left.len()
-            } else {
-                text.len() - right.len()..text.len()
-            };
-            out.result(
-                text,
-                description,
-                if self.choosing() { "" } else { &self.query },
-                selected_row == Some(i),
-            );
+                out.result(text, description, query, selected_row == Some(i));
+            }
         }
         out.push(String::new());
         out.push(if self.typed.is_some() && selected_row.is_none() {
@@ -584,9 +629,53 @@ pub(super) fn prefix(prefix: &str, items: Vec<(String, &'static str)>, size: Siz
 mod tests {
     use super::*;
     use crossterm::event::KeyEvent;
+    use edutor::matching::rank;
     fn key(code: KeyCode) -> Event {
         Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
     }
+    #[test]
+    fn actual_shortcuts_precede_description_matches_and_pairs_are_consistent() {
+        let size = Size {
+            width: 120,
+            height: 32,
+        };
+        let mut h = Help::default();
+        for (query, expected) in [("gg", "gg"), ("ge", "ge"), ("g", "gg")] {
+            h.query = query.into();
+            let rows = h.rows(Profile::EduSel);
+            assert_eq!(rows[0].label, expected);
+        }
+        let rows = h.rows(Profile::EduSel);
+        let prefix_count = rows.iter().take_while(|r| r.label.starts_with('g')).count();
+        assert_eq!(prefix_count, 7);
+        assert!(
+            rows[prefix_count..]
+                .iter()
+                .all(|r| !r.label.starts_with('g'))
+        );
+        for (query, run) in [("u", "u"), ("U", "U"), ("x", "x"), ("X", "X")] {
+            h.query = query.into();
+            let rows = h.rows(Profile::EduSel);
+            let quick = quick(Profile::EduSel, &catalog(Profile::EduSel));
+            let original = quick.iter().find(|r| r.label == rows[0].label).unwrap();
+            assert_eq!(rows[0].description, original.description);
+            assert_eq!(rows[0].entries[0].shortcut, run);
+            let painted = h.lines(Profile::EduSel, size);
+            assert!(
+                painted
+                    .spans
+                    .iter()
+                    .any(|s| s.row == 1 && &painted.lines[1][s.range.clone()] == query)
+            );
+            h.event(key(KeyCode::Enter), Profile::EduSel, size);
+            assert!(
+                matches!(h.event(key(KeyCode::Enter), Profile::EduSel, size),
+                    Outcome::Run(Run::Keys(s), None) if s == run)
+            );
+            h.reset_selection();
+        }
+    }
+
     #[test]
     fn semantic_families_keep_match_rank_and_natural_order() {
         let mut h = Help::full();
@@ -621,7 +710,10 @@ mod tests {
             assert_eq!(indexes[3] - indexes[0], 3);
             let ranks: Vec<_> = rows
                 .iter()
-                .map(|r| rank(&r.description, "s").unwrap())
+                .map(|r| {
+                    menu::shortcut_rank(&r.label, "s")
+                        .unwrap_or_else(|| rank(&r.description, "s").unwrap() + 2)
+                })
                 .collect();
             assert!(ranks.windows(2).all(|p| p[0] <= p[1]));
             let prefix: Vec<_> = rows
@@ -634,7 +726,8 @@ mod tests {
             let close = h.rows(profile);
             assert_eq!(close[0].description, "Close file");
             assert_eq!(close[1].description, "Close file (discard changes)");
-            assert_eq!(close[2].description, "Save and close file");
+            assert_eq!(close[2].description, "Close file after saving");
+            assert_eq!(close[3].description, "Close editor after saving all files");
 
             // Exact match always outranks family order.
             h.query = "Save all files and quit editor".into();
@@ -802,7 +895,7 @@ mod tests {
         ));
         let mut h = Help::full();
         h.query = "Ctrl+y".into();
-        assert!(h.rows(Profile::Classic).is_empty());
+        assert_eq!(h.rows(Profile::Classic)[0].description, "Undo / Redo");
         h.query = "first line".into();
         h.event(key(KeyCode::Tab), Profile::Classic, size);
         h.event(

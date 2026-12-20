@@ -4,12 +4,15 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
 
-Version 0.0.18 refines F1 help and searchable :shortcuts with grouped action words,
-contrasting selected rows, and counted shortcut execution. It retains multiple independent
+Version 0.0.19 shares the search/selection layout of Help and the palette,
+prioritizes actual shortcut matches, and improves confirmation mnemonics. It retains multiple independent
 buffers, three profiles with a tested initial subset, extended
 keyboard handling with legacy fallback, and refined built-in Edu Dark colors.
 Existing Unicode editing, progressive opening, Save/Save As and external
 reload are retained. The selection-first profile is now named EduSel.
+The reusable interaction definitions are now separated from terminal UI in
+`src/interaction/`; effective TOML override support remains planned.
+See REQUIREMENTS.md §2.1.1 and ARCHITECTURE.md.
 
 ```bash
 cargo build --release --locked
@@ -18,7 +21,8 @@ cargo build --release --locked
 
 - F4 cycles Classic → EduSel → Vim → Classic without reopening documents.
 - F1 opens quick help. Its final entry or :shortcuts opens the whole list.
-  Type descriptive words to search; matching text is highlighted, and the
+  Type a shortcut or descriptive word to search; actual exact/prefix shortcuts
+  precede description matches. Matching text is highlighted, and the
   selected row uses a brighter grey-magenta foreground in both columns.
   Match highlights are visible only during search. Related actions share a
   leading description word; Save and Insert variants keep their logical order
