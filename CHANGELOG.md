@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.17
+
+- Logical Save and Insert family order within the existing exact/prefix/substring ranks; ordinary descriptions retain natural ordering.
+- Muted violet selected descriptions and markers; distinct live match highlights in help, palette and path/argument completion.
+- Shorter, beginner-oriented and profile-accurate help descriptions, including counted motion examples.
+- Shared styling metadata, Unicode match ranges and terminal RGB regression tests.
+
 ## 0.0.16
 
 - Compact ordered F1 help and description-first searchable :shortcuts in all profiles.

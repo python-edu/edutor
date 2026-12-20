@@ -210,3 +210,6 @@ With a second executable argument the same benchmark compares releases.
 The fixture has 120 sample files plus two matching targets; 24 insertion/
 deletion observations measure PTY input to receipt of the correct visible
 results, including the absence of stale matches. No GUI paint time is measured.
+
+The terminal suite also verifies semantic family ordering and real RGB spans
+in all profiles, including selection, typing/backspace and path completion.

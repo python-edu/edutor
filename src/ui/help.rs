@@ -3,6 +3,7 @@
 use super::{
     input::{self, Profile},
     layout::{Size, fit},
+    menu::{self, Family},
     palette::{self, Id},
     terminal::overlay_capacity,
 };
@@ -24,6 +25,7 @@ pub(super) struct Entry {
     group: &'static str,
     shortcut: String,
     run: Run,
+    family: Family,
 }
 fn compact(key: &str) -> String {
     if key.split_whitespace().all(|s| s.chars().count() == 1) {
@@ -39,7 +41,12 @@ impl Entry {
             group: "",
             shortcut: compact(key),
             run,
+            family: None,
         }
+    }
+    pub fn with_family(mut self, family: Family) -> Self {
+        self.family = family;
+        self
     }
     pub fn with_group(mut self, group: &'static str) -> Self {
         self.group = group;
@@ -55,8 +62,12 @@ fn catalog(profile: Profile) -> Vec<Entry> {
         ":"
     };
     entries.extend([
-        Entry::new("Command palette", palette_key, Run::OpenPalette),
-        Entry::new("Switch profile", "F4", Run::Profile),
+        Entry::new(
+            "Open command palette (type commands)",
+            palette_key,
+            Run::OpenPalette,
+        ),
+        Entry::new("Switch profile: Classic, EduSel, Vim", "F4", Run::Profile),
     ]);
     // Do not duplicate operations already available as direct bindings.
     let mut commands = vec![
@@ -114,11 +125,10 @@ fn catalog(profile: Profile) -> Vec<Entry> {
                 ""
             }
         );
-        entries.push(Entry::new(
-            palette::description(id, args),
-            &key,
-            Run::Palette(id, args),
-        ));
+        entries.push(
+            Entry::new(palette::description(id, args), &key, Run::Palette(id, args))
+                .with_family(palette::family(id, args)),
+        );
     }
     entries
 }
@@ -140,41 +150,41 @@ fn single(entry: Entry) -> Row {
 fn quick(profile: Profile, catalog: &[Entry]) -> Vec<Row> {
     let keys: &[(&str, &str, &str)] = match profile {
         Profile::EduSel => &[
-            ("i", "", "Enter Insert mode"),
-            ("Esc", "", "Cancel selection / return to Normal"),
-            ("h", "", "Move left"),
-            ("l", "", "Move right"),
-            ("j", "", "Move down"),
-            ("k", "", "Move up"),
-            ("gg", "", "Go to document start"),
-            ("ge", "", "Go to document end"),
+            ("i", "", "Enter Insert mode to type text"),
+            ("Esc", "", ""),
+            ("h", "", ""),
+            ("l", "", ""),
+            ("j", "", ""),
+            ("k", "", ""),
+            ("gg", "", ""),
+            ("ge", "", ""),
             ("x", "X", "Select lines forward / backward"),
-            ("d", "", "Delete character / selection"),
+            ("d", "", ""),
             ("u", "U", "Undo / Redo"),
         ],
         Profile::Vim => &[
-            ("i", "", "Enter Insert mode"),
-            ("Esc", "", "Cancel selection / return to Normal"),
-            ("h", "", "Move left"),
-            ("l", "", "Move right"),
-            ("j", "", "Move down"),
-            ("k", "", "Move up"),
-            ("gg", "", "Go to document start"),
-            ("G", "", "Go to document end"),
+            ("i", "", "Enter Insert mode to type text"),
+            ("Esc", "", ""),
+            ("h", "", ""),
+            ("l", "", ""),
+            ("j", "", ""),
+            ("k", "", ""),
+            ("gg", "", ""),
+            ("G", "", ""),
             ("x", "X", "Delete character forward / backward"),
-            ("dd", "", "Delete line"),
+            ("dd", "", ""),
             ("u", "Ctrl+r", "Undo / Redo"),
         ],
         Profile::Classic => &[
-            ("Esc", "", "Cancel selection"),
-            ("Left", "", "Move left"),
-            ("Right", "", "Move right"),
-            ("Down", "", "Move down"),
-            ("Up", "", "Move up"),
-            ("Ctrl+Up", "", "Go to document start"),
-            ("Ctrl+Down", "", "Go to document end"),
+            ("Esc", "", ""),
+            ("Left", "", "Move left one character"),
+            ("Right", "", "Move right one character"),
+            ("Down", "", "Move down one line"),
+            ("Up", "", "Move up one line"),
+            ("Ctrl+Up", "", ""),
+            ("Ctrl+Down", "", ""),
             ("Shift+Down", "Shift+Up", "Select lines forward / backward"),
-            ("Delete", "", "Delete character / selection"),
+            ("Delete", "", ""),
             ("Ctrl+z", "Ctrl+y", "Undo / Redo"),
         ],
     };
@@ -209,7 +219,9 @@ fn quick(profile: Profile, catalog: &[Entry]) -> Vec<Row> {
             continue;
         };
         let mut row = single(first);
-        row.description = (*desc).into();
+        if !desc.is_empty() {
+            row.description = (*desc).into();
+        }
         if !second.is_empty() {
             if let Some(other) = catalog.iter().find(|e| e.shortcut == *second).cloned() {
                 row.label = format!("{key} / {second}");
@@ -263,7 +275,9 @@ impl Help {
             .collect();
         entries.sort_by(|(ar, a), (br, b)| {
             ar.cmp(br)
-                .then_with(|| natural_cmp(a.description, b.description))
+                .then_with(|| {
+                    menu::description_cmp(a.description, a.family, b.description, b.family)
+                })
                 .then_with(|| a.group.cmp(b.group))
                 .then_with(|| natural_cmp(&a.shortcut, &b.shortcut))
         });
@@ -393,7 +407,7 @@ impl Help {
             }
         )
     }
-    pub fn lines(&self, profile: Profile, size: Size) -> Vec<String> {
+    pub fn lines(&self, profile: Profile, size: Size) -> menu::Rows {
         let rows = self.rows(profile);
         let choices: Vec<_> = rows
             .iter()
@@ -414,7 +428,8 @@ impl Help {
         } else {
             &self.query
         };
-        let mut out = vec![format!("{}{value}", self.label(profile))];
+        let mut out = menu::Rows::default();
+        out.push(format!("{}{value}", self.label(profile)));
         let cap = capacity(size);
         let top = if let Some(index) = selected_row {
             self.top.min(index).max(index.saturating_sub(cap - 1))
@@ -447,7 +462,19 @@ impl Help {
                     key_width,
                 )
             };
-            out.push(format!("{mark} {left:<col$}  {right}"));
+            let text = format!("{mark} {left:<col$}  {right}");
+            let description = if full {
+                2..2 + left.len()
+            } else {
+                text.len() - right.len()..text.len()
+            };
+            out.result(
+                text,
+                description,
+                &self.query,
+                selected_row == Some(i),
+                true,
+            );
         }
         out.push(if self.typed.is_some() && selected.is_none() {
             "No matching shortcut  Tab: choose  Backspace: edit/search  Esc: close".into()
@@ -493,6 +520,102 @@ mod tests {
         Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
     }
     #[test]
+    fn semantic_families_keep_match_rank_and_natural_order() {
+        let mut h = Help::full();
+        let labels = |h: &Help, profile| {
+            h.rows(profile)
+                .into_iter()
+                .map(|r| r.label)
+                .collect::<Vec<_>>()
+        };
+        for profile in [Profile::EduSel, Profile::Vim, Profile::Classic] {
+            h.query = "sa".into();
+            let expected = if profile == Profile::Classic {
+                ["Ctrl+s", "Ctrl+Shift+s", "Ctrl+: wq", "Ctrl+: wqa"]
+            } else {
+                [":w", ":w filename", ":wq", ":wqa"]
+            };
+            assert_eq!(labels(&h, profile), expected);
+            h.query = "s".into();
+            let rows = h.rows(profile);
+            let expected: Vec<_> = rows
+                .iter()
+                .filter(|r| r.description.starts_with("Save"))
+                .map(|r| r.label.as_str())
+                .collect();
+            assert_eq!(expected.len(), 4);
+            let indexes: Vec<_> = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.description.starts_with("Save"))
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(indexes[3] - indexes[0], 3);
+            // Exact match always outranks family order.
+            h.query = "Save all files and quit editor".into();
+            assert_eq!(labels(&h, profile).len(), 1);
+            h.query = "q".into();
+            let rows = h.rows(profile);
+            assert_eq!(
+                rows.iter()
+                    .map(|r| r.description.as_str())
+                    .filter(|d| d.contains("quit") || d.starts_with("Quit"))
+                    .collect::<Vec<_>>(),
+                [
+                    "Quit editor",
+                    "Discard all changes and quit editor",
+                    "Save all files and quit editor"
+                ]
+            );
+        }
+        h.query = "insert".into();
+        for profile in [Profile::EduSel, Profile::Vim] {
+            assert_eq!(labels(&h, profile), ["a", "A", "i", "I"]);
+        }
+        h.query = "insert at".into();
+        assert_eq!(labels(&h, Profile::EduSel), ["A", "I"]);
+    }
+    #[test]
+    fn retained_query_and_selection_have_independent_style_spans() {
+        use super::menu::Role;
+        let size = Size {
+            width: 120,
+            height: 32,
+        };
+        let mut h = Help {
+            query: "sa".into(),
+            ..Help::default()
+        };
+        h.choose(Profile::EduSel, false);
+        let rows = h.lines(Profile::EduSel, size);
+        assert!(rows.lines[0].contains("Shortcut: :w"));
+        let spans = |role| {
+            rows.spans
+                .iter()
+                .filter(move |s| s.role == role)
+                .map(|s| (s.row, &rows.lines[s.row][s.range.clone()]))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(spans(Role::Selected), [(1, ">"), (1, "Save file")]);
+        assert_eq!(
+            spans(Role::Match),
+            [(1, "Sa"), (2, "Sa"), (3, "Sa"), (4, "Sa")]
+        );
+        h.choose(Profile::EduSel, false);
+        let rows = h.lines(Profile::EduSel, size);
+        assert!(rows.lines[0].contains("Shortcut: :w filename"));
+        assert!(
+            rows.spans
+                .iter()
+                .any(|s| s.row == 2 && s.role == Role::Selected)
+        );
+        assert!(
+            rows.spans
+                .iter()
+                .any(|s| s.row == 1 && s.role == Role::Match)
+        );
+    }
+    #[test]
     fn search_then_type_shortcut_and_run() {
         let size = Size {
             width: 120,
@@ -516,7 +639,7 @@ mod tests {
         let mut h = Help::full();
         h.query = "Ctrl+y".into();
         assert!(h.rows(Profile::Classic).is_empty());
-        h.query = "document start".into();
+        h.query = "first line".into();
         h.event(key(KeyCode::Tab), Profile::Classic, size);
         h.event(
             Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::CONTROL)),

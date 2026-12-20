@@ -1262,3 +1262,22 @@ the event loop uses the existing 5 ms active timeout instead of 100 ms idle
 polling. Enter on a directory clears the original sibling cycle and loads
 its contents; contextual footer text distinguishes entering a directory from
 saving/opening a file. Automatic prefix hints keep their own unchanged delay.
+
+## Search result presentation and family order (0.0.17)
+
+The existing matcher still determines exact/prefix/substring rank. Help and
+palette share the description comparator in ui/menu.rs: an optional family
+name and ordinal are a deterministic secondary key, not a match score.
+Save metadata is defined by the typed palette operation and reused for the
+Classic direct bindings; Insert metadata is defined by the shared operation.
+Unrelated entries retain natural description order. This prevents a key-length
+sort from mixing unrelated commands. Quick help reuses catalog descriptions
+except intentionally simplified mode/paired rows.
+
+The matcher also returns original byte ranges of matching graphemes, including
+case expansions. The menu view supplies explicit searched-column spans and
+selected spans, separate from plain text. The terminal adapter applies semantic
+theme foregrounds, gives the match color precedence over selection color,
+and coalesces adjacent same-color graphemes. The query remains intact during
+completion. The mechanism is shared by help, command palette, path and enum
+arguments without embedding escape codes in content or adding dependencies.

@@ -1,6 +1,11 @@
 //! One palette state machine and command catalog. Command text is distinct
 //! from arguments; completion never implicitly executes a search match.
-use super::{layout::Size, paths, terminal::overlay_capacity};
+use super::{
+    layout::Size,
+    menu::{self, Family},
+    paths,
+    terminal::overlay_capacity,
+};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use edutor::matching::{natural_cmp, rank};
 use std::path::PathBuf;
@@ -92,7 +97,7 @@ impl Entry {
 }
 #[rustfmt::skip]
 const ENTRIES: &[Entry] = &[
-    command(Save, "w", "w", Arg::Path { required: false }, "Save file", &[]).with_argument_usage("w <path>", "Save As (new file name)"),
+    command(Save, "w", "w", Arg::Path { required: false }, "Save file", &[]).with_argument_usage("w <path>", "Save As (type new filename)"),
     command(SaveClose, "wq", "wq", Arg::None, "Save and close file", &[]),
     command(SaveQuit, "wqa", "wqa", Arg::None, "Save all files and quit editor", &[]),
     command(Goto, "goto", "goto <N>", Arg::Line, "Go to line number", &[]),
@@ -108,8 +113,8 @@ const ENTRIES: &[Entry] = &[
     command(Profile, "profile", "profile <name>", Arg::Choice { values: &["classic", "edusel", "vim"], required: true }, "Switch Classic, EduSel or Vim", &[]),
     command(SelectLines, "select-lines", "select-lines [N]", Arg::Count, "Select N whole lines", &[]),
     command(DeleteLines, "delete-lines", "delete-lines [N]", Arg::Count, "Delete N whole lines", &[]),
-    command(Up, "move-up", "move-up <N>", Arg::Count, "Move up N lines to line start", &[]),
-    command(Down, "move-down", "move-down <N>", Arg::Count, "Move down N lines to line start", &[]),
+    command(Up, "move-up", "move-up <N>", Arg::Count, "Move up by N lines to line start (e.g. 5)", &[]),
+    command(Down, "move-down", "move-down <N>", Arg::Count, "Move down by N lines to line start (e.g. 5)", &[]),
     command(Keys, "keys", "keys", Arg::None, "Inspect terminal key events", &[]),
     command(Shortcuts, "shortcuts", "shortcuts", Arg::None, "Show all shortcuts", &[]),
     command(Hints, "hints", "hints [on/off]", Arg::Choice { values: &["on", "off"], required: false }, "Toggle prefix hints", &[]),
@@ -134,6 +139,15 @@ pub(super) fn description(id: Id, arguments: bool) -> &'static str {
         e.argument_usage.map_or(e.description, |(_, desc)| desc)
     } else {
         e.description
+    }
+}
+/// Shared semantic order for save invocations and their direct bindings.
+pub(super) fn family(id: Id, arguments: bool) -> Family {
+    match id {
+        Save => Some(("Save", u8::from(arguments))),
+        SaveClose => Some(("Save", 2)),
+        SaveQuit => Some(("Save", 3)),
+        _ => None,
     }
 }
 pub(super) fn name(id: Id) -> &'static str {
@@ -174,7 +188,20 @@ fn matches(query: &str) -> Vec<Suggestion> {
             Some((r, s))
         })
         .collect();
-    results.sort_by(|(ar, a), (br, b)| ar.cmp(br).then_with(|| natural_cmp(a.syntax, b.syntax)));
+    results.sort_by(|(ar, a), (br, b)| {
+        ar.cmp(br).then_with(|| {
+            if command_prefix {
+                natural_cmp(a.syntax, b.syntax)
+            } else {
+                menu::description_cmp(
+                    a.description,
+                    family(a.entry.id, a.argument_variant),
+                    b.description,
+                    family(b.entry.id, b.argument_variant),
+                )
+            }
+        })
+    });
     results.into_iter().map(|(_, s)| s).collect()
 }
 
@@ -483,8 +510,9 @@ impl Palette {
     pub fn accent(&self) -> Option<std::ops::Range<usize>> {
         self.command.map(|id| 8..8 + entry(id).name.len())
     }
-    pub fn lines(&self, size: Size) -> Vec<String> {
-        let mut rows = vec![format!("{}{}", self.label(), self.input)];
+    pub fn lines(&self, size: Size) -> menu::Rows {
+        let mut rows = menu::Rows::default();
+        rows.push(format!("{}{}", self.label(), self.input));
         let notice = self.listing.as_ref().map_or("", paths::Listing::notice);
         let capacity = overlay_capacity(size)
             .saturating_sub(
@@ -498,7 +526,22 @@ impl Palette {
             let start = selected
                 .saturating_sub(capacity - 1)
                 .min(values.len().saturating_sub(capacity));
-            rows.extend(values.into_iter().skip(start).take(capacity));
+            for (i, value) in values.into_iter().enumerate().skip(start).take(capacity) {
+                let (offset, fragment) = if self.listing.is_some() {
+                    let (prefix, fragment) = paths::split(query);
+                    (prefix.len(), fragment)
+                } else {
+                    (0, query)
+                };
+                let len = value.len();
+                rows.result(
+                    value,
+                    offset.min(len)..len,
+                    fragment,
+                    self.cycle.is_some() && i == selected,
+                    false,
+                );
+            }
             if !notice.is_empty() {
                 rows.push(notice.into());
             }
@@ -516,13 +559,26 @@ impl Palette {
             let start = selected
                 .saturating_sub(capacity - 1)
                 .min(entries.len().saturating_sub(capacity));
-            rows.extend(
-                entries
-                    .into_iter()
-                    .skip(start)
-                    .take(capacity)
-                    .map(|s| format!("{:<column$}  {}", s.syntax, s.description)),
-            );
+            let command_query = ENTRIES
+                .iter()
+                .any(|e| e.name.eq_ignore_ascii_case(query.trim()));
+            for (i, s) in entries.into_iter().enumerate().skip(start).take(capacity) {
+                let text = format!("{:<column$}  {}", s.syntax, s.description);
+                let search = if command_query {
+                    0..s.syntax.len()
+                } else {
+                    column + 2..text.len()
+                };
+                // Exact command-token search highlights syntax. Description
+                // searches always highlight the matched description.
+                rows.result(
+                    text,
+                    search,
+                    query.trim(),
+                    self.cycle.is_some() && i == selected,
+                    false,
+                );
+            }
         }
         if !self.error.is_empty() {
             rows.push(self.error.clone());
@@ -647,16 +703,16 @@ mod tests {
         };
         let mut p = Palette::default();
         p.type_char('w');
-        let rows = p.lines(size).join("\n");
+        let rows = p.lines(size).lines.join("\n");
         assert!(rows.contains("Save file") && rows.contains("Save all files"));
         assert!(!rows.contains("Open file"));
         p.type_char('z');
-        assert!(!p.lines(size).join("\n").contains("Save file"));
+        assert!(!p.lines(size).lines.join("\n").contains("Save file"));
         p.event(Event::Key(crossterm::event::KeyEvent::new(
             KeyCode::Backspace,
             KeyModifiers::NONE,
         )));
-        assert!(p.lines(size).join("\n").contains("Save file"));
+        assert!(p.lines(size).lines.join("\n").contains("Save file"));
     }
     #[test]
     fn command_and_choice_cycles_wrap() {

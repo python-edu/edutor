@@ -7,6 +7,7 @@ mod theme;
 pub(crate) use editor::run;
 mod input;
 mod layout;
+mod menu;
 mod opening;
 mod palette;
 mod paths;
@@ -422,10 +423,14 @@ impl Buffer {
         previous.overlay_accent = None;
         previous.overlay_caret = None;
         previous.overlay_mnemonics = false;
+        previous.overlay_spans.clear();
         previous.overlay = match &self.prompt {
             Some(Prompt::Help(help)) => {
                 previous.overlay_input = Some((0, help.label(input.profile).len()));
-                Some(help.lines(input.profile, self.size))
+                Some(
+                    help.lines(input.profile, self.size)
+                        .into_lines(&mut previous.overlay_spans),
+                )
             }
             Some(Prompt::Quit) => {
                 previous.overlay_mnemonics = true;
@@ -442,7 +447,11 @@ impl Buffer {
                 previous.overlay_input = Some((0, palette.label().len()));
                 previous.overlay_accent = palette.accent();
                 previous.overlay_caret = Some(palette.caret());
-                Some(palette.lines(self.size))
+                Some(
+                    palette
+                        .lines(self.size)
+                        .into_lines(&mut previous.overlay_spans),
+                )
             }
             Some(Prompt::ConfirmOverwrite(stamp)) => Some(vec![
                 "Replace existing file?".into(),

@@ -3,6 +3,7 @@
 use super::{
     input::Mode,
     layout::{Row, Size, fit},
+    menu::{Role, Span},
 };
 use crossterm::{
     cursor::{Hide, MoveTo, SetCursorStyle, Show},
@@ -34,6 +35,7 @@ pub(crate) struct Screen {
     pub overlay_accent: Option<std::ops::Range<usize>>,
     pub overlay_caret: Option<usize>,
     pub overlay_mnemonics: bool,
+    pub overlay_spans: Vec<Span>,
     pub suppress_cursor: bool,
 }
 
@@ -345,7 +347,47 @@ impl Terminal {
                     }
                     queue!(out, Print(" ".repeat(rest)))?;
                 } else {
-                    queue!(out, Print(visible), Print(" ".repeat(rest)))?;
+                    let spans: Vec<_> = screen
+                        .overlay_spans
+                        .iter()
+                        .filter(|span| span.row == i)
+                        .collect();
+                    if spans.is_empty() {
+                        queue!(out, Print(visible))?;
+                    } else {
+                        // Each non-overlapping run is emitted once. Match
+                        // foreground has priority over the selected row color.
+                        let mut start = 0;
+                        let mut color = WIDGET_TEXT;
+                        for (index, grapheme) in visible.grapheme_indices(true) {
+                            let end = index + grapheme.len();
+                            let contains = |role| {
+                                spans.iter().any(|span| {
+                                    span.role == role
+                                        && span.range.start < end
+                                        && index < span.range.end
+                                })
+                            };
+                            let next = if contains(Role::Match) {
+                                MENU_MATCH
+                            } else if contains(Role::Selected) {
+                                MENU_SELECTED
+                            } else {
+                                WIDGET_TEXT
+                            };
+                            if next != color {
+                                queue!(
+                                    out,
+                                    SetForegroundColor(color),
+                                    Print(&visible[start..index])
+                                )?;
+                                start = index;
+                                color = next;
+                            }
+                        }
+                        queue!(out, SetForegroundColor(color), Print(&visible[start..]))?;
+                    }
+                    queue!(out, Print(" ".repeat(rest)))?;
                 }
                 if border {
                     queue!(out, SetForegroundColor(BORDER), Print("│"))?;

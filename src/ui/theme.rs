@@ -29,3 +29,8 @@ pub(super) const VISUAL_MODE: Color = rgb(0xD2BAD9);
 
 pub(super) const COMMENT: Color = rgb(0x848D88);
 pub(super) const COMMAND: Color = rgb(0xA2C9E0);
+
+// Muted filename-family violet, lightened for readable selected descriptions.
+pub(super) const MENU_SELECTED: Color = rgb(0xC0A2C0);
+// Matching text stays distinct even within a selected description.
+pub(super) const MENU_MATCH: Color = rgb(0xC6C8A8);

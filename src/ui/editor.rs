@@ -331,7 +331,7 @@ impl Editor {
             );
             screen.overlay = Some(rows);
         } else if let Some(query) = &self.palette {
-            screen.overlay = Some(query.lines(self.size));
+            screen.overlay = Some(query.lines(self.size).into_lines(&mut screen.overlay_spans));
             screen.overlay_input = Some((0, query.label().len()));
             screen.overlay_accent = query.accent();
             screen.overlay_caret = Some(query.caret());

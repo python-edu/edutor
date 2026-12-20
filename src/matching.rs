@@ -15,6 +15,38 @@ pub fn rank(value: &str, query: &str) -> Option<u8> {
     }
 }
 
+/// Byte ranges of the original graphemes matching the same contiguous,
+/// case-insensitive query as rank. Lowercase expansion must not split a glyph.
+pub fn ranges(value: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    use unicode_segmentation::UnicodeSegmentation;
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let lower = value.to_lowercase();
+    let query = query.to_lowercase();
+    let hits: Vec<_> = lower
+        .match_indices(&query)
+        .map(|(start, hit)| start..start + hit.len())
+        .collect();
+    if hits.is_empty() {
+        return Vec::new();
+    }
+    let mut result: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut offset = 0;
+    for (start, grapheme) in value.grapheme_indices(true) {
+        let end = offset + grapheme.to_lowercase().len();
+        if hits.iter().any(|hit| hit.start < end && offset < hit.end) {
+            if let Some(last) = result.last_mut().filter(|last| last.end == start) {
+                last.end = start + grapheme.len();
+            } else {
+                result.push(start..start + grapheme.len());
+            }
+        }
+        offset = end;
+    }
+    result
+}
+
 /// Compare complete digit runs without integer conversion or overflow.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let a = a.to_lowercase();
@@ -47,6 +79,14 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn original_match_ranges() {
+        assert_eq!(ranges("Save and SAVE", "sa"), vec![0..2, 9..11]);
+        assert_eq!(ranges("İx", "i"), vec![0..2]);
+        assert_eq!(ranges("e\u{301} x", "e"), vec![0..3]);
+        assert!(ranges("a-b", "ab").is_empty());
+        assert!(ranges("abc", "").is_empty());
+    }
     #[test]
     fn contiguous_rank_and_numeric_order() {
         assert_eq!(rank("Abc", "abc"), Some(0));

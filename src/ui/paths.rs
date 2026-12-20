@@ -34,7 +34,7 @@ pub(super) fn expand(value: &str) -> PathBuf {
     PathBuf::from(value)
 }
 
-fn split(value: &str) -> (&str, &str) {
+pub(super) fn split(value: &str) -> (&str, &str) {
     if value == "~" {
         return ("~/", "");
     }

@@ -585,7 +585,7 @@ def keyboard_and_presentation(binary, directory):
         # Actual menu order is by the shortcut, independent of descriptions.
         visible = ESCAPE.sub(b"", terminal.output)
         positions = [visible.rfind(name) for name in (
-            b"Go to document end", b"Go to document start", b"Select to line start", b"Select to line end",
+            b"Go to last line", b"Go to first line", b"Select to line start", b"Select to line end",
             b"Next buffer", b"Previous buffer", b"Select to first nonblank character")]
         assert all(p >= 0 for p in positions) and positions == sorted(positions), positions
         terminal.action(b"\x1b", b"EduSel    NORMAL")
@@ -1056,7 +1056,7 @@ def palette_and_counted_arrows(binary, directory):
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
         terminal.action(b"\x1bOP", b"EduSel | Help")
         visible = ESCAPE.sub(b"", terminal.output)
-        assert 0 <= visible.find(b"Command palette") < visible.find(b"Switch profile")
+        assert 0 <= visible.find(b"Open command palette") < visible.find(b"Switch profile")
         assert b":delete-lines" not in visible and b":keys" not in visible
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
         terminal.action(b":", b"Command: ")
@@ -1252,7 +1252,7 @@ def searchable_shortcuts(binary, directory):
         t.action(b"\r", Cursor(6, 1, 3))
         t.action(b"\x1b[27u", Cursor(6, 1, 3))
         t.action(b"\x1bOP", b"Classic | Help")
-        t.action(b"document start", b"Ctrl+Up")
+        t.action(b"first line", b"Ctrl+Up")
         t.action(b"\t", b"Shortcut:")
         t.action(b"\x1b[1;5A", b"Shortcut: Ctrl+Up")
         t.action(b"\r", Cursor(1, 1, 3))
@@ -1260,10 +1260,10 @@ def searchable_shortcuts(binary, directory):
         t.action(b"gl\x1b[27u", Cursor(16, 1, 3))
         t.action(b"\x1bOP", (b"EduSel | Help", b"Show all shortcuts"))
         frame = ESCAPE.sub(b"", t.output)
-        ordered = [b"Command palette", b"Switch profile", b"Enter Insert mode",
+        ordered = [b"Open command palette (type commands)", b"Switch profile: Classic, EduSel, Vim", b"Enter Insert mode to type text",
                    b"Cancel selection", b"Open file", b"Save file", b"Save As",
                    b"Close file", b"Discard changes", b"h / Nh", b"l / Nl",
-                   b"j / Nj", b"k / Nk", b"Go to document start", b"Go to document end",
+                   b"j / Nj", b"k / Nk", b"Go to first line", b"Go to last line",
                    b"x / X", b"Delete character / selection", b"u / U", b"Show all shortcuts"]
         positions = [frame.index(item) for item in ordered]
         assert positions == sorted(positions), frame
@@ -1325,6 +1325,74 @@ def searchable_shortcuts(binary, directory):
     print("searchable_shortcuts: quick order and paired rows, all profiles, both entry points, description-only matching, typed shortcut dispatch, cyclic selection, nested directory traversal, exact persisted bytes OK")
 
 
+def styled_help_results(binary, directory):
+    first = directory / "styled.md"
+    second = directory / "styled.py"
+    first.write_text("alpha beta gamma\n")
+    second.write_text("print(1)\n")
+    t = Terminal(binary, [first, second], (36, 124), cwd=directory)
+    selected = b"\x1b[38;2;192;162;192m"
+    matched = b"\x1b[38;2;198;200;168m"
+
+    def frame():
+        t.drain()
+        return bytes(t.output).rsplit(b"\x1b[?25l", 1)[-1]
+
+    def ordered(raw, items):
+        text = ESCAPE.sub(b"", raw)
+        positions = [text.index(item) for item in items]
+        assert positions == sorted(positions), text
+
+    try:
+        t.expect(b"Classic")
+        for profile in (b"Classic", b"EduSel", b"Vim"):
+            t.action(b"\x1bOPsa", (profile + b" | Help", b"Search: sa", b"Save file"))
+            raw = frame()
+            ordered(raw, [b"Save file", b"Save As (type new filename)",
+                          b"Save and close file", b"Save all files and quit editor"])
+            assert raw.count(matched + b"Sa") == 4, raw[-1800:]
+            t.action(b"\t", b"Shortcut:")
+            raw = frame()
+            assert selected + b">" in raw and selected + b"ve file" in raw, raw[-1800:]
+            assert raw.count(matched + b"Sa") == 4
+            t.action(b"\t", b"Shortcut:")
+            raw = frame()
+            assert selected + b"ve As (type new filename)" in raw, raw[-1800:]
+            t.action(b"\x1b[27u", b"F1 Help")
+            t.action(b"\x1bOPq", b"Search: q")
+            ordered(frame(), [b"Quit editor", b"Discard all changes and quit editor",
+                              b"Save all files and quit editor"])
+            t.action(b"\x1b[27u", b"F1 Help")
+            if profile != b"Classic":
+                t.action(b"\x1bOPinsert", b"Search: insert")
+                ordered(frame(), [b"Insert after cursor/selection", b"Insert at line end",
+                                  b"Insert before cursor/selection", b"Insert at first nonblank"])
+                t.action(b"\x1b[27u", b"F1 Help")
+            t.action(b"\x1bOS", b"F1 Help")
+        # Same styling and search ranking in the command palette and arguments.
+        t.action(b"\x1bORsa", (b"Command: sa", b"Save file"))
+        raw = frame()
+        assert raw.count(matched + b"Sa") == 4
+        t.action(b"\x7f", b"Command: s")
+        raw = frame()
+        assert matched + b"S" in raw and matched + b"Sa" not in raw
+        t.action(b"\x1b[27u", b"Classic")
+        t.action(b"\x1bORw styled", (b"styled.md", b"styled.py"))
+        raw = frame()
+        assert raw.count(matched + b"styled") == 2, raw[-1800:]
+        t.action(b"\t", b"Command w: styled.md")
+        assert selected + b".md" in frame()
+        t.action(b"\x1b[27u", b"Classic")
+        t.send(QUIT_ALL)
+        t.close()
+        assert first.read_text() == "alpha beta gamma\n"
+        assert second.read_text() == "print(1)\n"
+    except BaseException:
+        t.dispose()
+        raise
+    print("styled_help_results: all profiles, semantic save/insert order, unchanged quit ranking, exact RGB selection and live match spans, palette/path, no text mutation OK")
+
+
 def key_diagnostic(binary, directory):
     path = directory / "diagnostic.txt"
     original = b"unchanged\n"
@@ -1373,6 +1441,7 @@ def main():
         palette_and_counted_arrows(binary, directory)
         palette_arguments_and_status(binary, directory)
         searchable_shortcuts(binary, directory)
+        styled_help_results(binary, directory)
         key_diagnostic(binary, directory)
         new_file(binary, directory)
         external_changes(binary, directory)

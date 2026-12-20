@@ -615,3 +615,28 @@ large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_du
   configuration and unimplemented editing functions remain pending.
   Physical Kitty keyboard/paint and native Windows/macOS runtime
   validation remain open. No new text-editing operations in this checkpoint.
+
+## Version 0.0.17 verification
+
+- Linux x86_64, Rust 1.100.1: formatting, all-target check, strict Clippy,
+  73 library + 20 UI + 3 CLI tests (96 total), release build passed.
+- F1 and :shortcuts share logical Save (w, w filename, wq, wqa) and
+  Insert (a, A, i, I) family ordering within the existing match rank in
+  every applicable profile. Ordinary Quit ordering is unchanged; broad
+  and exact searches are tested. Descriptions explain file naming,
+  mode changes, command entry and counted motion with examples.
+- Selected description and marker use #C0A2C0; actual matching text uses
+  #C6C8A8, including when a result is selected. Shared menu metadata
+  styles the searched column, not unrelated shortcut text. Tests verify
+  the original grapheme ranges, actual terminal RGB runs, live query
+  updates, cyclic selection and path completion.
+- Extracted Linux package passed the complete ordinary terminal regression
+  suite, actual Git and IPython callers, and the 30,000,000-row (2.37 GB)
+  progressive opening, 1,000-scroll burst, early edits/history/save and
+  exact persisted content regressions. First useful screen 13.859 ms,
+  burst 10.407 ms. The same 24-observation local popup filtering
+  benchmark had median 2.2 ms, max 2.4 ms. See
+  examples/terminal_results_017.txt. These are PTY timings, not GUI paint.
+- No new text-editing commands or bindings. Physical Kitty rendering and
+  hardware, Windows/macOS runtime, mouse row selection, recursive picker
+  and persistent keymap configuration remain pending.

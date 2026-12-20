@@ -259,7 +259,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Go to document start",
+        "Go to first line",
         "Ctrl+Up",
         "g g",
         "g g",
@@ -267,7 +267,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Go to document end",
+        "Go to last line",
         "Ctrl+Down",
         "g e",
         "G",
@@ -431,16 +431,23 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Edit / Text",
-        "Insert before",
+        "Insert before cursor/selection (type text)",
         "",
         "i",
         "i",
         Op::InsertBefore
     ),
-    bind!("Edit / Text", "Insert after", "", "a", "a", Op::InsertAfter),
     bind!(
         "Edit / Text",
-        "Insert at line start",
+        "Insert after cursor/selection (type text)",
+        "",
+        "a",
+        "a",
+        Op::InsertAfter
+    ),
+    bind!(
+        "Edit / Text",
+        "Insert at first nonblank character",
         "",
         "I",
         "I",
@@ -1272,7 +1279,7 @@ pub(super) fn help(profile: Profile) -> Vec<super::help::Entry> {
         let desc = match b.op {
             Op::Count => "Set count N: Ctrl+digits or Ctrl+u then digits",
             Op::Save => "Save file",
-            Op::SaveAs => "Save As (new file name)",
+            Op::SaveAs => "Save As (type new filename)",
             Op::New => "Open new file",
             Op::Close => "Close file",
             Op::GoToLine => "Go to absolute line N (or count then Ctrl+g)",
@@ -1288,13 +1295,40 @@ pub(super) fn help(profile: Profile) -> Vec<super::help::Entry> {
             Op::Move(Word { direction: B, .. }) if profile == Profile::Classic => {
                 "Select backward to word start (count then Left)"
             }
-            Op::Move(DocumentStart) => "Go to document start",
-            Op::Move(DocumentEnd) => "Go to document end",
+            Op::Move(DocumentStart) => "Go to first line",
+            Op::Move(DocumentEnd) => "Go to last line",
+            Op::Move(Character(B)) if profile != Profile::Classic => {
+                "Move left 1 or N characters (e.g. 5h)"
+            }
+            Op::Move(Character(Fw)) if profile != Profile::Classic => {
+                "Move right 1 or N characters (e.g. 5l)"
+            }
+            Op::Move(Line(B)) if profile == Profile::EduSel => {
+                "Move up 1 line / N lines to line start (e.g. 5k)"
+            }
+            Op::Move(Line(B)) if profile == Profile::Vim => "Move up 1 or N lines (e.g. 5k)",
+            Op::Move(Line(Fw)) if profile == Profile::EduSel => {
+                "Move down 1 line / N lines to line start (e.g. 5j)"
+            }
+            Op::Move(Line(Fw)) if profile == Profile::Vim => "Move down 1 or N lines (e.g. 5j)",
             Op::Find(_, _) => b.description(profile),
             Op::Cancel if profile != Profile::Classic => "Cancel selection / return to Normal",
             _ => b.description(profile),
         };
-        rows.push(Entry::new(desc, k, Run::Keys(k)).with_group(b.group));
+        let family = match b.op {
+            Op::Save => super::palette::family(super::palette::Id::Save, false),
+            Op::SaveAs => super::palette::family(super::palette::Id::Save, true),
+            Op::InsertAfter => Some(("Insert", 0)),
+            Op::InsertAt(LineEnd) => Some(("Insert", 1)),
+            Op::InsertBefore => Some(("Insert", 2)),
+            Op::InsertAt(FirstNonWhitespace) => Some(("Insert", 3)),
+            _ => None,
+        };
+        rows.push(
+            Entry::new(desc, k, Run::Keys(k))
+                .with_group(b.group)
+                .with_family(family),
+        );
     }
     if profile == Profile::Vim {
         rows.extend([

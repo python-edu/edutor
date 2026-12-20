@@ -4,8 +4,8 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
 
-Version 0.0.16 adds compact F1 help, searchable :shortcuts, immediate
-filtering and clearer directory navigation. It retains multiple independent
+Version 0.0.17 refines compact F1 help and searchable :shortcuts with
+logical command families, live text highlights and clearer descriptions. It retains multiple independent
 buffers, three profiles with a tested initial subset, extended
 keyboard handling with legacy fallback, and refined built-in Edu Dark colors.
 Existing Unicode editing, progressive opening, Save/Save As and external
@@ -18,7 +18,10 @@ cargo build --release --locked
 
 - F4 cycles Classic → EduSel → Vim → Classic without reopening documents.
 - F1 opens quick help. Its final entry or :shortcuts opens the whole list.
-  Type descriptive words to search; Tab/Shift+Tab cycles choices, Enter runs
+  Type descriptive words to search; matching text is highlighted, and the
+  selected description uses a muted violet foreground. Related Save and
+  Insert variants follow a logical order within the same match rank.
+  Tab/Shift+Tab cycles choices, Enter runs
   the selected shortcut. After Tab, type an exact shortcut to select it
   directly, then Enter. Esc closes; Backspace returns to search.
   Classic Ctrl shortcuts execute directly from Search focus. Ctrl+: opens

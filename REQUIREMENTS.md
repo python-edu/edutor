@@ -465,6 +465,32 @@ canonical entry.
   object words (Open file, Open new file, Save file, Save As, Delete line,
   etc.). Filter descriptions only, not key text or group names, using
   the shared exact/prefix/substring natural matching (§10.2).
+  When a command family has a meaningful order, use explicit shared catalog
+  metadata to order its matching variants within the same match rank. Sort
+  families naturally by their descriptive name, and unrelated entries by
+  their descriptions. Never move a weaker match above an exact or prefix
+  match to keep a family together. For Save, order w, w filename, wq, wqa
+  (equivalent actual Classic bindings); for Insert, order a, A, i, I where
+  available. Preserve normal description ordering for unrelated operations,
+  including Quit. Do not rank by raw key length, because that would mix
+  unrelated operations. Keep searchable phrases such as Save As.
+- In both help layouts, selected descriptions and their > marker use a
+  subdued theme-controlled grey-magenta foreground, readable against the
+  overlay without a new background. In all searchable selector windows,
+  highlight the actual contiguous matching text with a distinct subdued
+  theme foreground as the query changes. Retain the match highlight when
+  cycling choices, using the original query rather than the completed value.
+  Highlight the searched column, not unrelated shortcut text; an exact
+  palette command-token search highlights command syntax, and a path
+  argument search highlights the matching filename component.
+  Keep controls and ordering unchanged; no fuzzy highlighting. Match and
+  selection presentation must not change strings or break Unicode graphemes.
+- Use concise beginner-oriented quick-help descriptions: explain that the
+  palette opens typed commands, list Classic/EduSel/Vim in F4, explain that
+  Insert mode is for typing text, and tell the user to type a new filename
+  for Save As. Describe counts using concrete key sequences (e.g. 5h,
+  5j); explain direction, unit and destination accurately for each profile.
+  Use first/last line instead of abstract document start/end.
 - Search input and shortcut selection are separate. Tab/Shift+Tab or
   Up/Down explicitly selects/cycles candidates, including wrap, and
   presents the selected shortcut in a Shortcut field. Enter executes
@@ -2147,3 +2173,16 @@ implemented through the shared mechanisms whenever possible.
   insertion/deletion and stale-result checks) with a reproducible PTY test.
 - Keep checkpoints small enough for focused ergonomic review, without
   reducing developer-side regression coverage.
+
+---
+
+## Clarifications after interactive checkpoint 0.0.16
+
+- Search highlights, selected-description color, semantic family ordering
+  within one match rank and beginner-oriented help descriptions are specified
+  in §5.3. Apply the same metadata and styling to all three profiles and
+  existing searchable help, palette and path completion windows.
+- Do not change actual editing behavior, bindings or query rank merely to
+  improve help presentation. Test family adjacency on broad queries,
+  independent exact matches, ordinary Quit ranking, live highlights after
+  input and deletion, Tab cycling, and RGB output in the release binary.
