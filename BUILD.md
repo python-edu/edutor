@@ -30,8 +30,20 @@ cargo fmt --check
 cargo check
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo test --no-default-features --lib
 cargo test every_advertised_binding_reaches_its_operation_without_collisions -- --nocapture
 ```
+
+The default feature is `tui`. A terminal-independent library check is:
+
+```bash
+cargo check --locked --no-default-features --lib
+cargo test --locked --no-default-features --lib
+cargo tree --locked --no-default-features
+```
+
+The dependency tree must have no Crossterm or its terminal-only dependencies.
+These checks do not replace tests of the default terminal binary.
 
 ## Release build
 

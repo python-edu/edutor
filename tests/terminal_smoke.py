@@ -1520,6 +1520,94 @@ def shared_menu_search(binary, directory):
     print("shared_menu_search: shortcut-first g/gg/ge/x, case-sensitive Undo/Redo pair dispatch, shared Close and Save search groups and palette layout/selection in all profiles, exact file bytes OK")
 
 
+
+def menu_focus_and_cancel(binary, directory):
+    """Check complete menu journeys against the live screen, not just keys."""
+    original = b"alpha beta gamma\nsecond line\nthird line\n"
+    companion = directory / "menu-companion.txt"
+    companion.write_bytes(b"untouched\n")
+    for profile in (b"EduSel", b"Classic", b"Vim"):
+        source = directory / ("menu-" + profile.decode() + ".txt")
+        source.write_bytes(original)
+        t = Terminal(binary, [source, companion], (36, 124), cwd=directory)
+        palette = b"\x1b[58;5u" if profile == b"Classic" else b":"
+        esc = b"\x1b[27u"
+
+        def frame():
+            t.drain()
+            return bytes(t.output).rsplit(b"\x1b[?25l", 1)[-1]
+
+        def plain():
+            return ESCAPE.sub(b"", frame())
+
+        try:
+            t.expect(Cursor(1, 1, 4))
+            if profile != b"Classic":
+                t.action(b"\x1bOS", b"EduSel    NORMAL")
+                if profile == b"Vim":
+                    t.action(b"\x1bOS", b"Vim    NORMAL")
+            # Establish a dirty document and a real selection before help.
+            if profile == b"Classic":
+                t.action(b"Z\x1b[D\x1b[1;2C", b"Zalpha beta gamma")
+            elif profile == b"EduSel":
+                t.action(b"iZ" + esc + b"ggw", b"Zalpha beta gamma")
+            else:
+                t.action(b"iZ" + esc + b"ggvl", b"Zalpha beta gamma")
+            before = frame()
+            assert b"Zalpha beta gamma" in ESCAPE.sub(b"", before)
+            assert b" *" in ESCAPE.sub(b"", before)
+
+            t.action(b"\x1bOPsa", (profile + b" | Help", b"Search: sa", b"Save file"))
+            # Reverse wrap then forward wrap: only chosen row changes,
+            # never executes. Backspace restores live search and original text.
+            t.action(b"\x1b[Z", b"Shortcut:")
+            assert b"> Save all files and quit editor" in plain()
+            t.action(b"\t", b"Shortcut:")
+            assert b"> Save file" in plain()
+            t.action(b"\x7f", b"Search: sa")
+            t.action(b"\x7f\x7fzzzzno-match", b"Search: zzzzno-match")
+            t.action(b"\t\r", b"Search: zzzzno-match")
+            assert b"Save file" not in plain()
+            assert b"Shortcut:" not in plain()
+            t.action(esc, (profile, b"Ln 1/4"))
+            assert frame() == before, "F1 cancellation changed the document view"
+
+            # A destructive descriptive query and one Enter only select.
+            # A repeat event must not execute it, even with dirty text.
+            t.action(b"\x1bOPdiscard changes", b"Search: discard changes")
+            t.action(b"\r", b"Shortcut:")
+            t.action(b"\x1b[13;1:2u", b"Shortcut:")
+            t.action(esc, (profile, b"Ln 1/4"))
+            assert frame() == before, "Help search/cancel changed the document view"
+
+            # Direct palette and F1 palette access have identical content
+            # and field state. Cancellation restores selection and caret.
+            t.action(palette, b"Command: ")
+            direct = frame()
+            t.action(esc, (profile, b"Ln 1/4"))
+            assert frame() == before
+            t.action(b"\x1bOP:", b"Command: ")
+            assert frame() == direct, "Different palette opened from help"
+            t.action(b"discard changes", b"Command: discard changes")
+            t.action(b"\r", b"> Close file (discard changes)")
+            t.action(b"\x1b[13;1:2u", b"> Close file (discard changes)")
+            t.action(esc, (profile, b"Ln 1/4"))
+            assert frame() == before, "Palette cancellation changed the document view"
+            assert source.read_bytes() == original
+
+            # Save the actual dirty document and ensure neither menu
+            # introduced extra text, undo or an unwanted document switch.
+            t.action(palette + b"w\r", b"Saved")
+            assert source.read_bytes() == b"Z" + original
+            t.send(palette + b"qa\r")
+            t.close()
+        except BaseException:
+            t.dispose()
+            raise
+        assert companion.read_bytes() == b"untouched\n"
+    print("menu_focus_and_cancel: all profiles, reverse/forward cycle, no-match, explicit destructive selection and repeat, identical F1/direct palette, exact restored screen and saved bytes OK")
+
+
 def key_diagnostic(binary, directory):
     path = directory / "diagnostic.txt"
     original = b"unchanged\n"
@@ -1697,6 +1785,7 @@ def main():
         counted_help_shortcuts(binary, directory)
         styled_help_results(binary, directory)
         shared_menu_search(binary, directory)
+        menu_focus_and_cancel(binary, directory)
         key_diagnostic(binary, directory)
         keymap_startup(binary, directory)
         custom_keymaps(binary, directory)

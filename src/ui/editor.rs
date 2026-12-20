@@ -2,7 +2,7 @@
 //! opening, save and watch lifecycles; profile and command dispatch are global.
 use super::{
     Buffer, Prompt, help,
-    input::{Action, Input, Mode, Profile},
+    input::{Action, Input, Mode, Profile, normalized},
     layout::{self, Size},
     palette::{Id, Invocation, Outcome, Palette, Value},
     terminal::{Screen, Tab, Terminal},
@@ -37,6 +37,7 @@ struct Editor {
     size: Size,
     input: Input,
     keymap_file: super::keymap_file::KeymapFile,
+    keymap_error: String,
     palette: Option<Palette>,
     key_events: Option<VecDeque<String>>,
     pending_exit: Option<PendingExit>,
@@ -79,6 +80,7 @@ impl Editor {
             size,
             input: Input::default(),
             keymap_file: super::keymap_file::KeymapFile::new(),
+            keymap_error: String::new(),
             palette: None,
             key_events: None,
             pending_exit: None,
@@ -253,8 +255,8 @@ impl Editor {
     ) -> bool {
         match result {
             Ok(keymap) => {
-                let recovered = !self.input.keymap_error.is_empty();
-                self.input.keymap_error.clear();
+                let recovered = !self.keymap_error.is_empty();
+                self.keymap_error.clear();
                 if self.input.keymap == keymap {
                     return recovered;
                 }
@@ -271,7 +273,7 @@ impl Editor {
                 true
             }
             Err(error) => {
-                self.input.keymap_error = error;
+                self.keymap_error = error;
                 true
             }
         }
@@ -354,7 +356,7 @@ impl Editor {
             screen.gutter = 0;
             self.screen_buffer = self.active;
         }
-        self.buffers[self.active].screen(screen, &self.input, &self.prefix)?;
+        self.buffers[self.active].screen(screen, &self.input, &self.prefix, &self.keymap_error)?;
         screen.tabs = self.tabs();
         if let Some(events) = &self.key_events {
             let mut rows = vec!["Terminal input test | Esc closes".to_owned()];
@@ -606,11 +608,15 @@ impl Editor {
         ) {
             self.input.reset_sequence();
         }
-        if let Event::Key(key) = event {
+        let logical_key = match event {
+            Event::Key(key) => Some(normalized(key)),
+            _ => None,
+        };
+        if let (Event::Key(key), Some(logical)) = (&event, logical_key) {
             let allow_hint = self.buffer().prompt.is_none()
                 && self.palette.is_none()
                 && self.pending_exit.is_none();
-            if self.input.observe_key(key, allow_hint) {
+            if self.input.observe_key(logical, allow_hint) {
                 return Ok(());
             }
             if matches!(&self.buffer().prompt, Some(Prompt::Help(h)) if !h.choosing())
@@ -631,7 +637,7 @@ impl Editor {
                 return Ok(());
             }
             if matches!(&self.buffer().prompt, Some(Prompt::Help(h)) if !h.choosing())
-                && self.input.recognizes_control(key)
+                && self.input.recognizes_control(logical)
             {
                 self.buffer_mut().prompt = None;
                 self.input.reset_sequence();
@@ -706,9 +712,12 @@ impl Editor {
             return Ok(());
         }
         match event {
-            Event::Key(key) => {
+            Event::Key(_) => {
                 let newline = self.buffer().newline;
-                if let Some(action) = self.input.key(key, self.size.rows(), newline) {
+                if let Some(action) =
+                    self.input
+                        .key(logical_key.expect("key event"), self.size.rows(), newline)
+                {
                     self.dispatch(action)?;
                 }
             }

@@ -4,12 +4,15 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
 
-Version 0.0.20 loads a validated user keymap, including live reloading.
+Version 0.0.21 retains validated live-reloaded keymaps and separates the
+logical keyboard interpreter from terminal events. The default executable and
+interface are unchanged. The library can be built and tested without the
+terminal backend.
 It preserves the default keys, shared search and help behavior, three
 profiles, Unicode editing, independent buffers and progressive opening.
 The reusable interaction definitions and effective map live in
 `src/interaction/`; the terminal and document host stays separate.
-See REQUIREMENTS.md §2.1.1 and ARCHITECTURE.md.
+See REQUIREMENTS.md §2.1.1–2.1.2 and ARCHITECTURE.md.
 
 ```bash
 cargo build --release --locked

@@ -174,6 +174,67 @@ example the two word bindings invoke the same existing selection behavior
 in Classic and EduSel. The persistence/interactive shortcut editor and
 invalid-configuration recovery remain governed by §8.
 
+## 2.1.2 Frontend and terminal independence (approved 20 December 2026)
+
+The future graphical frontend and the current TUI must be clients of the same
+editor and interaction components, not separate implementations of editing.
+These requirements strengthen §2.1.1 and do not authorize a GUI project or
+change any of the approved shortcuts or menu behavior.
+
+- Editing engine: expose logical text, document, selection, cursor,
+  transaction and history operations independently of widgets, screen cells,
+  physical keyboard events and terminal libraries. The terminal-free library
+  must build and its editing/interaction tests must run without linking the
+  terminal backend.
+- Interaction model: one profile/mode and context-aware key sequence
+  interpreter for Classic, EduSel and Vim, with explicit counts, prefixes,
+  and mode transitions. It consumes host-neutral logical input events and
+  returns typed operations or host requests. Do not fork the key grammar for
+  GUI, terminal or a later editor adapter.
+- Command registry: one stable operation identity and canonical description,
+  with shared argument, context and group metadata. Menus, hints, help,
+  configuration and alternative frontends derive their available operations
+  from it; a shortcut, palette spelling or UI control is only an invocation
+  mechanism. Do not duplicate the corresponding editing implementation.
+- Input normalization: adapters convert their host's actual keyboard events
+  into the same logical representation, preserving reported character,
+  modifiers and press/repeat/release. Normalize equivalent encodings in that
+  boundary; distinguish text entry/paste from command input and do not
+  fabricate unavailable events. A host should also translate its mouse,
+  focus, resize and text-input events at the appropriate boundary. Raw
+  terminal diagnostic information remains available on request.
+- Terminal capabilities: detect and represent relevant support separately
+  for extended keyboard events (including modifier/repeat/release and
+  disambiguation), paste, mouse/focus reporting and presentation features
+  such as cursor style and colors. Distinguish confirmed support, confirmed
+  absence and unknown; an environment variable or an optimistic protocol
+  request is not proof of support. Use bounded, nonblocking discovery and
+  negotiation where practical; never require a capability response before
+  opening or editing a document. Keep capability checks inside the host
+  adapter, not in command semantics or settings defaults.
+- Terminal protocols: use extended keyboard protocols such as Kitty where
+  available, optionally, with a working legacy path when not supported or
+  when capability is unknown. A protocol upgrade must not alter command
+  meaning, add default shortcuts, or make ordinary editing depend on one
+  terminal. Restore any modes changed by the editor at exit. A key
+  intercepted or merged by the terminal/OS cannot be recovered within
+  Edutor; retain menu access and explicit user keymap replacement (§5.2, §8).
+- Frontend reuse: keep the common interaction and list/menu state (query,
+  candidates, selected operation, argument, confirm/cancel) independent of
+  drawing, cell coordinates and platform widgets wherever possible. A GUI
+  may render the same model with different geometry, but must preserve
+  command semantics and the agreed focus and search/selection transitions.
+  Keep filesystem, clipboard, rendering and other platform services at
+  explicit host boundaries. No selection of a GUI toolkit or separate GUI
+  application is required yet.
+
+Acceptance checks: build and test the library without the terminal backend;
+exercise equivalent normalized input with a host without a terminal, and
+verify the actual TUI end-to-end. Future GUI and editor adapters must use the
+same behavioral tests where applicable. These are incremental engineering
+requirements, not a claim that every boundary or capability probe has
+already been implemented.
+
 ## 2.2 Cross-cutting requirements
 
 - A01. Each function has one implementation. Keyboard commands, mouse actions,
@@ -2006,6 +2067,18 @@ commits/pushes. Release checked packages via GitHub when appropriate.
   binary (including real terminal-protocol input, visible UI state, cursor
   and mode changes, and saved file bytes). Check supported shortcuts against
   the actual binding catalog; merely testing a function is not sufficient.
+- Q03a. Test complete UI workflows, not only whether a shortcut resolves
+  to a command. In F1, the palette, :shortcuts and future comparable menus,
+  verify opening, source of entry, live filtering and no-match behavior,
+  ranking/grouping, column arrangement, selected row and matching highlights,
+  forward/reverse cycling, scrolling, focus, typed shortcuts/counts and
+  arguments, execution/confirmation and cancellation. Check what remains
+  visible, which buffer/mode/cursor/selection is active and the exact document
+  contents after the whole sequence. Exercise intentional destructive
+  choices with dirty documents; a search or repeat event alone must not
+  discard changes. Check equivalent workflows in all three profiles and
+  after a keymap change. Unit tests for command dispatch are necessary but
+  do not replace end-to-end UI acceptance or a real user's ergonomic review.
 - Q04. Every reported defect must gain a reproducible regression test before
   delivery, including negative cases when relevant. Exercise both supported
   extended and legacy keyboard encodings, press/repeat/release, and

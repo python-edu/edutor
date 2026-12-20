@@ -1,6 +1,8 @@
 //! Reusable interaction definitions. The editing engine does not depend on
 //! this module. Terminal event handling, widgets and file access stay outside.
 pub mod bindings;
+pub mod events;
+pub mod input;
 pub mod keymap;
 pub mod palette;
 

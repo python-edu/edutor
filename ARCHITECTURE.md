@@ -1383,3 +1383,49 @@ The context grammar (ordinary arrows and editing keys, count input,
 Esc, Vim's operators, fixed F1/F4) still has explicit host paths; future
 context-specific maps and the interactive editor remain intentionally
 unreleased.
+
+## Host-neutral keyboard interpreter (0.0.21)
+
+The dependency direction in §3 and REQUIREMENTS.md §2.1.2 now has a concrete
+library boundary. The existing profile interpreter and its tests have moved
+from the TUI to `interaction/input.rs`; `interaction/events.rs` defines
+logical keys, modifiers and event phases without Crossterm types. Its
+`Input::key` returns the existing typed command or host action. Page-row
+count and newline convention are explicit host parameters, not read from a
+terminal. The dispatcher, Help replay, counts, Vim operator grammar and
+effective TOML mapping reuse this same interpreter. No default binding,
+editing semantics or menu appearance changes.
+
+```text
+terminal event      future GUI / browser event
+      |                       |
+terminal adapter        future host adapter
+      |                       |
+      +--- logical keyboard event ---+
+                      |
+           interaction interpreter
+                      |
+            typed command / action
+                      |
+       shared Edutor core or host API
+```
+
+`ui/input.rs` now only converts decoded terminal events and projects
+catalog entries for Help. Raw terminal diagnostic output stays in the UI;
+keymap file/reload error messages belong to the editor host. Crossterm is
+optional under the default Cargo feature `tui`; the library builds/tests
+without it using `--no-default-features --lib`. The library is an internal
+interface, not a frozen external crate/API. The terminal binary is unchanged
+as the default build target.
+
+Remaining boundaries: F1/F4/Esc context grammar and persistence, overlay
+state transitions and mouse/text/paste translation are still partly host
+specific. Extract only shared, tested behavior incrementally. In particular,
+the reusable menu model must eventually own the search/selection/execution
+state and argument flow, leaving row geometry and drawing to a frontend.
+The current terminal adapter requests enhanced keyboard events and legacy
+terminals can ignore the request; it does not yet positively discover
+per-feature terminal capabilities. Implement bounded, optional discovery
+and negotiation later rather than treating a request as confirmation.
+No GUI, browser integration, or additional terminal-specific mapping is
+introduced by this checkpoint.

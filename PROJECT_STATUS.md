@@ -728,3 +728,39 @@ large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_du
   bindings or text-editing commands. Native Windows/macOS runtime,
   physical Kitty input/appearance, portable event boundary and adapters
   remain unverified or pending.
+
+## Version 0.0.21 verification
+
+- REQUIREMENTS.md §2.1.2 explicitly separates editing engine, interaction
+  model, registry, normalized events, capability discovery and optional
+  terminal protocols from future frontend rendering. §20.2 now requires
+  complete menu workflows, not only isolated shortcut dispatch.
+- The profile interpreter and its tests have moved to the library.
+  `interaction/events.rs` contains host-neutral logical keyboard types,
+  `interaction/input.rs` converts them into typed commands/host requests;
+  the TUI adapter converts Crossterm events. No default shortcuts, palette
+  appearance or editing operation changed. The default `tui` feature builds
+  the executable; a no-default-features library build and 85 tests pass
+  with no Crossterm in the dependency tree. An in-memory headless host
+  applies equivalent counted delete operations and undo in every profile
+  using the same interpreter and document engine.
+- Linux x86_64, Rust 1.100.1: formatting, all-target check, strict Clippy,
+  85 library + 18 UI + 3 CLI tests (106 total), release build passed.
+  Terminal adapter tests cover modifiers, phase, shifted/alternate glyph
+  forms and preservation of reported AltGr-modified Unicode events.
+- All packaged PTY regressions passed, including Help and palette workflows
+  in EduSel, Classic and Vim: reverse/forward cyclic selection, no match,
+  search restoration, explicit destructive selection and ignored repeat
+  Enter on dirty documents, identical palette entry from F1/direct keys,
+  byte-identical restored terminal frame on cancellation and exact saved
+  text. The actual Git/IPython callers and both 30,000,000-row (2.37 GB)
+  scenarios passed. First useful frame 13.065 ms; 1,000-scroll burst
+  10.417 ms; final ready cursor 2,103.176 ms; early edits/history/save and
+  exact byte match passed. Local path suggestion latency (n=24) median
+  2.2 ms, max 20.1 ms. See examples/terminal_results_021.txt.
+- These are terminal protocol/output measurements, not graphical paint
+  or a manual ergonomic acceptance. Native Windows/macOS, physical Kitty
+  and other terminal layouts remain unverified. Positive per-feature
+  terminal capability discovery, common host-independent menu state,
+  contextual F1/F4/Esc mapping, interactive configuration, and GUI/browser
+  adapters remain pending. No new defaults or independent GUI project.

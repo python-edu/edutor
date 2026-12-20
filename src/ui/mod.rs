@@ -366,7 +366,13 @@ impl Buffer {
         }
     }
 
-    fn screen(&mut self, previous: &mut Screen, input: &Input, prefix: &str) -> layout::Result<()> {
+    fn screen(
+        &mut self,
+        previous: &mut Screen,
+        input: &Input,
+        prefix: &str,
+        keymap_error: &str,
+    ) -> layout::Result<()> {
         self.set_cursor_policy(input.mode != Mode::Insert && input.profile != Profile::Classic);
         let (rows, gutter, status) = match self.state() {
             State::Opening(opening) => {
@@ -410,12 +416,12 @@ impl Buffer {
         } else {
             format!("{prefix}    {extra}")
         };
-        let extra = if input.keymap_error.is_empty() {
+        let extra = if keymap_error.is_empty() {
             extra
         } else if extra.is_empty() {
-            input.keymap_error.clone()
+            keymap_error.to_owned()
         } else {
-            format!("{}    {extra}", input.keymap_error)
+            format!("{keymap_error}    {extra}")
         };
         let status = status::line(
             input,

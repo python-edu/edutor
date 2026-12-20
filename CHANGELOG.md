@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.21
+
+- Record explicit frontend independence, host-neutral event normalization,
+  terminal capability discovery/fallback and whole-menu workflow requirements.
+- Move the profile input interpreter and its tests into the library and
+  make the terminal event library optional; the default executable and
+  existing bindings remain unchanged.
+- Verify complete F1 and palette workflows across all three profiles,
+  including no match, reverse cycling, dirty-document cancellation,
+  repeated Enter, equivalent entry points, restored screen and saved bytes.
+
 ## 0.0.20
 
 - Read partial user overrides from standard TOML using stable operation IDs.

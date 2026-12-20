@@ -1,781 +1,63 @@
-//! Profile-specific key sequences resolve to shared commands. The same
-//! catalog supplies the aligned, grouped help and prefix continuations.
-use Direction::{Backward as B, Forward as Fw};
-use Motion::{
-    Character, DocumentEnd, DocumentStart, FirstNonWhitespace, Line, LineEnd, LineStart, Word,
-    WordEnd,
-};
-use WordKind::Word as W;
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
-use edutor::commands::{Command, Direction, Motion, SelectionBehavior, WordKind};
+//! Terminal event conversion and Help catalog projection. The profile
+//! interpreter lives in the library and is shared by all future hosts.
+use crossterm::event as terminal;
 use edutor::interaction::bindings::{BINDINGS, Op, by_id};
+use edutor::interaction::events::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
+pub(super) use edutor::interaction::input::{Action, Input};
 use edutor::interaction::keymap::Keymap;
 pub(super) use edutor::interaction::{Mode, Profile};
 
-#[derive(Debug)]
-pub(super) enum Action {
-    Command(Command),
-    Quit,
-    Close,
-    Help,
-    Save,
-    SaveAs,
-    New,
-    Buffer(Direction),
-    Palette,
-    GoToLine,
-    Notice(&'static str),
-}
-#[derive(Default)]
-pub(super) struct Input {
-    pub profile: Profile,
-    pub mode: Mode,
-    pub keymap: Keymap,
-    pub keymap_error: String,
-    prefix: String,
-    count: u32,
-    count_entry: bool,
-    operator: Option<(bool, u32)>, // true = change
-    find: Option<(Direction, bool, u32)>,
-    ctrl_hint: bool,
-}
-impl Input {
-    pub fn status(&self) -> String {
-        if self.profile == Profile::Classic {
-            "Classic".into()
-        } else {
-            format!("{}    {}", self.profile.name(), self.mode.name())
-        }
-    }
-    pub fn reset_sequence(&mut self) {
-        self.prefix.clear();
-        self.count = 0;
-        self.count_entry = false;
-        self.operator = None;
-        self.find = None;
-        self.ctrl_hint = false;
-    }
-    pub fn cycle(&mut self) {
-        self.profile = self.profile.next();
-        self.mode = Mode::Normal;
-        self.reset_sequence();
-    }
-    pub fn set_profile(&mut self, p: Profile) {
-        self.profile = p;
-        self.mode = Mode::Normal;
-        self.reset_sequence();
-    }
-    fn take_count(&mut self) -> u32 {
-        self.count_entry = false;
-        std::mem::take(&mut self.count).max(1)
-    }
-    /// Standalone modifiers are not text or commands. Only an unconsumed Ctrl
-    /// press arms its hint; releasing it or using a shortcut dismisses it.
-    pub fn observe_key(&mut self, event: KeyEvent, allow_hint: bool) -> bool {
-        if let KeyCode::Modifier(modifier) = event.code {
-            if matches!(
-                modifier,
-                ModifierKeyCode::LeftControl | ModifierKeyCode::RightControl
-            ) {
-                if event.kind == KeyEventKind::Release {
-                    self.ctrl_hint = false;
-                } else if event.kind == KeyEventKind::Press {
-                    self.ctrl_hint =
-                        allow_hint && self.profile == Profile::Classic && self.prefix.is_empty();
-                }
-            }
-            return true;
-        }
-        if event.kind != KeyEventKind::Release {
-            self.ctrl_hint = false;
-        }
-        false
-    }
-    pub fn recognizes_control(&self, event: KeyEvent) -> bool {
-        event.kind != KeyEventKind::Release
-            && key_name(event).is_some_and(|token| {
-                (self.profile == Profile::Classic && token.starts_with("Ctrl+")
-                    || matches!(event.code, KeyCode::F(_)))
-                    && BINDINGS.iter().any(|b| {
-                        let k = self.keymap.key(self.profile, b);
-                        k == token
-                            || k.strip_prefix(&token)
-                                .is_some_and(|rest| rest.starts_with(' '))
-                    })
-            })
-    }
-    pub fn pending(&self) -> String {
-        if self.ctrl_hint && self.prefix.is_empty() {
-            return "Ctrl".to_owned();
-        }
-        let count = if self.profile == Profile::Classic && self.count_entry {
-            if self.count == 0 {
-                "Count: enter digits".into()
-            } else {
-                format!("Count: {}", self.count)
-            }
-        } else if self.count > 0 {
-            self.count.to_string()
-        } else {
-            String::new()
-        };
-        let op = self
-            .operator
-            .map_or("", |(change, _)| if change { "c " } else { "d " });
-        let find = if self.find.is_some() {
-            "character…"
-        } else {
-            ""
-        };
-        format!("{op}{count} {} {find}", self.prefix)
-            .trim()
-            .to_owned()
-    }
-    pub fn continuations(&self) -> Vec<(String, String)> {
-        let prefix = format!("{} ", self.prefix);
-        let mut items: Vec<_> = BINDINGS
-            .iter()
-            .filter_map(|b| {
-                let key = self.keymap.key(self.profile, b);
-                if self.ctrl_hint && self.prefix.is_empty() {
-                    if !key.starts_with("Ctrl+") {
-                        return None;
-                    }
-                    let (first, group) = key.split_once(' ').map_or_else(
-                        || (key, self.keymap.description(self.profile, b).into_owned()),
-                        |(first, _)| {
-                            (
-                                first,
-                                if first == "Ctrl+e" {
-                                    "Line navigation / selection"
-                                } else {
-                                    "Command group"
-                                }
-                                .to_owned(),
-                            )
-                        },
-                    );
-                    Some((first.to_owned(), group))
-                } else if !self.prefix.is_empty() {
-                    key.strip_prefix(&prefix).map(|key| {
-                        (
-                            key.to_owned(),
-                            self.keymap.description(self.profile, b).into_owned(),
-                        )
-                    })
-                } else {
-                    None
-                }
-            })
-            .collect();
-        items.sort_by(|a, b| {
-            a.0.to_ascii_lowercase()
-                .cmp(&b.0.to_ascii_lowercase())
-                .then(a.0.cmp(&b.0))
-        });
-        items.dedup_by(|a, b| a.0 == b.0);
-        items
-    }
-    fn motion(&mut self, motion: Motion, count: u32, shifted: bool) -> Action {
-        if let Some((change, n)) = self.operator.take() {
-            if change
-                || !matches!(
-                    motion,
-                    Word {
-                        kind: W,
-                        direction: Fw
-                    }
-                )
-            {
-                return Action::Notice("This Vim operator sequence is not available yet");
-            }
-            return cmds(Command::DeleteMotion {
-                motion: Motion::WordOnLine,
-                count: n.saturating_mul(count).min(100_000),
-            });
-        }
-        // Vim normal/visual character navigation uses actual character
-        // positions, rather than crossing physical line separators.
-        let motion = if self.profile == Profile::Vim && self.mode != Mode::Insert {
-            match motion {
-                Character(direction) => Motion::LineCharacter {
-                    direction,
-                    allow_end: false,
-                },
-                LineEnd => Motion::LineLast,
-                Line(direction) => Motion::LineCaret(direction),
-                DocumentEnd => Motion::LastLineStart,
-                other => other,
-            }
-        } else {
-            motion
-        };
-        let edusel = self.profile == Profile::EduSel && self.mode == Mode::Normal;
-        let behavior = if self.profile == Profile::Vim && self.mode == Mode::Visual {
-            SelectionBehavior::Inclusive
-        } else if shifted {
-            SelectionBehavior::Extend
-        } else if self.profile == Profile::EduSel
-            && self.mode == Mode::Normal
-            && matches!(
-                motion,
-                LineStart
-                    | LineEnd
-                    | FirstNonWhitespace
-                    | Word { .. }
-                    | WordEnd(_)
-                    | Motion::Find { .. }
-            )
-        {
-            SelectionBehavior::FromActive
-        } else if edusel {
-            SelectionBehavior::MoveFromActive
-        } else {
-            SelectionBehavior::Move
-        };
-        cmds(Command::Move {
-            motion,
-            behavior,
-            count,
-        })
-    }
-    fn perform(&mut self, op: Op, count: u32, page: usize, shifted: bool) -> Option<Action> {
-        if self.operator.is_some() && !matches!(op, Op::Move(_) | Op::Find(..) | Op::DeleteLines) {
-            self.operator = None;
-            return Some(Action::Notice("Unsupported Vim operator"));
-        }
-        let delete = |direction| Command::Delete {
-            direction,
-            count,
-            group: None,
-        };
-        // This checkpoint exposes only characterwise Vim visual selection,
-        // movement, delete/change and cancel. Do not execute unrelated normal
-        // commands against an active visual range.
-        if self.mode == Mode::Visual
-            && !matches!(
-                op,
-                Op::Move(_)
-                    | Op::Page(_)
-                    | Op::Cancel
-                    | Op::Visual
-                    | Op::Delete(Fw)
-                    | Op::Change
-                    | Op::Palette
-            )
-        {
-            return None;
-        }
-        Some(match op {
-            Op::Move(m) => {
-                if self.profile == Profile::Classic
-                    && matches!(m, LineStart | LineEnd | FirstNonWhitespace | Word { .. })
-                {
-                    return Some(cmds(Command::Move {
-                        motion: m,
-                        behavior: SelectionBehavior::FromActive,
-                        count,
-                    }));
-                }
-                let m = if self.profile == Profile::EduSel && count > 1 {
-                    match m {
-                        Line(d) => Motion::LineStartRelative(d),
-                        other => other,
-                    }
-                } else {
-                    m
-                };
-                self.motion(m, count, shifted)
-            }
-            Op::Page(d) => self.motion(Line(d), count.saturating_mul(page.max(1) as u32), shifted),
-            Op::SelectLines(direction) => cmds(Command::SelectLines { direction, count }),
-            Op::SelectChar => cmds(Command::Move {
-                motion: Character(Fw),
-                behavior: SelectionBehavior::FromActive,
-                count,
-            }),
-            Op::SelectAll => cmds(Command::SelectAll),
-            Op::Cancel => {
-                let inclusive = self.mode == Mode::Visual || self.profile == Profile::EduSel;
-                self.mode = Mode::Normal;
-                self.reset_sequence();
-                cmds(if inclusive {
-                    Command::CancelInclusiveSelection
-                } else {
-                    Command::CancelSelection
-                })
-            }
-            Op::InsertBefore => {
-                self.mode = Mode::Insert;
-                cmds(Command::BeforeSelection)
-            }
-            Op::InsertAfter => {
-                self.mode = Mode::Insert;
-                if self.profile == Profile::Vim {
-                    cmds(Command::Move {
-                        motion: Motion::LineCharacter {
-                            direction: Fw,
-                            allow_end: true,
-                        },
-                        behavior: SelectionBehavior::Move,
-                        count: 1,
-                    })
-                } else {
-                    cmds(Command::AfterSelection)
-                }
-            }
-            Op::InsertAt(m) => {
-                self.mode = Mode::Insert;
-                cmds(Command::Move {
-                    motion: m,
-                    behavior: SelectionBehavior::Move,
-                    count: 1,
-                })
-            }
-            Op::Delete(d) => {
-                let visual = self.mode == Mode::Visual;
-                if visual {
-                    self.mode = Mode::Normal;
-                }
-                if self.profile == Profile::Vim && !visual {
-                    cmds(Command::DeleteMotion {
-                        motion: Motion::LineCharacter {
-                            direction: d,
-                            allow_end: true,
-                        },
-                        count,
-                    })
-                } else {
-                    cmds(delete(d))
-                }
-            }
-            Op::DeleteEnd => {
-                self.mode = Mode::Normal;
-                cmds(Command::DeleteToLineEnd)
-            }
-            Op::DeleteLines => {
-                let (change, n) = self.operator.take().unwrap_or((false, 1));
-                if change {
-                    self.mode = Mode::Insert;
-                    cmds(Command::ChangeLines {
-                        count: n.saturating_mul(count).min(100_000),
-                    })
-                } else {
-                    cmds(Command::DeleteLines {
-                        count: n.saturating_mul(count).min(100_000),
-                    })
-                }
-            }
-            Op::Change => {
-                let visual = self.mode == Mode::Visual;
-                self.mode = Mode::Insert;
-                if self.profile == Profile::Vim && !visual {
-                    cmds(Command::DeleteMotion {
-                        motion: Motion::LineCharacter {
-                            direction: Fw,
-                            allow_end: true,
-                        },
-                        count,
-                    })
-                } else {
-                    cmds(delete(Fw))
-                }
-            }
-            Op::ChangeEnd => {
-                self.mode = Mode::Insert;
-                cmds(Command::DeleteToLineEnd)
-            }
-            Op::Undo => cmds(Command::Undo { count }),
-            Op::Redo => cmds(Command::Redo { count }),
-            Op::Visual => {
-                if self.mode == Mode::Visual {
-                    self.mode = Mode::Normal;
-                    cmds(Command::CancelInclusiveSelection)
-                } else {
-                    self.mode = Mode::Visual;
-                    cmds(Command::Move {
-                        motion: Character(Fw),
-                        behavior: SelectionBehavior::FromHead,
-                        count,
-                    })
-                }
-            }
-            Op::Find(d, t) => {
-                self.find = Some((d, t, count));
-                return None;
-            }
-            Op::Buffer(d) => Action::Buffer(d),
-            Op::Save => Action::Save,
-            Op::SaveAs => Action::SaveAs,
-            Op::Close => Action::Close,
-            Op::New => Action::New,
-            Op::Palette => Action::Palette,
-            Op::GoToLine => Action::GoToLine,
-            Op::Count => {
-                self.count_entry = true;
-                return None;
-            }
-        })
-    }
-
-    pub fn key(&mut self, event: KeyEvent, page: usize, newline: &str) -> Option<Action> {
-        if !matches!(event.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
-            return None;
-        }
-        use KeyCode::*;
-        let ctrl = event.modifiers.contains(KeyModifiers::CONTROL)
-            && !event.modifiers.contains(KeyModifiers::ALT);
-        let shift = event.modifiers.contains(KeyModifiers::SHIFT);
-        // Releasing and pressing again is intentional; holding a destructive
-        // shortcut must not delete/close repeatedly on enhanced terminals.
-        if event.kind == KeyEventKind::Repeat
-            && (ctrl || matches!(event.code, F(_)) || !self.prefix.is_empty() || self.count_entry)
-            && !matches!(
-                event.code,
-                Left | Right | Up | Down | Home | End | PageUp | PageDown
-            )
-        {
-            return None;
-        }
-        if event.kind == KeyEventKind::Press && event.code == F(1) {
-            self.reset_sequence();
-            return Some(Action::Help);
-        }
-        // Escape cancels a prefix before changing mode or selection.
-        if event.code == Esc
-            && (!self.prefix.is_empty()
-                || self.operator.is_some()
-                || self.find.is_some()
-                || self.count != 0
-                || self.count_entry)
-        {
-            self.reset_sequence();
-            return None;
-        }
-        if let Some((d, t, count)) = self.find.take() {
-            return match event.code {
-                Char(c) if !ctrl && !c.is_control() => Some(self.motion(
-                    Motion::Find {
-                        target: c,
-                        direction: d,
-                        through: t,
-                    },
-                    count,
-                    false,
-                )),
-                _ => {
-                    self.reset_sequence();
-                    None
-                }
-            };
-        }
-        // Classic digits are ordinary text unless a count has been explicitly
-        // started. Ctrl+u is portable; enhanced terminals also report Ctrl+digit.
-        if self.profile == Profile::Classic
-            && self.prefix.is_empty()
-            && let Char(c) = event.code
-            && c.is_ascii_digit()
-            && ((ctrl && event.modifiers == KeyModifiers::CONTROL)
-                || (self.count_entry && event.modifiers.is_empty()))
-        {
-            self.count_entry = true;
-            self.count = self
-                .count
-                .saturating_mul(10)
-                .saturating_add(c.to_digit(10).unwrap())
-                .min(100_000);
-            return None;
-        }
-        let typing = self.profile == Profile::Classic || self.mode == Mode::Insert;
-        if self.mode == Mode::Insert && event.code == Esc && self.profile != Profile::Classic {
-            self.mode = Mode::Normal;
-            return Some(if self.profile == Profile::Vim {
-                cmds(Command::Move {
-                    motion: Motion::LineCharacter {
-                        direction: B,
-                        allow_end: false,
-                    },
-                    behavior: SelectionBehavior::Move,
-                    count: 1,
-                })
-            } else {
-                cmds(Command::CancelSelection)
-            });
-        }
-        // Ordinary arrows and the main editing keys are usable in all profiles.
-        if self.prefix.is_empty() && self.operator.is_none() {
-            let arrow = matches!(event.code, Left | Right | Up | Down);
-            if arrow && self.profile == Profile::Classic {
-                // A count followed by an arrow selects N whole words/lines.
-                // With no count, the canonical modified bindings below apply.
-                if self.count > 0
-                    && !event.modifiers.intersects(
-                        KeyModifiers::ALT
-                            | KeyModifiers::SUPER
-                            | KeyModifiers::META
-                            | KeyModifiers::HYPER,
-                    )
-                {
-                    let n = self.take_count();
-                    let op = match event.code {
-                        Up => Op::SelectLines(B),
-                        Down => Op::SelectLines(Fw),
-                        Left => Op::Move(Word {
-                            kind: W,
-                            direction: B,
-                        }),
-                        Right => Op::Move(Word {
-                            kind: W,
-                            direction: Fw,
-                        }),
-                        _ => unreachable!(),
-                    };
-                    return self.perform(op, n, page, false);
-                }
-                if let Some(token) = key_name(event)
-                    && let Some(binding) = self.keymap.binding(Profile::Classic, &token)
-                {
-                    let n = self.take_count();
-                    return self.perform(binding.op, n, page, false);
-                }
-                if ctrl || shift && matches!(event.code, Up | Down) {
-                    self.reset_sequence();
-                    return None;
-                }
-            }
-            if self.profile == Profile::EduSel
-                && self.mode == Mode::Normal
-                && (ctrl && arrow || shift && matches!(event.code, Up | Down))
-            {
-                self.reset_sequence();
-                return None;
-            }
-            let navigation = match event.code {
-                Left => Some(if ctrl {
-                    Word {
-                        kind: W,
-                        direction: B,
-                    }
-                } else {
-                    Character(B)
-                }),
-                Right => Some(if ctrl {
-                    Word {
-                        kind: W,
-                        direction: Fw,
-                    }
-                } else {
-                    Character(Fw)
-                }),
-                Up => Some(if ctrl { DocumentStart } else { Line(B) }),
-                Down => Some(if ctrl { DocumentEnd } else { Line(Fw) }),
-                Home => Some(if ctrl { DocumentStart } else { LineStart }),
-                End => Some(if ctrl { DocumentEnd } else { LineEnd }),
-                _ => None,
-            };
-            if let Some(m) = navigation {
-                let n = self.take_count();
-                let m = if n > 1 && self.profile != Profile::Vim {
-                    match m {
-                        Line(d) => Motion::LineStartRelative(d),
-                        other => other,
-                    }
-                } else {
-                    m
-                };
-                return Some(self.motion(m, n, shift));
-            }
-            if matches!(event.code, PageUp | PageDown) {
-                let n = self.take_count();
-                return Some(self.motion(
-                    Line(if event.code == PageUp { B } else { Fw }),
-                    n.saturating_mul(page.max(1) as u32),
-                    shift,
-                ));
-            }
-            let insert = |text| cmds(Command::InsertText { text, group: None });
-            if !ctrl
-                && (typing || event.code == Backspace || event.code == Delete)
-                && matches!(event.code, Backspace | Delete | Enter | Tab | Char(_))
-            {
-                let count = self.take_count();
-                match event.code {
-                    Backspace => {
-                        return Some(cmds(Command::Delete {
-                            direction: B,
-                            count,
-                            group: None,
-                        }));
-                    }
-                    Delete => {
-                        return Some(cmds(Command::Delete {
-                            direction: Fw,
-                            count,
-                            group: None,
-                        }));
-                    }
-                    Enter if typing => return Some(insert(newline.into())),
-                    Tab if typing && !shift => return Some(insert("\t".into())),
-                    Char(c) if typing && !c.is_control() => return Some(insert(c.to_string())),
-                    _ => {}
-                }
-            }
-        }
-        if self.profile != Profile::Classic && self.mode == Mode::Insert {
-            return None;
-        }
-        let token = key_name(event)?;
-        if self.profile != Profile::Classic
-            && self.prefix.is_empty()
-            && !ctrl
-            && let Char(c) = event.code
-        {
-            if c.is_ascii_digit() && (c != '0' || self.count > 0) {
-                self.count = self
-                    .count
-                    .saturating_mul(10)
-                    .saturating_add(c.to_digit(10).unwrap())
-                    .min(100_000);
-                return None;
-            }
-            if self.profile == Profile::Vim && matches!(c, 'd' | 'c') {
-                if self.mode == Mode::Visual {
-                    self.mode = if c == 'c' { Mode::Insert } else { Mode::Normal };
-                    return Some(cmds(Command::Delete {
-                        direction: Fw,
-                        count: 1,
-                        group: None,
-                    }));
-                }
-                if let Some((change, _)) = self.operator {
-                    if change == (c == 'c') {
-                        let n = self.take_count();
-                        return self.perform(Op::DeleteLines, n, page, false);
-                    }
-                    self.reset_sequence();
-                    return None;
-                }
-                let n = self.take_count();
-                self.operator = Some((c == 'c', n));
-                return None;
-            }
-        }
-        // Ctrl held through the second key of a Classic chord is equivalent.
-        let token = if !self.prefix.is_empty() && self.profile == Profile::Classic && ctrl {
-            let continuation = token.strip_prefix("Ctrl+").unwrap_or(&token);
-            if let Some(letter) = continuation.strip_prefix("Shift+")
-                && letter.len() == 1
-                && letter.as_bytes()[0].is_ascii_alphabetic()
-            {
-                letter.to_ascii_uppercase()
-            } else {
-                continuation.to_owned()
-            }
-        } else {
-            token
-        };
-        let sequence = if self.prefix.is_empty() {
-            token
-        } else {
-            format!("{} {}", self.prefix, token)
-        };
-        let exact = self.keymap.binding(self.profile, &sequence);
-        if let Some(binding) = exact {
-            self.prefix.clear();
-            let counted = self.count > 0;
-            let count = self.take_count();
-            if counted
-                && (self.profile == Profile::Vim && matches!(binding.op, Op::Move(DocumentEnd))
-                    || self.profile == Profile::EduSel
-                        && matches!(binding.op, Op::Move(DocumentStart))
-                    || matches!(binding.op, Op::GoToLine))
-            {
-                return Some(self.motion(Motion::GoToLine(u64::from(count - 1)), 1, false));
-            }
-            return self.perform(binding.op, count, page, false);
-        }
-        if self.keymap.has_prefix(self.profile, &sequence) {
-            self.prefix = sequence;
-            return None;
-        }
-        self.reset_sequence();
-        None
-    }
-}
-fn cmds(command: Command) -> Action {
-    Action::Command(command)
-}
-pub(super) fn key_name(event: KeyEvent) -> Option<String> {
-    use KeyCode::*;
-    let ctrl = event.modifiers.contains(KeyModifiers::CONTROL)
-        && !event.modifiers.contains(KeyModifiers::ALT);
-    // Crossterm's Kitty alternate-key decoder returns the shifted glyph
-    // and removes Shift. Recover it for ASCII Ctrl+letter shortcuts.
-    let shift = event.modifiers.contains(KeyModifiers::SHIFT)
-        || matches!(event.code, Char(c) if ctrl && c.is_ascii_uppercase());
-    if event.modifiers.intersects(
-        KeyModifiers::ALT | KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META,
-    ) {
-        return None;
-    }
-    let name = match event.code {
-        Char(';') if ctrl && shift => ":".into(),
-        Char(c) => {
-            if ctrl {
-                c.to_lowercase().to_string()
-            } else {
-                c.to_string()
-            }
-        }
-        Left => "Left".into(),
-        Right => "Right".into(),
-        Up => "Up".into(),
-        Down => "Down".into(),
-        Home => "Home".into(),
-        End => "End".into(),
-        PageUp => "PageUp".into(),
-        PageDown => "PageDown".into(),
-        F(n) if (2..=12).contains(&n) && n != 4 && event.modifiers.is_empty() => format!("F{n}"),
-        Esc => "Esc".into(),
-        Backspace => "Backspace".into(),
-        Delete => "Delete".into(),
-        _ => return None,
+/// Convert once at the host boundary; never pass a terminal event into
+/// the profile interpreter. Crossterm has already decoded the protocol,
+/// including its Kitty numeric-keypad aliases and alternate key glyphs.
+pub(super) fn normalized(key: terminal::KeyEvent) -> KeyEvent {
+    use terminal::KeyCode as Code;
+    let code = match key.code {
+        Code::Char(c) => KeyCode::Char(c),
+        Code::F(n) => KeyCode::F(n),
+        Code::Esc => KeyCode::Esc,
+        Code::Tab => KeyCode::Tab,
+        Code::Enter => KeyCode::Enter,
+        Code::Left => KeyCode::Left,
+        Code::Right => KeyCode::Right,
+        Code::Up => KeyCode::Up,
+        Code::Down => KeyCode::Down,
+        Code::Home => KeyCode::Home,
+        Code::End => KeyCode::End,
+        Code::PageUp => KeyCode::PageUp,
+        Code::PageDown => KeyCode::PageDown,
+        Code::Backspace => KeyCode::Backspace,
+        Code::Delete => KeyCode::Delete,
+        Code::Modifier(m) => KeyCode::Modifier(match m {
+            terminal::ModifierKeyCode::LeftControl => ModifierKeyCode::LeftControl,
+            terminal::ModifierKeyCode::RightControl => ModifierKeyCode::RightControl,
+            _ => ModifierKeyCode::Other,
+        }),
+        _ => KeyCode::Other,
     };
-    Some(if ctrl {
-        format!(
-            "Ctrl+{}{name}",
-            if shift && name != ":" { "Shift+" } else { "" }
-        )
-    } else if shift && matches!(event.code, Left | Right | Up | Down) {
-        format!("Shift+{name}")
-    } else {
-        name
-    })
-}
-/// Execute only a registered key sequence, through the ordinary dispatcher.
-/// The help list never parses arbitrary query text into key events.
-impl Input {
-    pub(super) fn run_help(
-        &mut self,
-        sequence: &str,
-        count: Option<u32>,
-        page: usize,
-        newline: &str,
-    ) -> Option<Action> {
-        if self.profile != Profile::Classic && self.mode == Mode::Insert && sequence != "Esc" {
-            return Some(Action::Notice(
-                "Return to Normal before using this shortcut",
-            ));
+    let kind = match key.kind {
+        terminal::KeyEventKind::Press => KeyEventKind::Press,
+        terminal::KeyEventKind::Repeat => KeyEventKind::Repeat,
+        terminal::KeyEventKind::Release => KeyEventKind::Release,
+    };
+    let mut modifiers = KeyModifiers::NONE;
+    for (from, to) in [
+        (terminal::KeyModifiers::SHIFT, KeyModifiers::SHIFT),
+        (terminal::KeyModifiers::CONTROL, KeyModifiers::CONTROL),
+        (terminal::KeyModifiers::ALT, KeyModifiers::ALT),
+        (terminal::KeyModifiers::SUPER, KeyModifiers::SUPER),
+        (terminal::KeyModifiers::HYPER, KeyModifiers::HYPER),
+        (terminal::KeyModifiers::META, KeyModifiers::META),
+    ] {
+        if key.modifiers.contains(from) {
+            modifiers |= to;
         }
-        self.reset_sequence();
-        // Exactly the same pending count consumed by physical key dispatch.
-        self.count = count.unwrap_or(0);
-        let mut action = None;
-        for token in sequence.split_whitespace() {
-            action = self.key(event_from_token(token), page, newline);
-        }
-        action
     }
+    KeyEvent::new_with_kind(code, modifiers, kind)
+}
+
+pub(super) fn key_name(event: terminal::KeyEvent) -> Option<String> {
+    edutor::interaction::input::key_name(normalized(event))
 }
 
 pub(super) fn palette_description(profile: Profile) -> &'static str {
@@ -823,335 +105,59 @@ pub(super) fn help(profile: Profile, keymap: &Keymap) -> Vec<super::help::Entry>
     rows
 }
 
-fn event_from_token(token: &str) -> KeyEvent {
-    let (token, mut mods) = token
-        .strip_prefix("Ctrl+")
-        .map_or((token, KeyModifiers::NONE), |t| (t, KeyModifiers::CONTROL));
-    let token = token.strip_prefix("Shift+").map_or(token, |t| {
-        mods |= KeyModifiers::SHIFT;
-        t
-    });
-    let code = match token {
-        "Left" => KeyCode::Left,
-        "Right" => KeyCode::Right,
-        "Up" => KeyCode::Up,
-        "Down" => KeyCode::Down,
-        "Home" => KeyCode::Home,
-        "End" => KeyCode::End,
-        "PageUp" => KeyCode::PageUp,
-        "PageDown" => KeyCode::PageDown,
-        "Backspace" => KeyCode::Backspace,
-        "Delete" => KeyCode::Delete,
-        "Esc" => KeyCode::Esc,
-        t if t.len() > 1 && t.starts_with('F') => {
-            KeyCode::F(t[1..].parse().expect("validated function key"))
-        }
-        t => {
-            assert_eq!(t.chars().count(), 1, "bad key token {t}");
-            KeyCode::Char(t.chars().next().unwrap())
-        }
-    };
-    KeyEvent::new(code, mods)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn key(c: char) -> KeyEvent {
-        KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
-    }
-    #[test]
-    fn profile_and_counts() {
-        let mut i = Input::default();
-        assert!(
-            matches!(i.key(key('x'),20,"\n"),Some(Action::Command(c)) if matches!(&c,Command::InsertText{text,..} if text=="x"))
-        );
-        i.cycle();
-        assert_eq!(i.profile, Profile::EduSel);
-        i.key(key('3'), 20, "\n");
-        assert!(
-            matches!(i.key(key('x'),20,"\n"),Some(Action::Command(c)) if matches!(c,Command::SelectLines{count:3,..}))
-        );
-        assert!(i.key(key('g'), 20, "\n").is_none());
-        assert!(
-            matches!(i.key(key('h'),20,"\n"),Some(Action::Command(c)) if matches!(c,Command::Move{behavior:SelectionBehavior::FromActive,motion:LineStart,..}))
-        );
-        i.cycle();
-        assert_eq!(i.profile, Profile::Vim);
-        i.key(key('2'), 20, "\n");
-        i.key(key('d'), 20, "\n");
-        i.key(key('3'), 20, "\n");
-        assert!(
-            matches!(i.key(key('w'),20,"\n"),Some(Action::Command(c)) if matches!(c,Command::DeleteMotion{count:6,..}))
-        );
-        i.cycle();
-        assert_eq!(i.profile, Profile::Classic);
-    }
+    use terminal::{KeyCode as Code, KeyEvent as Raw, KeyEventKind as Kind, KeyModifiers as Mods};
 
     #[test]
-    fn every_advertised_binding_reaches_its_operation_without_collisions() {
-        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
-            let mut keys = std::collections::BTreeSet::new();
-            for binding in BINDINGS {
-                let sequence = binding.keys[profile.index()];
-                if sequence.is_empty() {
-                    continue;
+    fn terminal_adapter_preserves_keys_modifiers_and_event_kind() {
+        for kind in [Kind::Press, Kind::Repeat, Kind::Release] {
+            let event = normalized(Raw::new_with_kind(
+                Code::Char('ą'),
+                Mods::CONTROL | Mods::ALT,
+                kind,
+            ));
+            assert_eq!(event.code, KeyCode::Char('ą'));
+            assert_eq!(event.modifiers, KeyModifiers::CONTROL | KeyModifiers::ALT);
+            assert_eq!(
+                event.kind,
+                match kind {
+                    Kind::Press => KeyEventKind::Press,
+                    Kind::Repeat => KeyEventKind::Repeat,
+                    Kind::Release => KeyEventKind::Release,
                 }
-                assert!(keys.insert(sequence), "duplicate {profile:?} {sequence}");
-                let mut input = Input::default();
-                input.set_profile(profile);
-                let mut action = None;
-                for token in sequence.split_whitespace() {
-                    assert!(action.is_none(), "prefix collision {profile:?} {sequence}");
-                    action = input.key(event_from_token(token), 20, "\n");
-                }
-                if matches!(binding.op, Op::Count) {
-                    assert!(action.is_none() && input.count_entry);
-                    continue;
-                }
-                if matches!(binding.op, Op::Find(..)) {
-                    assert!(
-                        action.is_none() && input.find.is_some(),
-                        "{profile:?} {sequence}"
-                    );
-                    action = input.key(key('a'), 20, "\n");
-                }
-                let ok = match (&binding.op, action) {
-                    (Op::Save, Some(Action::Save))
-                    | (Op::SaveAs, Some(Action::SaveAs))
-                    | (Op::Close, Some(Action::Close))
-                    | (Op::New, Some(Action::New))
-                    | (Op::Palette, Some(Action::Palette))
-                    | (Op::GoToLine, Some(Action::GoToLine)) => true,
-                    (Op::Buffer(a), Some(Action::Buffer(b))) => *a == b,
-                    (
-                        Op::Move(_) | Op::Page(_) | Op::Find(..) | Op::SelectChar | Op::Visual,
-                        Some(Action::Command(Command::Move { .. })),
-                    ) => true,
-                    (
-                        Op::SelectLines(a),
-                        Some(Action::Command(Command::SelectLines { direction: b, .. })),
-                    ) => *a == b,
-                    (Op::SelectAll, Some(Action::Command(Command::SelectAll)))
-                    | (
-                        Op::Cancel,
-                        Some(Action::Command(
-                            Command::CancelSelection | Command::CancelInclusiveSelection,
-                        )),
-                    )
-                    | (Op::InsertBefore, Some(Action::Command(Command::BeforeSelection)))
-                    | (
-                        Op::InsertAfter,
-                        Some(Action::Command(Command::AfterSelection | Command::Move { .. })),
-                    )
-                    | (Op::InsertAt(_), Some(Action::Command(Command::Move { .. })))
-                    | (
-                        Op::Delete(_) | Op::Change,
-                        Some(Action::Command(
-                            Command::Delete { .. } | Command::DeleteMotion { .. },
-                        )),
-                    )
-                    | (
-                        Op::DeleteEnd | Op::ChangeEnd,
-                        Some(Action::Command(Command::DeleteToLineEnd)),
-                    )
-                    | (Op::DeleteLines, Some(Action::Command(Command::DeleteLines { .. })))
-                    | (Op::Undo, Some(Action::Command(Command::Undo { .. })))
-                    | (Op::Redo, Some(Action::Command(Command::Redo { .. }))) => true,
-                    _ => false,
-                };
-                assert!(ok, "binding {profile:?} {sequence}: {}", binding.desc);
-            }
-            eprintln!("{profile:?}: {} canonical bindings dispatched", keys.len());
+            );
+            assert_eq!(edutor::interaction::input::key_name(event), None);
         }
-    }
-
-    #[test]
-    fn every_editable_operation_can_replace_its_physical_binding() {
-        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
-            for binding in BINDINGS.iter().filter(|b| Keymap::editable(profile, b)) {
-                let mut original = Input::default();
-                original.set_profile(profile);
-                let mut custom = Input::default();
-                custom.set_profile(profile);
-                custom.keymap = Keymap::parse(&format!(
-                    "[{}.normal]\n\"{}\"='F2'",
-                    profile.name().to_ascii_lowercase(),
-                    binding.id
-                ))
-                .unwrap();
-                for count in [None, Some(5)] {
-                    if count.is_some() && !binding.counted(profile) {
-                        continue;
-                    }
-                    original.reset_sequence();
-                    custom.reset_sequence();
-                    let expected = original.run_help(binding.key(profile), count, 20, "\n");
-                    let actual = custom.run_help("F2", count, 20, "\n");
-                    assert_eq!(
-                        format!("{actual:?}"),
-                        format!("{expected:?}"),
-                        "{profile:?} {} count {count:?}",
-                        binding.id
-                    );
-                    assert_eq!(custom.pending(), original.pending());
-                    assert_eq!(custom.mode, original.mode);
-                    original.mode = Mode::Normal;
-                    custom.mode = Mode::Normal;
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn classic_directional_selection_matches_edusel() {
-        for (code, modal, direct_mods) in [
-            (KeyCode::Left, 'b', KeyModifiers::CONTROL),
-            (KeyCode::Right, 'w', KeyModifiers::CONTROL),
-            (KeyCode::Up, 'X', KeyModifiers::SHIFT),
-            (KeyCode::Down, 'x', KeyModifiers::SHIFT),
+        let ctrl = normalized(Raw::new_with_kind(
+            Code::Modifier(terminal::ModifierKeyCode::LeftControl),
+            Mods::CONTROL,
+            Kind::Release,
+        ));
+        assert_eq!(ctrl.code, KeyCode::Modifier(ModifierKeyCode::LeftControl));
+        assert_eq!(ctrl.kind, KeyEventKind::Release);
+        // Legacy and enhanced shifted glyph forms resolve to one command.
+        for raw in [
+            Raw::new(Code::Char(':'), Mods::CONTROL),
+            Raw::new(Code::Char(';'), Mods::CONTROL | Mods::SHIFT),
+            Raw::new(Code::Char(':'), Mods::CONTROL | Mods::SHIFT),
         ] {
-            for n in [1, 5] {
-                let mut modal_input = Input::default();
-                modal_input.set_profile(Profile::EduSel);
-                if n != 1 {
-                    assert!(modal_input.key(key('5'), 20, "\n").is_none());
-                }
-                let Some(Action::Command(expected)) = modal_input.key(key(modal), 20, "\n") else {
-                    panic!("modal operation");
-                };
-                for mods in if n == 1 {
-                    vec![direct_mods]
-                } else {
-                    vec![
-                        KeyModifiers::NONE,
-                        KeyModifiers::CONTROL,
-                        KeyModifiers::SHIFT,
-                    ]
-                } {
-                    let mut classic = Input::default();
-                    if n != 1 {
-                        assert!(
-                            classic
-                                .key(
-                                    KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL),
-                                    20,
-                                    "\n"
-                                )
-                                .is_none()
-                        );
-                    }
-                    let Some(Action::Command(actual)) =
-                        classic.key(KeyEvent::new(code, mods), 20, "\n")
-                    else {
-                        panic!("Classic directional selection");
-                    };
-                    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
-                    assert!(classic.pending().is_empty());
-                }
-                // Modified navigation cannot duplicate the canonical modal shortcut.
-                assert!(
-                    modal_input
-                        .key(KeyEvent::new(code, direct_mods), 20, "\n")
-                        .is_none()
-                );
-            }
+            assert_eq!(key_name(raw).as_deref(), Some("Ctrl+:"));
         }
-        let mut input = Input::default();
-        assert!(input.key(event_from_token("Ctrl+l"), 20, "\n").is_none());
-        assert!(matches!(
-            input.key(event_from_token("Ctrl+n"), 20, "\n"),
-            Some(Action::Buffer(Fw))
-        ));
-    }
-
-    #[test]
-    fn classic_counts_and_repeat_safety() {
-        let mut i = Input::default();
-        let event = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-        assert!(
-            matches!(i.key(key('5'), 20, "\n"), Some(Action::Command(Command::InsertText { text, .. })) if text == "5")
-        );
-        assert!(i.key(event('5'), 20, "\n").is_none());
-        let Some(Action::Command(selection)) =
-            i.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT), 20, "\n")
-        else {
-            panic!("select line")
-        };
-        assert_eq!(selection.id(), "navigate.selection.line_forward");
-        assert!(matches!(selection, Command::SelectLines { count: 5, .. }));
-        assert!(i.key(event('u'), 20, "\n").is_none());
-        assert!(i.key(key('1'), 20, "\n").is_none());
-        assert!(i.key(key('2'), 20, "\n").is_none());
-        let repeated = KeyEvent::new_with_kind(
-            KeyCode::Char('k'),
-            KeyModifiers::CONTROL,
-            KeyEventKind::Repeat,
-        );
-        assert!(i.key(repeated, 20, "\n").is_none());
-        let Some(Action::Command(deletion)) = i.key(event('k'), 20, "\n") else {
-            panic!("delete lines")
-        };
-        assert_eq!(deletion.id(), "edit.lines.delete");
-        assert!(matches!(deletion, Command::DeleteLines { count: 12 }));
-        assert!(matches!(
-            i.key(event('k'), 20, "\n"),
-            Some(Action::Command(Command::DeleteLines { count: 1 }))
-        ));
-        assert!(i.key(repeated, 20, "\n").is_none());
-        assert!(i.pending().is_empty());
-        assert!(matches!(i.key(event('q'), 20, "\n"), Some(Action::Close)));
-        assert!(
-            i.key(
-                KeyEvent::new_with_kind(
-                    KeyCode::Char('q'),
-                    KeyModifiers::CONTROL,
-                    KeyEventKind::Repeat
-                ),
-                20,
-                "\n"
-            )
-            .is_none()
-        );
-        assert!(i.key(event('x'), 20, "\n").is_none());
-    }
-
-    #[test]
-    fn count_is_consumed_or_cancelled_once() {
-        let mut i = Input::default();
-        let event = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-        i.key(event('u'), 20, "\n");
-        i.key(key('5'), 20, "\n");
-        i.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), 20, "\n");
-        assert!(matches!(
-            i.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT), 20, "\n"),
-            Some(Action::Command(Command::SelectLines { count: 1, .. }))
-        ));
-        i.key(event('u'), 20, "\n");
-        i.key(key('2'), 20, "\n");
-        assert!(
-            matches!(i.key(key('a'), 20, "\n"), Some(Action::Command(Command::InsertText { text, .. })) if text == "a")
-        );
-        assert!(i.pending().is_empty());
-        assert!(matches!(
-            i.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT), 20, "\n"),
-            Some(Action::Command(Command::SelectLines { count: 1, .. }))
-        ));
-    }
-
-    #[test]
-    fn withheld_vim_commands_do_not_act() {
-        let mut input = Input::default();
-        input.set_profile(Profile::Vim);
-        for c in ['V', 'e', 'E', 'f', 'F', 't', 'T'] {
-            assert!(input.key(key(c), 20, "\n").is_none());
-            assert!(input.pending().is_empty());
+        for raw in [
+            Raw::new(Code::Char('s'), Mods::CONTROL | Mods::SHIFT),
+            Raw::new(Code::Char('S'), Mods::CONTROL),
+        ] {
+            assert_eq!(key_name(raw).as_deref(), Some("Ctrl+Shift+s"));
         }
-        input.key(key('c'), 20, "\n");
-        assert!(matches!(
-            input.key(key('w'), 20, "\n"),
-            Some(Action::Notice(_))
-        ));
-        assert_eq!(input.mode, Mode::Normal);
+        assert_eq!(
+            normalized(Raw::new(Code::F(4), Mods::NONE)).code,
+            KeyCode::F(4)
+        );
+        assert_eq!(
+            normalized(Raw::new(Code::Insert, Mods::NONE)).code,
+            KeyCode::Other
+        );
     }
 }
