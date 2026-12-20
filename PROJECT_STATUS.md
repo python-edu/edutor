@@ -588,3 +588,30 @@ large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_du
   TOML/keymap editing, full feature parity and native GUI-terminal/Windows/
   macOS runtime tests remain pending. The development archive is not the
   final installation package.
+
+## Version 0.0.16 verification
+
+- Linux x86_64, Rust 1.100.1: formatting, all-target check, strict Clippy,
+  72 library + 18 UI + 3 CLI tests (93 total), release build passed.
+- F1 uses the ordered quick help projection. Search in F1 or :shortcuts
+  filters actual descriptions; Tab/Shift+Tab and plain arrows cycle choices,
+  typing a matching shortcut after Tab selects it, Enter dispatches the same
+  registered operation. Tested in Classic, EduSel and Vim, including
+  Ctrl+modified arrow input during shortcut selection. Paired quick rows,
+  no matches, exact cursor positions, Undo and saved contents verified.
+- Enter on a directory completion opens its contents; cyclic Tab stays on
+  the current level. The footer explains that distinction. Both open and
+  save use the same path UI. No deliberate delay for intentional menus.
+- Popup benchmark, 24 observations per version on the same small local
+  directory fixture, input to visible matching results:
+  0.0.15 median 304.8 ms, max 311.9 ms;
+  final packaged 0.0.16 median 2.4 ms, max 7.3 ms.
+  PTY receipt time, not physical GUI display time.
+- The extracted Linux binary passed the complete ordinary terminal suite,
+  actual Git commit and real IPython %ed, and the 30,000,000-row (2.37 GB)
+  opening, rapid movement, early editing, Undo/Redo, save and exact
+  byte-comparison regressions. See examples/terminal_results_016.txt.
+- Full mouse row selection, recursive file picker, persistent user keymap
+  configuration and unimplemented editing functions remain pending.
+  Physical Kitty keyboard/paint and native Windows/macOS runtime
+  validation remain open. No new text-editing operations in this checkpoint.

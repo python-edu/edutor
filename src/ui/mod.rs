@@ -62,7 +62,7 @@ impl Deferred {
 }
 
 enum Prompt {
-    Help { query: String, top: usize },
+    Help(help::Help),
     Quit,
     SaveAs(palette::Palette),
     ConfirmOverwrite(Arc<SourceStamp>),
@@ -423,12 +423,9 @@ impl Buffer {
         previous.overlay_caret = None;
         previous.overlay_mnemonics = false;
         previous.overlay = match &self.prompt {
-            Some(Prompt::Help { query, top }) => {
-                previous.overlay_input = Some((
-                    0,
-                    format!("{} | Help  ·  Search: ", input.profile.name()).len(),
-                ));
-                Some(help::lines(query, *top, input.profile, self.size))
+            Some(Prompt::Help(help)) => {
+                previous.overlay_input = Some((0, help.label(input.profile).len()));
+                Some(help.lines(input.profile, self.size))
             }
             Some(Prompt::Quit) => {
                 previous.overlay_mnemonics = true;
@@ -711,7 +708,7 @@ impl Buffer {
         Ok(())
     }
 
-    fn prompt_key(&mut self, key: KeyEvent, profile: Profile) -> layout::Result<bool> {
+    fn prompt_key(&mut self, key: KeyEvent) -> layout::Result<bool> {
         if key.kind == KeyEventKind::Release {
             return Ok(true);
         }
@@ -719,29 +716,7 @@ impl Buffer {
             return Ok(false);
         };
         match prompt {
-            Prompt::Help { query, top } => match key.code {
-                KeyCode::F(1) | KeyCode::Esc => self.prompt = None,
-                KeyCode::Up => *top = top.saturating_sub(1),
-                KeyCode::Down => *top = (*top + 1).min(help::max_top(query, profile, self.size)),
-                KeyCode::PageUp => {
-                    *top = top.saturating_sub(terminal::overlay_capacity(self.size).max(1))
-                }
-                KeyCode::PageDown => {
-                    *top = (*top + terminal::overlay_capacity(self.size))
-                        .min(help::max_top(query, profile, self.size))
-                }
-                KeyCode::Backspace => {
-                    query.pop();
-                    *top = 0;
-                }
-                KeyCode::Char(c)
-                    if !c.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
-                {
-                    query.push(c);
-                    *top = 0;
-                }
-                _ => {}
-            },
+            Prompt::Help(_) => {} // Editor owns help dispatch.
             Prompt::Quit => match key.code {
                 KeyCode::Char('d' | 'D')
                     if key.kind == KeyEventKind::Press
@@ -811,22 +786,8 @@ impl Buffer {
         Ok(true)
     }
 
-    fn mouse(
-        &mut self,
-        event: MouseEvent,
-        screen: &Screen,
-        profile: Profile,
-    ) -> layout::Result<()> {
-        if let Some(prompt) = &mut self.prompt {
-            if let Prompt::Help { query, top } = prompt {
-                match event.kind {
-                    MouseEventKind::ScrollUp => *top = top.saturating_sub(3),
-                    MouseEventKind::ScrollDown => {
-                        *top = (*top + 3).min(help::max_top(query, profile, self.size))
-                    }
-                    _ => {}
-                }
-            }
+    fn mouse(&mut self, event: MouseEvent, screen: &Screen) -> layout::Result<()> {
+        if self.prompt.is_some() {
             return Ok(());
         }
         if matches!(event.kind, MouseEventKind::Down(MouseButton::Left))
@@ -834,10 +795,7 @@ impl Buffer {
             && usize::from(event.column) >= screen.help_start
             && usize::from(event.column) < screen.help_start + "F1 Help".len()
         {
-            self.prompt = Some(Prompt::Help {
-                query: String::new(),
-                top: 0,
-            });
+            self.prompt = Some(Prompt::Help(help::Help::default()));
             return Ok(());
         }
         match event.kind {
@@ -891,7 +849,7 @@ impl Buffer {
                 }
             }
             Event::Key(key) => {
-                self.prompt_key(key, input.profile)?;
+                self.prompt_key(key)?;
             }
             Event::Paste(text) => match &mut self.prompt {
                 Some(Prompt::Recovery(path)) => {
@@ -904,7 +862,7 @@ impl Buffer {
                     }
                 }
             },
-            Event::Mouse(mouse) => self.mouse(mouse, screen, input.profile)?,
+            Event::Mouse(mouse) => self.mouse(mouse, screen)?,
             _ => {}
         }
         Ok(())

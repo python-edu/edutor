@@ -1,6 +1,6 @@
 # Edutor requirements
 
-Status: specification agreed on 16 December 2026, supplemented on 19 December 2026.
+Status: specification agreed on 16 December 2026, supplemented on 20 December 2026.
 
 This document defines an independent, open-source terminal text editor written in
 Rust. It is the authoritative functional and non-functional specification, not a
@@ -449,30 +449,50 @@ This taxonomy is identical in each profile. Assign each specific operation to
 only one subgroup; an operation that involves several concerns still has one
 canonical entry.
 
-- F1 help starts with the command palette shortcut and F4 profile switch,
-  then the five groups and their subgroups. Do not list diagnostic keys or
-  redundant palette-only select-lines/delete-lines entries as shortcuts. The menu and all
-  submenus show the full shortcut beside each command (if assigned), and
-  execute the selected command. No forced menu traversal for direct bindings.
-  In Classic, a recognized Ctrl shortcut executes through the normal dispatcher
-  directly from open F1 help (without a preceding Esc); unmodified character
-  input continues to filter help, except colon as a portable palette access
-  inside help when the terminal strips Ctrl. In EduSel and Vim, typing the
-  actual colon shortcut from F1 help replaces help with the same empty
-  command palette as direct invocation; it must not filter the help by colon.
-  Present palette-only actions
-  with their actual sequence, e.g. Ctrl+:, qa, Enter, not as "Palette: qa".
+- F1 opens a compact, curated quick help, not the full catalog by default.
+  In EduSel use this order: palette, F4, i, Esc, :o, :w, :w filename, :q,
+  :q!, h/Nh, l/Nl, j/Nj, k/Nk, gg, ge, x/X, d, u/U, and shortcuts.
+  Show paired inverse or related keys on one row (including Undo/Redo).
+  N denotes a numeric count, not a literal key. Use equivalent implemented
+  operations and their actual bindings in Classic and Vim; omit modal-only
+  actions in Classic and respect Vim's actual x/X and dd semantics.
+- The final quick-help entry, Show all shortcuts, invokes the common
+  :shortcuts command. The full list has short, searchable descriptions on
+  the left and effective shortcuts on the right, with no duplicates or
+  unreleased actions. The initial quick list has shortcuts on the left.
+  Typing a description in either help window immediately filters the full
+  catalog and uses the full-list layout. Use clear English operation and
+  object words (Open file, Open new file, Save file, Save As, Delete line,
+  etc.). Filter descriptions only, not key text or group names, using
+  the shared exact/prefix/substring natural matching (§10.2).
+- Search input and shortcut selection are separate. Tab/Shift+Tab or
+  Up/Down explicitly selects/cycles candidates, including wrap, and
+  presents the selected shortcut in a Shortcut field. Enter executes
+  the selected actual operation; typing its exact shortcut in that field
+  instead selects that operation (e.g. F1, word, Tab, b, Enter). The
+  original search remains intact; Backspace returns to search from a
+  selected suggestion. Enter from search without a selection first selects
+  an item and never implicitly executes a destructive search result.
+  Esc closes the overlay without changing the document. Use this same
+  explicit selection/execution principle in applicable future lists.
+  Recognized Classic Ctrl shortcuts in Search focus still execute directly;
+  colon in Search focus opens the same empty palette in all profiles
+  (Classic Ctrl+: or the scoped bare-colon fallback). Context-dependent
+  normal/visual/insert actions must never accidentally type shortcut
+  letters into the document. Diagnostic keys and redundant palette-only
+  select-lines/delete-lines entries are not advertised as shortcuts.
 - Command palette opens with `:` in EduSel and Vim, and preferably Ctrl+:
   in Classic, with terminal-portable access required. Opening the palette
   starts with an empty input; the invocation key is never part of its input.
   Show actual available command syntax in the left column and short
   descriptions in the right column; controls belong to a separate footer.
-  Filter case-insensitively with the shared contiguous matching and natural
-  ordering (§10.2), over command syntax and descriptions. An exact command
-  token shows its command family (w shows only save commands). No match
-  yields no rows. Automatic suggestions appear after a short idle delay
-  (default 250 ms); input and immediate execution never wait for suggestions.
-  Older results are invalidated immediately when the query/context changes.
+  Filter descriptions case-insensitively using the shared contiguous matching
+  and natural ordering (§10.2). An exact command token shows its command
+  family (w shows only save commands), preserving literal command entry.
+  No match yields no rows. Intentional windows update immediately on typing,
+  deletion and completion: no artificial debounce/idle delay. Only automatic
+  prefix hints keep their configurable 250 ms delay. Older results are
+  invalidated immediately when the query/context changes.
   Tab and Shift+Tab select/fill actual commands or arguments, cycle the
   original matching results in both directions and wrap. A command with
   multiple usage rows is one canonical operation when cycling command names.
@@ -1204,7 +1224,11 @@ Classic Save As and unnamed-document saving use that same argument UI.
 Completion queries use real filesystem names. A typed prefix such as
 ~/pyth or ab filters the current path component; Tab/Shift+Tab cycle through
 matches, preserving user-editable paths. Enter on a directory navigates
-instead of saving it. The contextual path completion provider lists the
+instead of saving it. Tab/Shift+Tab continue cycling siblings until Enter;
+Enter on the chosen directory changes the listing to its immediate contents,
+without requiring any extra typed character. Contextual footer labels explain
+Enter: open directory versus Enter: save/open. Pending directory reads
+must be processed promptly without blocking the editor event loop. The contextual path completion provider lists the
 explicit directory or working directory; the separately planned recursive
 picker (§10.2) will search both Working directory and Home roots using the
 same matching rules. Directory listing/filtering must not block editing or
@@ -2103,8 +2127,23 @@ implemented through the shared mechanisms whenever possible.
   names. Use the same provider for open and save. Preserve existing
   overwrite and unsaved-data protection.
 - Use the common argument handling for all commands with parameters, not
-  ad hoc per-command rules. Delay automatic suggestions, not the input or
-  valid command execution; explicit Tab works without the idle delay.
+  ad hoc per-command rules. The suggestion delay in that checkpoint was
+  superseded by the immediate intentional-menu filtering rule in §5.3.
 - Status layout and comment foreground are as specified in §9.1. Tests verify
   the actual visual caret location rather than requiring technical byte
   offsets in the status bar.
+
+---
+
+## Clarifications after interactive checkpoint 0.0.15
+
+- Compact F1 order, paired keys, :shortcuts, description-only matching, and
+  explicit shortcut selection/execution follow §5.3 in every profile.
+- Enter opens a selected directory. Tab remains cyclic on its current level.
+  The same shared path UI is used by open and save.
+- Intentional window results update on each edit with no deliberate delay;
+  automatic modifier/prefix hints retain the 250 ms default. Measure
+  input-to-visible-result latency of actual binary filtering (including
+  insertion/deletion and stale-result checks) with a reproducible PTY test.
+- Keep checkpoints small enough for focused ergonomic review, without
+  reducing developer-side regression coverage.

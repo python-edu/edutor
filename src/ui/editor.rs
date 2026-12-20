@@ -355,10 +355,7 @@ impl Editor {
             Action::Quit => self.begin_exit(false, false),
             Action::Close => self.begin_exit(true, false),
             Action::Help => {
-                self.buffer_mut().prompt = Some(Prompt::Help {
-                    query: String::new(),
-                    top: 0,
-                });
+                self.buffer_mut().prompt = Some(Prompt::Help(help::Help::default()));
             }
             Action::Save => self.buffer_mut().request_save(false)?,
             Action::SaveAs => self.buffer_mut().request_save(true)?,
@@ -367,6 +364,30 @@ impl Editor {
             Action::Palette => self.palette = Some(Palette::default()),
             Action::GoToLine => self.palette = Some(Palette::arguments(Id::Goto)),
             Action::Notice(msg) => self.buffer_mut().message = msg.into(),
+        }
+        Ok(())
+    }
+    fn run_help(&mut self, run: help::Run) -> layout::Result<()> {
+        self.input.reset_sequence();
+        match run {
+            help::Run::OpenPalette => self.dispatch(Action::Palette)?,
+            help::Run::Profile => self.input.cycle(),
+            help::Run::Palette(id, arguments) => {
+                if !arguments && let Some(invocation) = super::palette::invocation(id) {
+                    self.palette_execute(invocation)?;
+                } else {
+                    self.palette = Some(Palette::arguments(id));
+                }
+            }
+            help::Run::Visual(_) if self.input.mode != Mode::Visual => {
+                self.buffer_mut().message = "Select text in Visual mode first".into();
+            }
+            help::Run::Keys(sequence) | help::Run::Visual(sequence) => {
+                let newline = self.buffer().newline;
+                if let Some(action) = self.input.run_help(sequence, self.size.rows(), newline) {
+                    self.dispatch(action)?;
+                }
+            }
         }
         Ok(())
     }
@@ -443,6 +464,9 @@ impl Editor {
                     _ => Command::DeleteLines { count },
                 };
                 self.dispatch(Action::Command(operation))?;
+            }
+            (Id::Shortcuts, _) => {
+                self.buffer_mut().prompt = Some(Prompt::Help(help::Help::full()));
             }
             (Id::Keys, _) => {
                 self.input.reset_sequence();
@@ -529,7 +553,7 @@ impl Editor {
             if self.input.observe_key(key, allow_hint) {
                 return Ok(());
             }
-            if matches!(self.buffer().prompt, Some(Prompt::Help { .. }))
+            if matches!(&self.buffer().prompt, Some(Prompt::Help(h)) if !h.choosing())
                 && key.kind == KeyEventKind::Press
                 && (key.code == KeyCode::F(3) && self.input.profile == Profile::Classic
                     || key.code == KeyCode::Char(':')
@@ -547,7 +571,7 @@ impl Editor {
                 self.dispatch(Action::Palette)?;
                 return Ok(());
             }
-            if matches!(self.buffer().prompt, Some(Prompt::Help { .. }))
+            if matches!(&self.buffer().prompt, Some(Prompt::Help(h)) if !h.choosing())
                 && self.input.recognizes_control(key)
             {
                 self.buffer_mut().prompt = None;
@@ -580,12 +604,25 @@ impl Editor {
             && key.kind == KeyEventKind::Press
             && key.code == KeyCode::F(4)
             && (self.buffer().prompt.is_none()
-                || matches!(self.buffer().prompt, Some(Prompt::Help { .. })))
+                || matches!(self.buffer().prompt, Some(Prompt::Help(_))))
             && self.pending_exit.is_none()
         {
             self.input.cycle();
-            if let Some(Prompt::Help { top, .. }) = &mut self.buffer_mut().prompt {
-                *top = 0;
+            if let Some(Prompt::Help(help)) = &mut self.buffer_mut().prompt {
+                help.reset_selection();
+            }
+            return Ok(());
+        }
+        let profile = self.input.profile;
+        let size = self.size;
+        if let Some(Prompt::Help(help)) = &mut self.buffer_mut().prompt {
+            match help.event(event, profile, size) {
+                help::Outcome::Stay => {}
+                help::Outcome::Close => self.buffer_mut().prompt = None,
+                help::Outcome::Run(run) => {
+                    self.buffer_mut().prompt = None;
+                    self.run_help(run)?;
+                }
             }
             return Ok(());
         }
@@ -654,7 +691,12 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> layout::Result<()> {
                 terminal.draw(&screen, editor.size)?;
                 redraw = false;
             }
-            let timeout = if editor.buffers.iter().all(Buffer::idle) && editor.prefix.is_empty() {
+            let loading = editor.palette.as_ref().is_some_and(Palette::loading)
+                || matches!(&editor.buffer().prompt, Some(Prompt::SaveAs(p)) if p.loading());
+            let timeout = if !loading
+                && editor.buffers.iter().all(Buffer::idle)
+                && editor.prefix.is_empty()
+            {
                 Duration::from_millis(100)
             } else {
                 Duration::from_millis(5)

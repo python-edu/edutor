@@ -2,3 +2,4 @@
 .DS_Store
 Thumbs.db
 /edutor-benchmark-*/
+/tests/__pycache__/

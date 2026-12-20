@@ -1,72 +1,466 @@
-//! Readable group/shortcut/description rows derived from the active keymap.
+//! One searchable help list, derived from actual profile bindings and the
+//! palette catalog. Search text and shortcut selection are separate states.
 use super::{
     input::{self, Profile},
     layout::{Size, fit},
+    palette::{self, Id},
     terminal::overlay_capacity,
 };
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind};
+use edutor::matching::{natural_cmp, rank};
 
-fn rows(query: &str, profile: Profile, size: Size) -> Vec<String> {
-    let query = query.to_lowercase();
-    let mut entries = input::help(profile);
-    entries.retain(|(group, key, desc)| {
-        query.is_empty()
-            || [*group, key.as_str(), *desc]
-                .iter()
-                .any(|s| s.to_lowercase().contains(&query))
-    });
-    let key_width = (size.width.saturating_sub(12) / 3).clamp(7, 22);
-    let mut rows = Vec::new();
-    let mut prev = "";
-    for (group, key, desc) in entries {
-        if group != prev {
-            rows.push(format!("[{group}]"));
-            prev = group;
-        }
-        let indent = key_width + 2;
-        let width = size.width.saturating_sub(10 + indent).max(1);
-        let mut line = if key.len() > key_width {
-            rows.push(key);
-            " ".repeat(indent)
-        } else {
-            format!("{key:<key_width$}  ")
-        };
-        let mut used = 0;
-        for word in desc.split_whitespace() {
-            if used > 0 && used + 1 + word.len() > width {
-                rows.push(line);
-                line = " ".repeat(indent);
-                used = 0;
-            }
-            if used > 0 {
-                line.push(' ');
-                used += 1;
-            }
-            line.push_str(word);
-            used += word.len();
-        }
-        rows.push(line);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Run {
+    Keys(&'static str),
+    Visual(&'static str),
+    Palette(Id, bool),
+    OpenPalette,
+    Profile,
+}
+
+#[derive(Clone)]
+pub(super) struct Entry {
+    description: &'static str,
+    group: &'static str,
+    shortcut: String,
+    run: Run,
+}
+fn compact(key: &str) -> String {
+    if key.split_whitespace().all(|s| s.chars().count() == 1) {
+        key.split_whitespace().collect()
+    } else {
+        key.to_owned()
     }
+}
+impl Entry {
+    pub fn new(description: &'static str, key: &str, run: Run) -> Self {
+        Self {
+            description,
+            group: "",
+            shortcut: compact(key),
+            run,
+        }
+    }
+    pub fn with_group(mut self, group: &'static str) -> Self {
+        self.group = group;
+        self
+    }
+}
+
+fn catalog(profile: Profile) -> Vec<Entry> {
+    let mut entries = input::help(profile);
+    let palette_key = if profile == Profile::Classic {
+        "Ctrl+: (F3 fallback)"
+    } else {
+        ":"
+    };
+    entries.extend([
+        Entry::new("Command palette", palette_key, Run::OpenPalette),
+        Entry::new("Switch profile", "F4", Run::Profile),
+    ]);
+    // Do not duplicate operations already available as direct bindings.
+    let mut commands = vec![
+        (Id::Open, true),
+        (Id::ForceClose, false),
+        (Id::Quit, false),
+        (Id::ForceQuit, false),
+        (Id::SaveClose, false),
+        (Id::SaveQuit, false),
+        (Id::Shortcuts, false),
+        (Id::Hints, false),
+    ];
+    if profile != Profile::Classic {
+        commands.extend([
+            (Id::Save, false),
+            (Id::Save, true),
+            (Id::New, false),
+            (Id::Close, false),
+        ]);
+    } else {
+        commands.extend([(Id::Up, true), (Id::Down, true)]);
+    }
+    if profile == Profile::EduSel {
+        entries.push(Entry::new(
+            "Go to absolute line N (e.g. 10gg)",
+            "Ngg",
+            Run::Palette(Id::Goto, true),
+        ));
+    } else if profile == Profile::Vim {
+        entries.push(Entry::new(
+            "Go to absolute line N (e.g. 10G)",
+            "NG",
+            Run::Palette(Id::Goto, true),
+        ));
+    }
+    if profile == Profile::Vim {
+        commands.extend([(Id::Next, false), (Id::Previous, false)]);
+    }
+    for (id, args) in commands {
+        let key = format!(
+            "{}{}{}",
+            if profile == Profile::Classic {
+                "Ctrl+: "
+            } else {
+                ":"
+            },
+            palette::name(id),
+            if args {
+                match id {
+                    Id::Save => " filename",
+                    Id::Up | Id::Down => " N",
+                    _ => "",
+                }
+            } else {
+                ""
+            }
+        );
+        entries.push(Entry::new(
+            palette::description(id, args),
+            &key,
+            Run::Palette(id, args),
+        ));
+    }
+    entries
+}
+
+/// A quick-help row may present two related directions or undo/redo on one line.
+/// Each choice retains its own operation when the user selects it.
+struct Row {
+    entries: Vec<Entry>,
+    label: String,
+    description: String,
+}
+fn single(entry: Entry) -> Row {
+    Row {
+        label: entry.shortcut.clone(),
+        description: entry.description.into(),
+        entries: vec![entry],
+    }
+}
+fn quick(profile: Profile, catalog: &[Entry]) -> Vec<Row> {
+    let keys: &[(&str, &str, &str)] = match profile {
+        Profile::EduSel => &[
+            ("i", "", "Enter Insert mode"),
+            ("Esc", "", "Cancel selection / return to Normal"),
+            ("h", "", "Move left"),
+            ("l", "", "Move right"),
+            ("j", "", "Move down"),
+            ("k", "", "Move up"),
+            ("gg", "", "Go to document start"),
+            ("ge", "", "Go to document end"),
+            ("x", "X", "Select lines forward / backward"),
+            ("d", "", "Delete character / selection"),
+            ("u", "U", "Undo / Redo"),
+        ],
+        Profile::Vim => &[
+            ("i", "", "Enter Insert mode"),
+            ("Esc", "", "Cancel selection / return to Normal"),
+            ("h", "", "Move left"),
+            ("l", "", "Move right"),
+            ("j", "", "Move down"),
+            ("k", "", "Move up"),
+            ("gg", "", "Go to document start"),
+            ("G", "", "Go to document end"),
+            ("x", "X", "Delete character forward / backward"),
+            ("dd", "", "Delete line"),
+            ("u", "Ctrl+r", "Undo / Redo"),
+        ],
+        Profile::Classic => &[
+            ("Esc", "", "Cancel selection"),
+            ("Left", "", "Move left"),
+            ("Right", "", "Move right"),
+            ("Down", "", "Move down"),
+            ("Up", "", "Move up"),
+            ("Ctrl+Up", "", "Go to document start"),
+            ("Ctrl+Down", "", "Go to document end"),
+            ("Shift+Down", "Shift+Up", "Select lines forward / backward"),
+            ("Delete", "", "Delete character / selection"),
+            ("Ctrl+z", "Ctrl+y", "Undo / Redo"),
+        ],
+    };
+    let by_run = |run| catalog.iter().find(|e| e.run == run).cloned().map(single);
+    let mut rows: Vec<_> = [Run::OpenPalette, Run::Profile]
+        .into_iter()
+        .filter_map(by_run)
+        .collect();
+    for (index, (key, second, desc)) in keys.iter().enumerate() {
+        // Put the file commands immediately after mode/cancel, before movement.
+        if index == if profile == Profile::Classic { 1 } else { 2 } {
+            let file = if profile == Profile::Classic {
+                [
+                    Run::Palette(Id::Open, true),
+                    Run::Keys("Ctrl+s"),
+                    Run::Keys("Ctrl+Shift+s"),
+                    Run::Keys("Ctrl+q"),
+                    Run::Palette(Id::ForceClose, false),
+                ]
+            } else {
+                [
+                    Run::Palette(Id::Open, true),
+                    Run::Palette(Id::Save, false),
+                    Run::Palette(Id::Save, true),
+                    Run::Palette(Id::Close, false),
+                    Run::Palette(Id::ForceClose, false),
+                ]
+            };
+            rows.extend(file.into_iter().filter_map(by_run));
+        }
+        let Some(first) = catalog.iter().find(|e| e.shortcut == *key).cloned() else {
+            continue;
+        };
+        let mut row = single(first);
+        row.description = (*desc).into();
+        if !second.is_empty() {
+            if let Some(other) = catalog.iter().find(|e| e.shortcut == *second).cloned() {
+                row.label = format!("{key} / {second}");
+                row.entries.push(other);
+            }
+        } else if profile != Profile::Classic && matches!(*key, "h" | "l" | "j" | "k") {
+            row.label = format!("{key} / N{key}");
+        }
+        rows.push(row);
+    }
+    rows.extend(by_run(Run::Palette(Id::Shortcuts, false)));
     rows
+}
+
+#[derive(Default)]
+pub(super) struct Help {
+    full: bool,
+    query: String,
+    selection: Option<usize>,
+    typed: Option<String>,
+    top: usize,
+}
+pub(super) enum Outcome {
+    Stay,
+    Close,
+    Run(Run),
+}
+impl Help {
+    pub fn full() -> Self {
+        Self {
+            full: true,
+            ..Self::default()
+        }
+    }
+    pub fn choosing(&self) -> bool {
+        self.selection.is_some() || self.typed.is_some()
+    }
+    pub fn reset_selection(&mut self) {
+        self.selection = None;
+        self.typed = None;
+        self.top = 0;
+    }
+    fn rows(&self, profile: Profile) -> Vec<Row> {
+        let catalog = catalog(profile);
+        if !self.full && self.query.is_empty() {
+            return quick(profile, &catalog);
+        }
+        let mut entries: Vec<_> = catalog
+            .into_iter()
+            .filter_map(|e| rank(e.description, &self.query).map(|r| (r, e)))
+            .collect();
+        entries.sort_by(|(ar, a), (br, b)| {
+            ar.cmp(br)
+                .then_with(|| natural_cmp(a.description, b.description))
+                .then_with(|| a.group.cmp(b.group))
+                .then_with(|| natural_cmp(&a.shortcut, &b.shortcut))
+        });
+        entries.into_iter().map(|(_, e)| single(e)).collect()
+    }
+    fn choices(&self, profile: Profile) -> Vec<Entry> {
+        self.rows(profile)
+            .into_iter()
+            .flat_map(|r| r.entries)
+            .collect()
+    }
+    fn selected(&self, choices: &[Entry]) -> Option<usize> {
+        if let Some(typed) = &self.typed {
+            let normalized = typed.replace(' ', "");
+            choices
+                .iter()
+                .position(|e| e.shortcut.replace(' ', "") == normalized)
+        } else {
+            self.selection.filter(|&i| i < choices.len())
+        }
+    }
+    fn choose(&mut self, profile: Profile, backward: bool) {
+        let choices = self.choices(profile);
+        if choices.is_empty() {
+            return;
+        }
+        let index = match self.selected(&choices) {
+            Some(i) if backward => (i + choices.len() - 1) % choices.len(),
+            Some(i) => (i + 1) % choices.len(),
+            None if backward => choices.len() - 1,
+            None => 0,
+        };
+        self.typed = None;
+        self.selection = Some(index);
+    }
+    pub fn event(&mut self, event: Event, profile: Profile, size: Size) -> Outcome {
+        match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
+                KeyCode::Esc | KeyCode::F(1) => return Outcome::Close,
+                KeyCode::Tab | KeyCode::BackTab => self.choose(
+                    profile,
+                    key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT),
+                ),
+                KeyCode::Down | KeyCode::Up if key.modifiers.is_empty() => {
+                    self.choose(profile, key.code == KeyCode::Up);
+                }
+                KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                    let choices = self.choices(profile);
+                    if let Some(i) = self.selected(&choices) {
+                        return Outcome::Run(choices[i].run);
+                    }
+                    if !self.choosing() {
+                        self.choose(profile, false);
+                    }
+                }
+                KeyCode::Backspace => {
+                    if self.choosing() {
+                        if let Some(typed) = &mut self.typed {
+                            if typed.pop().is_none() {
+                                self.reset_selection();
+                            }
+                        } else {
+                            self.reset_selection();
+                        }
+                    } else {
+                        self.query.pop();
+                        self.top = 0;
+                    }
+                }
+                KeyCode::PageUp => {
+                    self.top = self.top.saturating_sub(capacity(size));
+                    self.selection = None;
+                    self.typed = None;
+                }
+                KeyCode::PageDown => {
+                    self.top = (self.top + capacity(size))
+                        .min(self.rows(profile).len().saturating_sub(capacity(size)));
+                    self.selection = None;
+                    self.typed = None;
+                }
+                _ if self.choosing() => {
+                    if let Some(token) = input::key_name(key) {
+                        let typed = self.typed.get_or_insert_with(String::new);
+                        typed.push_str(&token);
+                        self.selection = None;
+                    }
+                }
+                KeyCode::Char(c)
+                    if !c.is_control() && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+                {
+                    self.query.push(c);
+                    self.top = 0;
+                }
+                _ => {}
+            },
+            Event::Paste(text) if !self.choosing() => {
+                self.query.extend(text.chars().filter(|c| !c.is_control()));
+                self.top = 0;
+            }
+            Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::ScrollUp => {
+                    self.top = self.top.saturating_sub(3);
+                    self.selection = None;
+                    self.typed = None;
+                }
+                MouseEventKind::ScrollDown => {
+                    self.top =
+                        (self.top + 3).min(self.rows(profile).len().saturating_sub(capacity(size)));
+                    self.selection = None;
+                    self.typed = None;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        Outcome::Stay
+    }
+    pub fn label(&self, profile: Profile) -> String {
+        format!(
+            "{} | {}  ·  {}: ",
+            profile.name(),
+            if self.full { "Shortcuts" } else { "Help" },
+            if self.choosing() {
+                "Shortcut"
+            } else {
+                "Search"
+            }
+        )
+    }
+    pub fn lines(&self, profile: Profile, size: Size) -> Vec<String> {
+        let rows = self.rows(profile);
+        let choices: Vec<_> = rows
+            .iter()
+            .flat_map(|r| r.entries.iter().cloned())
+            .collect();
+        let selected = self.selected(&choices);
+        let selected_row = selected.and_then(|i| {
+            let mut first = 0;
+            rows.iter().position(|r| {
+                first += r.entries.len();
+                i < first
+            })
+        });
+        let value = if let Some(typed) = &self.typed {
+            typed
+        } else if let Some(index) = selected {
+            &choices[index].shortcut
+        } else {
+            &self.query
+        };
+        let mut out = vec![format!("{}{value}", self.label(profile))];
+        let cap = capacity(size);
+        let top = if let Some(index) = selected_row {
+            self.top.min(index).max(index.saturating_sub(cap - 1))
+        } else {
+            self.top
+        }
+        .min(rows.len().saturating_sub(cap));
+        let full = self.full || !self.query.is_empty();
+        let width = size.width.saturating_sub(12).max(10);
+        let max_key = rows.iter().map(|r| r.label.len()).max().unwrap_or(1);
+        let key_width = max_key.min((width / 2).max(5));
+        let desc_width = rows
+            .iter()
+            .map(|r| r.description.len())
+            .max()
+            .unwrap_or(1)
+            .min(width.saturating_sub(key_width + 3).max(1));
+        for (i, row) in rows.iter().enumerate().skip(top).take(cap) {
+            let mark = if selected_row == Some(i) { '>' } else { ' ' };
+            let (left, right, col) = if full {
+                (
+                    fit(&row.description, desc_width),
+                    fit(&row.label, key_width),
+                    desc_width,
+                )
+            } else {
+                (
+                    fit(&row.label, key_width),
+                    fit(&row.description, desc_width),
+                    key_width,
+                )
+            };
+            out.push(format!("{mark} {left:<col$}  {right}"));
+        }
+        out.push(if self.typed.is_some() && selected.is_none() {
+            "No matching shortcut  Tab: choose  Backspace: edit/search  Esc: close".into()
+        } else if self.choosing() {
+            "Tab: next  Type shortcut  Enter: run  Backspace: edit/search  Esc: close".into()
+        } else {
+            "Tab/↑↓: choose  Enter: select  Esc: close".into()
+        });
+        out
+    }
 }
 pub(super) fn capacity(size: Size) -> usize {
     overlay_capacity(size).saturating_sub(2).max(1)
-}
-pub(super) fn max_top(query: &str, profile: Profile, size: Size) -> usize {
-    rows(query, profile, size)
-        .len()
-        .saturating_sub(capacity(size))
-}
-pub(super) fn lines(query: &str, top: usize, profile: Profile, size: Size) -> Vec<String> {
-    let all = rows(query, profile, size);
-    let top = top.min(all.len().saturating_sub(capacity(size)));
-    let last = (top + capacity(size)).min(all.len());
-    let mut out = vec![format!("{} | Help  ·  Search: {query}", profile.name())];
-    out.extend(all.into_iter().skip(top).take(capacity(size)));
-    out.push(format!(
-        "↑↓ Scroll  Esc Close  {}–{last} rows",
-        if last == 0 { 0 } else { top + 1 }
-    ));
-    out
 }
 pub(super) fn prefix(prefix: &str, items: Vec<(String, &'static str)>, size: Size) -> Vec<String> {
     let mut rows = vec![if prefix == "Ctrl" {
@@ -94,22 +488,50 @@ pub(super) fn prefix(prefix: &str, items: Vec<(String, &'static str)>, size: Siz
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::KeyEvent;
+    fn key(code: KeyCode) -> Event {
+        Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
     #[test]
-    fn shortcut_and_description_columns_align() {
+    fn search_then_type_shortcut_and_run() {
         let size = Size {
-            width: 100,
-            height: 28,
+            width: 120,
+            height: 32,
         };
-        let lines = rows("", Profile::Classic, size);
-        let undo = lines
-            .iter()
-            .find(|line| line.starts_with("Ctrl+z"))
-            .unwrap();
-        let redo = lines
-            .iter()
-            .find(|line| line.starts_with("Ctrl+y"))
-            .unwrap();
-        assert_eq!(undo.find("Undo"), redo.find("Redo"));
-        assert!(rows("nonexistent command xyz", Profile::Classic, size).is_empty());
+        let mut h = Help::default();
+        for ch in "word".chars() {
+            h.event(key(KeyCode::Char(ch)), Profile::EduSel, size);
+        }
+        assert!(
+            h.rows(Profile::EduSel)
+                .iter()
+                .all(|row| row.description.to_lowercase().contains("word"))
+        );
+        h.event(key(KeyCode::Tab), Profile::EduSel, size);
+        h.event(key(KeyCode::Char('b')), Profile::EduSel, size);
+        assert!(matches!(
+            h.event(key(KeyCode::Enter), Profile::EduSel, size),
+            Outcome::Run(Run::Keys("b"))
+        ));
+        let mut h = Help::full();
+        h.query = "Ctrl+y".into();
+        assert!(h.rows(Profile::Classic).is_empty());
+        h.query = "document start".into();
+        h.event(key(KeyCode::Tab), Profile::Classic, size);
+        h.event(
+            Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::CONTROL)),
+            Profile::Classic,
+            size,
+        );
+        assert!(matches!(
+            h.event(key(KeyCode::Enter), Profile::Classic, size),
+            Outcome::Run(Run::Keys("Ctrl+Up"))
+        ));
+        h.query = "save".into();
+        assert!(
+            h.rows(Profile::Classic)
+                .iter()
+                .all(|r| r.description.to_lowercase().contains("save"))
+        );
     }
 }

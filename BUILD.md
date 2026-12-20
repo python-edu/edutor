@@ -199,3 +199,14 @@ output file. `ready_observed_ms` is elapsed time until the benchmark obtains
 the prepared snapshot after its scheduled inputs; it is not precisely timed
 copy completion. Command/viewport timing includes polling but no terminal
 rendering. See [examples/opening_results.txt](examples/opening_results.txt).
+
+## Popup filtering latency
+
+```bash
+python3 tests/popup_latency.py target/release/edutor
+```
+
+With a second executable argument the same benchmark compares releases.
+The fixture has 120 sample files plus two matching targets; 24 insertion/
+deletion observations measure PTY input to receipt of the correct visible
+results, including the absence of stale matches. No GUI paint time is measured.

@@ -3,10 +3,7 @@
 use super::{layout::Size, paths, terminal::overlay_capacity};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use edutor::matching::{natural_cmp, rank};
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Id {
@@ -30,6 +27,7 @@ pub(super) enum Id {
     Down,
     Keys,
     Hints,
+    Shortcuts,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Arg {
@@ -94,15 +92,15 @@ impl Entry {
 }
 #[rustfmt::skip]
 const ENTRIES: &[Entry] = &[
-    command(Save, "w", "w", Arg::Path { required: false }, "Save", &[]).with_argument_usage("w <path>", "Save As"),
-    command(SaveClose, "wq", "wq", Arg::None, "Save and close document", &[]),
-    command(SaveQuit, "wqa", "wqa", Arg::None, "Save all and quit editor", &[]),
+    command(Save, "w", "w", Arg::Path { required: false }, "Save file", &[]).with_argument_usage("w <path>", "Save As (new file name)"),
+    command(SaveClose, "wq", "wq", Arg::None, "Save and close file", &[]),
+    command(SaveQuit, "wqa", "wqa", Arg::None, "Save all files and quit editor", &[]),
     command(Goto, "goto", "goto <N>", Arg::Line, "Go to line number", &[]),
     command(FirstNonblank, "first-nonblank", "first-nonblank", Arg::None, "Go to first nonblank character", &[]),
-    command(New, "new", "new", Arg::None, "New document", &["enew"]),
-    command(Open, "o", "o <path>", Arg::Path { required: true }, "Open document", &["e"]),
-    command(Close, "q", "q", Arg::None, "Close document", &["bd"]),
-    command(ForceClose, "q!", "q!", Arg::None, "Discard changes and close document", &[]),
+    command(New, "new", "new", Arg::None, "Open new file", &["enew"]),
+    command(Open, "o", "o <path>", Arg::Path { required: true }, "Open file", &["e"]),
+    command(Close, "q", "q", Arg::None, "Close file", &["bd"]),
+    command(ForceClose, "q!", "q!", Arg::None, "Discard changes and close file", &[]),
     command(Quit, "qa", "qa", Arg::None, "Quit editor", &[]),
     command(ForceQuit, "qa!", "qa!", Arg::None, "Discard all changes and quit editor", &[]),
     command(Next, "bn", "bn", Arg::None, "Next buffer", &["bnext"]),
@@ -113,6 +111,7 @@ const ENTRIES: &[Entry] = &[
     command(Up, "move-up", "move-up <N>", Arg::Count, "Move up N lines to line start", &[]),
     command(Down, "move-down", "move-down <N>", Arg::Count, "Move down N lines to line start", &[]),
     command(Keys, "keys", "keys", Arg::None, "Inspect terminal key events", &[]),
+    command(Shortcuts, "shortcuts", "shortcuts", Arg::None, "Show all shortcuts", &[]),
     command(Hints, "hints", "hints [on/off]", Arg::Choice { values: &["on", "off"], required: false }, "Toggle prefix hints", &[]),
 ];
 fn entry(id: Id) -> &'static Entry {
@@ -123,6 +122,23 @@ fn lookup(name: &str) -> Option<&'static Entry> {
         .iter()
         .find(|e| e.name == name || e.aliases.contains(&name))
 }
+/// A selected palette entry uses its same typed argument validation.
+pub(super) fn invocation(id: Id) -> Option<Invocation> {
+    parse(entry(id), "", false)
+        .ok()
+        .filter(|_| !entry(id).arg.required())
+}
+pub(super) fn description(id: Id, arguments: bool) -> &'static str {
+    let e = entry(id);
+    if arguments {
+        e.argument_usage.map_or(e.description, |(_, desc)| desc)
+    } else {
+        e.description
+    }
+}
+pub(super) fn name(id: Id) -> &'static str {
+    entry(id).name
+}
 #[derive(Clone, Copy)]
 struct Suggestion {
     entry: &'static Entry,
@@ -132,7 +148,7 @@ struct Suggestion {
 }
 fn matches(query: &str) -> Vec<Suggestion> {
     let query = query.trim();
-    let exact = ENTRIES.iter().any(|e| e.name.eq_ignore_ascii_case(query));
+    let command_prefix = ENTRIES.iter().any(|e| e.name.eq_ignore_ascii_case(query));
     let entries = ENTRIES.iter().flat_map(|e| {
         let primary = Suggestion {
             entry: e,
@@ -150,13 +166,10 @@ fn matches(query: &str) -> Vec<Suggestion> {
     let mut results: Vec<_> = entries
         .filter_map(|s| {
             let name_rank = rank(s.syntax, query);
-            let r = if exact {
+            let r = if command_prefix {
                 name_rank.filter(|&r| r <= 1)
             } else {
-                name_rank
-                    .into_iter()
-                    .chain(rank(s.description, query))
-                    .min()
+                rank(s.description, query)
             }?;
             Some((r, s))
         })
@@ -187,6 +200,7 @@ struct Cycle {
     query: String,
     index: usize,
 }
+#[derive(Default)]
 pub(super) struct Palette {
     input: String,
     command: Option<Id>,
@@ -196,26 +210,7 @@ pub(super) struct Palette {
     fixed_command: bool,
     caret: usize,
     pending_enter: bool,
-    visible_at: Instant,
-    visible: bool,
     error: String,
-}
-impl Default for Palette {
-    fn default() -> Self {
-        Self {
-            input: String::new(),
-            command: None,
-            cycle: None,
-            listing: None,
-            pending_tabs: Vec::new(),
-            fixed_command: false,
-            caret: 0,
-            pending_enter: false,
-            visible_at: Instant::now() + Duration::from_millis(250),
-            visible: false,
-            error: String::new(),
-        }
-    }
 }
 impl Palette {
     pub fn arguments(id: Id) -> Self {
@@ -232,7 +227,6 @@ impl Palette {
         self.pending_tabs.clear();
         self.pending_enter = false;
         self.error.clear();
-        self.visible = true;
         self.update_listing();
     }
     fn update_listing(&mut self) {
@@ -248,15 +242,7 @@ impl Palette {
         self.pending_tabs.clear();
         self.pending_enter = false;
         self.error.clear();
-        self.visible_at = Instant::now() + Duration::from_millis(250);
-        self.visible = false;
-        if self
-            .listing
-            .as_ref()
-            .is_some_and(|l| !l.matches(&self.input))
-        {
-            self.listing = None;
-        }
+        self.update_listing();
     }
     fn type_char(&mut self, ch: char) {
         if ch == ' '
@@ -307,7 +293,6 @@ impl Palette {
         }
     }
     fn complete(&mut self, backwards: bool) {
-        self.visible = true;
         self.error.clear();
         if self.command.is_none() {
             if self.cycle.is_none()
@@ -366,13 +351,6 @@ impl Palette {
     }
     pub fn tick(&mut self) -> (bool, Outcome) {
         let mut changed = false;
-        if !self.visible && Instant::now() >= self.visible_at {
-            self.visible = true;
-            changed = true;
-        }
-        if self.visible && self.cycle.is_none() {
-            self.update_listing();
-        }
         if self.listing.as_mut().is_some_and(paths::Listing::tick) {
             changed = true;
             let pending = std::mem::take(&mut self.pending_tabs);
@@ -401,7 +379,6 @@ impl Palette {
                     self.input = dir;
                     self.caret = self.input.len();
                     self.changed();
-                    self.visible = true;
                     return Outcome::Stay;
                 }
             }
@@ -417,14 +394,12 @@ impl Palette {
         } else {
             // Keep the search non-destructive; invalid input is never guessed.
             self.error = "Unknown or not yet implemented command".into();
-            self.visible = true;
             return Outcome::Stay;
         };
         match result {
             Ok(invocation) => Outcome::Run(invocation),
             Err(error) => {
                 self.error = error.into();
-                self.visible = true;
                 Outcome::Stay
             }
         }
@@ -476,6 +451,9 @@ impl Palette {
         }
         Outcome::Stay
     }
+    pub fn loading(&self) -> bool {
+        self.listing.as_ref().is_some_and(paths::Listing::loading)
+    }
     pub fn caret(&self) -> usize {
         self.caret
     }
@@ -515,44 +493,56 @@ impl Palette {
             .max(1);
         let selected = self.cycle.as_ref().map_or(0, |c| c.index);
         let query = self.query();
-        if self.visible {
-            if self.command.is_some() {
-                let values = self.values();
-                let start = selected
-                    .saturating_sub(capacity - 1)
-                    .min(values.len().saturating_sub(capacity));
-                rows.extend(values.into_iter().skip(start).take(capacity));
-                if !notice.is_empty() {
-                    rows.push(notice.into());
-                }
-            } else {
-                let entries = matches(query);
-                let column = entries.iter().map(|s| s.syntax.len()).max().unwrap_or(1);
-                let selected = if self.cycle.is_some() {
-                    entries
-                        .iter()
-                        .position(|s| s.entry.name == self.input)
-                        .unwrap_or(0)
-                } else {
-                    0
-                };
-                let start = selected
-                    .saturating_sub(capacity - 1)
-                    .min(entries.len().saturating_sub(capacity));
-                rows.extend(
-                    entries
-                        .into_iter()
-                        .skip(start)
-                        .take(capacity)
-                        .map(|s| format!("{:<column$}  {}", s.syntax, s.description)),
-                );
+        if self.command.is_some() {
+            let values = self.values();
+            let start = selected
+                .saturating_sub(capacity - 1)
+                .min(values.len().saturating_sub(capacity));
+            rows.extend(values.into_iter().skip(start).take(capacity));
+            if !notice.is_empty() {
+                rows.push(notice.into());
             }
+        } else {
+            let entries = matches(query);
+            let column = entries.iter().map(|s| s.syntax.len()).max().unwrap_or(1);
+            let selected = if self.cycle.is_some() {
+                entries
+                    .iter()
+                    .position(|s| s.entry.name == self.input)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let start = selected
+                .saturating_sub(capacity - 1)
+                .min(entries.len().saturating_sub(capacity));
+            rows.extend(
+                entries
+                    .into_iter()
+                    .skip(start)
+                    .take(capacity)
+                    .map(|s| format!("{:<column$}  {}", s.syntax, s.description)),
+            );
         }
         if !self.error.is_empty() {
             rows.push(self.error.clone());
         }
         rows.push(String::new());
-        rows.push("Tab: complete   Enter: run   Esc: cancel".into());
+        let enter = if self
+            .command
+            .is_some_and(|id| matches!(entry(id).arg, Arg::Path { .. }))
+        {
+            if self.input.ends_with('/') || cfg!(windows) && self.input.ends_with('\\') {
+                "open directory"
+            } else if self.command == Some(Id::Save) {
+                "save"
+            } else {
+                "open"
+            }
+        } else {
+            "run"
+        };
+        rows.push(format!("Tab: complete   Enter: {enter}   Esc: cancel"));
         rows
     }
 }
@@ -648,6 +638,25 @@ mod tests {
             p.type_char(ch);
         }
         assert!(matches!(p.enter(), Outcome::Stay));
+    }
+    #[test]
+    fn explicit_palette_updates_without_a_timer() {
+        let size = Size {
+            width: 110,
+            height: 32,
+        };
+        let mut p = Palette::default();
+        p.type_char('w');
+        let rows = p.lines(size).join("\n");
+        assert!(rows.contains("Save file") && rows.contains("Save all files"));
+        assert!(!rows.contains("Open file"));
+        p.type_char('z');
+        assert!(!p.lines(size).join("\n").contains("Save file"));
+        p.event(Event::Key(crossterm::event::KeyEvent::new(
+            KeyCode::Backspace,
+            KeyModifiers::NONE,
+        )));
+        assert!(p.lines(size).join("\n").contains("Save file"));
     }
     #[test]
     fn command_and_choice_cycles_wrap() {

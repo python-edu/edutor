@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.16
+
+- Compact ordered F1 help and description-first searchable :shortcuts in all profiles.
+- Select/cycle or type a matching shortcut after Tab and execute with Enter.
+- Contextual Enter opens selected directories; Tab cycles siblings.
+- Immediate intentional-window filtering, faster asynchronous directory result delivery; existing automatic prefix-hint delay retained.
+- Regression and PTY latency tests cover these interactions.
+
 ## 0.0.15
 
 - One command/argument palette in all profiles, including direct Save As and unnamed-document saving.

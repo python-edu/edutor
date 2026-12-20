@@ -4,8 +4,9 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
 
-Version 0.0.15 unifies command and argument entry, contextual path completion and the status bar. It retains: multiple independent buffers,
-three profiles with a tested initial subset, aligned grouped help, extended
+Version 0.0.16 adds compact F1 help, searchable :shortcuts, immediate
+filtering and clearer directory navigation. It retains multiple independent
+buffers, three profiles with a tested initial subset, extended
 keyboard handling with legacy fallback, and refined built-in Edu Dark colors.
 Existing Unicode editing, progressive opening, Save/Save As and external
 reload are retained. The selection-first profile is now named EduSel.
@@ -16,8 +17,11 @@ cargo build --release --locked
 ```
 
 - F4 cycles Classic → EduSel → Vim → Classic without reopening documents.
-- F1 opens searchable help; Esc closes it. Classic Ctrl shortcuts execute
-  directly from open help while ordinary letters filter it. Ctrl+: opens
+- F1 opens quick help. Its final entry or :shortcuts opens the whole list.
+  Type descriptive words to search; Tab/Shift+Tab cycles choices, Enter runs
+  the selected shortcut. After Tab, type an exact shortcut to select it
+  directly, then Enter. Esc closes; Backspace returns to search.
+  Classic Ctrl shortcuts execute directly from Search focus. Ctrl+: opens
   the palette from help (plain colon also works inside Classic help).
   In EduSel and Vim, colon from F1 opens exactly the same empty palette.
 - Holding Ctrl in Classic opens hints when the terminal supplies standalone
@@ -70,9 +74,9 @@ cargo build --release --locked
   goto, profile, hints and count commands use the same argument handling.
   The contextual path listing covers the current/explicit directory; the
   full recursive file picker remains pending.
-- Command palette starts empty and searches contiguous command names and
-  descriptions (exact, prefix, substring); automatic suggestions wait for
-  250 ms of idle typing, while Enter and Tab act immediately. Tab/Shift+Tab
+- Command palette starts empty and searches descriptions (exact, prefix,
+  substring); an exact command token shows its command family. Intentional
+  suggestions update immediately. Tab/Shift+Tab
   cycle matching command names or argument values. The bottom bar shows
   profile, separately colored modal state, abbreviated path, line position,
   and right-aligned clickable F1 Help; byte offsets are not shown.

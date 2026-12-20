@@ -878,11 +878,11 @@ def navigation_regressions(binary, directory):
         terminal.action(b"\x11", b"1 untouched")
         terminal.action(b"\x10", b"alpha beta gamma")
         terminal.action(b"\x1bOP", b"Classic | Help")
-        terminal.action(b"qa", b"Ctrl+:, qa, Enter")
+        terminal.action(b"quit editor", b"Ctrl+: qa")
         terminal.action(b"\x1b", (b"Classic", b"Ln"))
         terminal.action(b"\x1bOP", b"Classic | Help")
-        terminal.action(b"count then ctrl+g", b"count then Ctrl+g")
-        terminal.expect(b"Go directly to absolute line N")
+        terminal.action(b"absolute line", b"count then Ctrl+g")
+        terminal.expect(b"Go to absolute line N")
         terminal.action(b"\x1b", (b"Classic", b"Ln"))
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
         terminal.action(b"gg3l", Cursor(4, 1, 8))
@@ -945,11 +945,11 @@ def till_and_save_dialogs(binary, directory):
         terminal.action(b":w\r", b"Already saved")
         assert path.stat().st_mtime_ns == stamp
         assert b"Unsaved edits" not in ESCAPE.sub(b"", terminal.output)
-        terminal.action(b":w", b"Save all and quit editor")
+        terminal.action(b":w", b"Save all files and quit editor")
         visible = ESCAPE.sub(b"", terminal.output)
         for label in (b"Save As", b"wq", b"wqa", b"Tab: complete", b"Enter: run", b"Esc: cancel"):
             assert label in visible, label
-        for label in (b"New document", b"Select N whole lines", b"Switch Classic"):
+        for label in (b"Open new file", b"Select N whole lines", b"Switch Classic"):
             assert label not in visible, label
         terminal.action(b" abc", b"Command w: abc")
         assert b"\x1b[48;2;23;27;32m\x1b[38;2;194;201;212mabc" in terminal.output
@@ -1159,7 +1159,7 @@ def palette_arguments_and_status(binary, directory):
         # F1 opens exactly the same empty palette in both modal profiles.
         terminal.action(b"\x1bOP", b"EduSel | Help")
         terminal.action(b":", b"Command: ")
-        terminal.expect(b"Save and close document")
+        terminal.expect(b"Save and close file")
         assert field + b" " in terminal.output
         assert b"Search: :" not in ESCAPE.sub(b"", terminal.output)
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
@@ -1181,8 +1181,9 @@ def palette_arguments_and_status(binary, directory):
             terminal.action(b"\t", b"Command w: " + expected)
             assert field + expected in terminal.output
         terminal.action(b"\x1b[Z", b"Command w: ab-dir/")
+        terminal.expect(b"Enter: open directory")
         terminal.action(b"\r", b"Command w: ab-dir/")
-        terminal.drain(0.35)
+        terminal.drain(0.05)
         assert (work / "ab-dir").is_dir()
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
         # Space is exactly equivalent to Tab for entering argument mode.
@@ -1225,6 +1226,103 @@ def palette_arguments_and_status(binary, directory):
         terminal.dispose()
         raise
     print("palette_arguments_and_status: empty modal help entry, immediate save, common argument label and color, path filtering/natural order, cyclic completion, directory navigation, HOME expansion, fast Tab+Enter, new-file save, validation, shared open and profile choices, overwrite protection, status roles OK")
+
+
+def searchable_shortcuts(binary, directory):
+    work = directory / "shortcut-fixtures"
+    work.mkdir()
+    first = work / "first.md"
+    second = work / "second.py"
+    original = b"alpha beta gamma\nsecond line\n"
+    first.write_bytes(original)
+    second.write_bytes(b"untouched\n")
+    folder = work / "subdirectory"
+    folder.mkdir()
+    (work / "subdirectory02").mkdir()
+    (folder / "inside01.txt").write_text("one")
+    (folder / "inside02.txt").write_text("two")
+    t = Terminal(binary, [first, second], (36, 124), cwd=work)
+    try:
+        t.expect((b"Classic", b"first.md", b"second.py"))
+        # Classic uses the same search/choice interaction and actual actions.
+        t.action(b"\x1bOP", (b"Classic | Help", b"Show all shortcuts"))
+        t.action(b"word", (b"Search: word", b"Ctrl+Left", b"Ctrl+Right"))
+        t.action(b"\t", b"Shortcut:")
+        t.action(b"\x1b[1;5C", b"Shortcut: Ctrl+Right")
+        t.action(b"\r", Cursor(6, 1, 3))
+        t.action(b"\x1b[27u", Cursor(6, 1, 3))
+        t.action(b"\x1bOP", b"Classic | Help")
+        t.action(b"document start", b"Ctrl+Up")
+        t.action(b"\t", b"Shortcut:")
+        t.action(b"\x1b[1;5A", b"Shortcut: Ctrl+Up")
+        t.action(b"\r", Cursor(1, 1, 3))
+        t.action(b"\x1bOS", b"EduSel    NORMAL")
+        t.action(b"gl\x1b[27u", Cursor(16, 1, 3))
+        t.action(b"\x1bOP", (b"EduSel | Help", b"Show all shortcuts"))
+        frame = ESCAPE.sub(b"", t.output)
+        ordered = [b"Command palette", b"Switch profile", b"Enter Insert mode",
+                   b"Cancel selection", b"Open file", b"Save file", b"Save As",
+                   b"Close file", b"Discard changes", b"h / Nh", b"l / Nl",
+                   b"j / Nj", b"k / Nk", b"Go to document start", b"Go to document end",
+                   b"x / X", b"Delete character / selection", b"u / U", b"Show all shortcuts"]
+        positions = [frame.index(item) for item in ordered]
+        assert positions == sorted(positions), frame
+        t.action(b"word", (b"Search: word", b"Select backward to word start"))
+        t.action(b"\t", b"Shortcut:")
+        t.action(b"b", b"Shortcut: b")
+        t.action(b"\r", Cursor(12, 1, 3))
+        # Match the documented backward range and exact saved contents.
+        t.action(b"bd:w\r", b"Saved")
+        assert first.read_bytes() == b"alpha gamma\nsecond line\n"
+        t.action(b"u:w\r", b"Saved")
+        assert first.read_bytes() == original
+        # The final F1 entry opens the same full list as :shortcuts.
+        t.action(b"\x1bOP", b"EduSel | Help")
+        t.action(b"\x1b[Z", b"Shortcut: :shortcuts")
+        t.action(b"\r", b"EduSel | Shortcuts")
+        t.action(b"file", (b"Search: file", b"Open file", b"Save file"))
+        frame = ESCAPE.sub(b"", t.output).rsplit(b"EduSel | Shortcuts", 1)[-1]
+        assert frame.find(b"Open file") < frame.find(b":o"), frame
+        assert b"Select word" not in frame
+        t.action(b"\x7f"*4 + b"zzzzno-match", b"Search: zzzzno-match")
+        frame = ESCAPE.sub(b"", t.output).rsplit(b"EduSel | Shortcuts", 1)[-1]
+        assert b"Open file" not in frame and b"Save file" not in frame
+        t.action(b"\x1b[27u", b"EduSel    NORMAL")
+        t.action(b":shortcuts\r", b"EduSel | Shortcuts")
+        t.action(b"undo", (b"Search: undo", b"Undo"))
+        t.action(b"\t", b"Shortcut: u")
+        t.action(b"\t", b"Shortcut: u")
+        t.action(b"\x1b[27u", b"EduSel    NORMAL")
+        # Directory choice remains on the sibling level until Enter; Enter
+        # shows real children, first Tab then cycles them without dummy input.
+        t.action(b":w sub\t", (b"Command w: subdirectory/", b"Enter: open directory"))
+        t.action(b"\t", b"Command w: subdirectory02/")
+        t.action(b"\t", b"Command w: subdirectory/")
+        t.action(b"\r", (b"subdirectory/inside01.txt", b"subdirectory/inside02.txt"))
+        t.action(b"\t", b"Command w: subdirectory/inside01.txt")
+        t.action(b"\t", b"Command w: subdirectory/inside02.txt")
+        t.action(b"\t", b"Command w: subdirectory/inside01.txt")
+        t.action(b"\x1b[27u", b"EduSel    NORMAL")
+        t.action(b"\x1bOS", b"Vim    NORMAL")
+        t.action(b"gg", Cursor(1, 1, 3))
+        t.action(b":shortcuts\r", b"Vim | Shortcuts")
+        t.action(b"word", (b"Search: word", b"Go to next word"))
+        t.action(b"\t", b"Shortcut:")
+        t.action(b"w", b"Shortcut: w")
+        t.action(b"\r", Cursor(7, 1, 3))
+        t.action(b"\x1bOS", b"Classic")
+        t.action(b"\x1bORshortcuts\r", b"Classic | Shortcuts")
+        t.action(b"save", (b"Search: save", b"Save file", b"Ctrl+s"))
+        t.action(b"\x1b[27u", b"Classic")
+        t.send(QUIT_ALL)
+        t.close()
+        assert first.read_bytes() == original
+        assert second.read_bytes() == b"untouched\n"
+        assert (folder / "inside01.txt").read_text() == "one"
+    except BaseException:
+        t.dispose()
+        raise
+    print("searchable_shortcuts: quick order and paired rows, all profiles, both entry points, description-only matching, typed shortcut dispatch, cyclic selection, nested directory traversal, exact persisted bytes OK")
 
 
 def key_diagnostic(binary, directory):
@@ -1274,6 +1372,7 @@ def main():
         till_and_save_dialogs(binary, directory)
         palette_and_counted_arrows(binary, directory)
         palette_arguments_and_status(binary, directory)
+        searchable_shortcuts(binary, directory)
         key_diagnostic(binary, directory)
         new_file(binary, directory)
         external_changes(binary, directory)

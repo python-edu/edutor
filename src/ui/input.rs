@@ -329,7 +329,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Go to next nonblank run",
+        "Go to next WORD (nonblank run)",
         "",
         "W",
         "W",
@@ -340,7 +340,7 @@ const BINDINGS: &[Binding] = &[
     ),
     bind!(
         "Navigate / Movement",
-        "Go to previous nonblank run",
+        "Go to previous WORD (nonblank run)",
         "",
         "B",
         "B",
@@ -1192,7 +1192,7 @@ impl Input {
 fn cmds(command: Command) -> Action {
     Action::Command(command)
 }
-fn key_name(event: KeyEvent) -> Option<String> {
+pub(super) fn key_name(event: KeyEvent) -> Option<String> {
     use KeyCode::*;
     let ctrl = event.modifiers.contains(KeyModifiers::CONTROL)
         && !event.modifiers.contains(KeyModifiers::ALT);
@@ -1238,120 +1238,115 @@ fn key_name(event: KeyEvent) -> Option<String> {
         name
     })
 }
-pub(super) fn help(profile: Profile) -> Vec<(&'static str, String, &'static str)> {
+/// Execute only a registered key sequence, through the ordinary dispatcher.
+/// The help list never parses arbitrary query text into key events.
+impl Input {
+    pub(super) fn run_help(
+        &mut self,
+        sequence: &str,
+        page: usize,
+        newline: &str,
+    ) -> Option<Action> {
+        if self.profile != Profile::Classic && self.mode == Mode::Insert && sequence != "Esc" {
+            return Some(Action::Notice(
+                "Return to Normal before using this shortcut",
+            ));
+        }
+        self.reset_sequence();
+        let mut action = None;
+        for token in sequence.split_whitespace() {
+            action = self.key(event_from_token(token), page, newline);
+        }
+        action
+    }
+}
+
+pub(super) fn help(profile: Profile) -> Vec<super::help::Entry> {
+    use super::help::{Entry, Run};
     let mut rows = Vec::new();
     for b in BINDINGS {
         let k = b.keys[profile.index()].trim();
-        if !k.is_empty() && !matches!(b.op, Op::Palette) {
-            let key = if matches!(b.op, Op::Count) {
-                "Ctrl+digits or Ctrl+u digits"
-            } else {
-                k
-            };
-            rows.push((
-                b.group,
-                key.into(),
-                if matches!(b.op, Op::Count) {
-                    "Set count N (e.g. Ctrl+5) for next operation"
-                } else {
-                    b.description(profile)
-                },
-            ));
+        if k.is_empty() || matches!(b.op, Op::Palette) {
+            continue;
         }
+        let desc = match b.op {
+            Op::Count => "Set count N: Ctrl+digits or Ctrl+u then digits",
+            Op::Save => "Save file",
+            Op::SaveAs => "Save As (new file name)",
+            Op::New => "Open new file",
+            Op::Close => "Close file",
+            Op::GoToLine => "Go to absolute line N (or count then Ctrl+g)",
+            Op::SelectLines(Fw) if profile == Profile::Classic => {
+                "Select lines forward (count then Down)"
+            }
+            Op::SelectLines(B) if profile == Profile::Classic => {
+                "Select lines backward (count then Up)"
+            }
+            Op::Move(Word { direction: Fw, .. }) if profile == Profile::Classic => {
+                "Select word and spaces (count then Right)"
+            }
+            Op::Move(Word { direction: B, .. }) if profile == Profile::Classic => {
+                "Select backward to word start (count then Left)"
+            }
+            Op::Move(DocumentStart) => "Go to document start",
+            Op::Move(DocumentEnd) => "Go to document end",
+            Op::Find(_, _) => b.description(profile),
+            Op::Cancel if profile != Profile::Classic => "Cancel selection / return to Normal",
+            _ => b.description(profile),
+        };
+        rows.push(Entry::new(desc, k, Run::Keys(k)).with_group(b.group));
     }
-    if profile != Profile::Classic {
+    if profile == Profile::Vim {
         rows.extend([
-            ("File / Documents", ":w".into(), "Save current document"),
-            (
-                "File / Documents",
-                ":w filename".into(),
-                "Save with new name",
-            ),
-            ("File / Documents", ":new".into(), "New document"),
-            ("File / Documents", ":q".into(), "Close current document"),
-            ("File / Documents", ":qa".into(), "Quit all documents"),
+            Entry::new("Delete word on line", "dw", Run::Keys("d w")),
+            Entry::new("Change line(s)", "cc", Run::Keys("c c")),
+            Entry::new("Delete visual selection", "d (Visual)", Run::Visual("d")),
+            Entry::new("Change visual selection", "c (Visual)", Run::Visual("c")),
         ]);
-        if profile == Profile::EduSel {
-            rows.push((
-                "Navigate / Movement",
-                "N gg".into(),
-                "Go to absolute line N (e.g. 10gg)",
-            ));
-            rows.push((
-                "Navigate / Movement",
-                "N j/k".into(),
-                "Move N lines to line start (e.g. 5j)",
-            ));
-        }
-        if profile == Profile::Vim {
-            rows.extend([
-                (
-                    "File / Buffers",
-                    ":bn / :bp".into(),
-                    "Next / Previous buffer",
-                ),
-                ("Edit / Text", "dw".into(), "Delete word on line"),
-                ("Edit / Lines", "c c".into(), "Change line(s)"),
-                (
-                    "Edit / Text",
-                    "visual d / c".into(),
-                    "Delete / Change selection",
-                ),
-            ]);
-        }
-        rows.push(("Edit / Text", "INSERT: Esc".into(), "Return to Normal"));
     }
     if profile == Profile::Classic {
-        rows.push((
-            "File / Documents",
-            "Ctrl+:, qa, Enter".into(),
-            "Quit all documents",
-        ));
-        rows.push((
-            "Navigate / Movement",
-            "count then Up/Down".into(),
-            "Select N whole lines (N = digits)",
-        ));
-        rows.push((
-            "Navigate / Selection",
-            "count then Left/Right".into(),
-            "Select N words (e.g. Ctrl+5, Right)",
-        ));
-        rows.push((
-            "Navigate / Movement",
-            "count then Ctrl+g".into(),
-            "Go directly to absolute line N (e.g. Ctrl+5, Ctrl+g)",
-        ));
-        rows.push((
-            "Navigate / Selection",
-            "Shift+Left/Right".into(),
-            "Extend character selection",
-        ));
+        rows.extend([
+            Entry::new(
+                "Extend character selection left",
+                "Shift+Left",
+                Run::Keys("Shift+Left"),
+            ),
+            Entry::new(
+                "Extend character selection right",
+                "Shift+Right",
+                Run::Keys("Shift+Right"),
+            ),
+        ]);
     }
-    // Preserve subgroup order even when extra rows were appended.
-    rows.sort_by_key(|r| {
-        let group = match r.0.split('/').next().unwrap().trim() {
-            "File" => 0,
-            "Navigate" => 1,
-            "Edit" => 2,
-            "Tools" => 3,
-            _ => 4,
-        };
-        (group, r.0)
-    });
-    let palette = if profile == Profile::Classic {
-        "Ctrl+: (F3 fallback)"
-    } else {
-        ":"
-    };
-    rows.splice(
-        0..0,
-        [
-            ("Config / Editor", palette.into(), "Command palette"),
-            ("Config / Editor", "F4".into(), "Switch profile"),
-        ],
-    );
     rows
+}
+
+fn event_from_token(token: &str) -> KeyEvent {
+    let (token, mut mods) = token
+        .strip_prefix("Ctrl+")
+        .map_or((token, KeyModifiers::NONE), |t| (t, KeyModifiers::CONTROL));
+    let token = token.strip_prefix("Shift+").map_or(token, |t| {
+        mods |= KeyModifiers::SHIFT;
+        t
+    });
+    let code = match token {
+        "Left" => KeyCode::Left,
+        "Right" => KeyCode::Right,
+        "Up" => KeyCode::Up,
+        "Down" => KeyCode::Down,
+        "Home" => KeyCode::Home,
+        "End" => KeyCode::End,
+        "PageUp" => KeyCode::PageUp,
+        "PageDown" => KeyCode::PageDown,
+        "Backspace" => KeyCode::Backspace,
+        "Delete" => KeyCode::Delete,
+        "Esc" => KeyCode::Esc,
+        t => {
+            assert_eq!(t.chars().count(), 1, "bad key token {t}");
+            KeyCode::Char(t.chars().next().unwrap())
+        }
+    };
+    KeyEvent::new(code, mods)
 }
 
 #[cfg(test)]
@@ -1386,33 +1381,6 @@ mod tests {
         );
         i.cycle();
         assert_eq!(i.profile, Profile::Classic);
-    }
-    fn event_from_token(token: &str) -> KeyEvent {
-        let (token, mut mods) = token
-            .strip_prefix("Ctrl+")
-            .map_or((token, KeyModifiers::NONE), |t| (t, KeyModifiers::CONTROL));
-        let token = token.strip_prefix("Shift+").map_or(token, |t| {
-            mods |= KeyModifiers::SHIFT;
-            t
-        });
-        let code = match token {
-            "Left" => KeyCode::Left,
-            "Right" => KeyCode::Right,
-            "Up" => KeyCode::Up,
-            "Down" => KeyCode::Down,
-            "Home" => KeyCode::Home,
-            "End" => KeyCode::End,
-            "PageUp" => KeyCode::PageUp,
-            "PageDown" => KeyCode::PageDown,
-            "Backspace" => KeyCode::Backspace,
-            "Delete" => KeyCode::Delete,
-            "Esc" => KeyCode::Esc,
-            t => {
-                assert_eq!(t.chars().count(), 1, "bad key token {t}");
-                KeyCode::Char(t.chars().next().unwrap())
-            }
-        };
-        KeyEvent::new(code, mods)
     }
 
     #[test]

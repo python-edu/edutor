@@ -1241,3 +1241,24 @@ help hit region to the renderer. Important status feedback can displace the
 path/line field on narrow screens. Cursor correctness tests now inspect
 terminal caret coordinates and document line positions rather than using
 technical byte columns in the normal UI.
+
+## Searchable shortcut selection and immediate filtering (0.0.16)
+
+Help builds executable entries from the binding catalog and typed palette IDs.
+Quick help is an ordered projection of those entries, pairing related keys
+on one line. The full list filters descriptions with the shared matcher and
+natural ordering. Its search query and explicit shortcut choice are distinct
+states; cycling choices preserves the query, and Enter dispatches the chosen
+registered sequence through Input or the existing typed palette invocation.
+No arbitrary search string is replayed as editing events. Mode-dependent
+shortcuts are checked before dispatch. The same Help state serves the three
+profiles, F1 and :shortcuts. The current list supports keyboard choice and
+mouse scrolling; mouse row selection remains pending.
+
+The palette no longer has the 250 ms visibility timer described for 0.0.15.
+A directory change starts a cancellable listing request immediately; cached
+names are filtered and rendered on each edit. While a listing is pending,
+the event loop uses the existing 5 ms active timeout instead of 100 ms idle
+polling. Enter on a directory clears the original sibling cycle and loads
+its contents; contextual footer text distinguishes entering a directory from
+saving/opening a file. Automatic prefix hints keep their own unchanged delay.
