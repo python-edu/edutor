@@ -4,8 +4,8 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
 
-Version 0.0.17 refines compact F1 help and searchable :shortcuts with
-logical command families, live text highlights and clearer descriptions. It retains multiple independent
+Version 0.0.18 refines F1 help and searchable :shortcuts with grouped action words,
+contrasting selected rows, and counted shortcut execution. It retains multiple independent
 buffers, three profiles with a tested initial subset, extended
 keyboard handling with legacy fallback, and refined built-in Edu Dark colors.
 Existing Unicode editing, progressive opening, Save/Save As and external
@@ -19,11 +19,15 @@ cargo build --release --locked
 - F4 cycles Classic → EduSel → Vim → Classic without reopening documents.
 - F1 opens quick help. Its final entry or :shortcuts opens the whole list.
   Type descriptive words to search; matching text is highlighted, and the
-  selected description uses a muted violet foreground. Related Save and
-  Insert variants follow a logical order within the same match rank.
+  selected row uses a brighter grey-magenta foreground in both columns.
+  Match highlights are visible only during search. Related actions share a
+  leading description word; Save and Insert variants keep their logical order
+  within the same match rank.
   Tab/Shift+Tab cycles choices, Enter runs
   the selected shortcut. After Tab, type an exact shortcut to select it
-  directly, then Enter. Esc closes; Backspace returns to search.
+  directly, then Enter. For countable operations, type a number alone
+  or a complete counted shortcut (e.g. 5l or 5h in EduSel/Vim). Esc closes;
+  Backspace returns to search.
   Classic Ctrl shortcuts execute directly from Search focus. Ctrl+: opens
   the palette from help (plain colon also works inside Classic help).
   In EduSel and Vim, colon from F1 opens exactly the same empty palette.
@@ -44,8 +48,8 @@ cargo build --release --locked
 - Shared palette commands `:select-lines 5` and `:delete-lines 5` work in
   every profile, using the same operations as the corresponding key bindings.
 - Classic Ctrl+Shift+S opens the Save As path input. Ctrl+: opens the command
-  palette; F3 is a legacy-terminal fallback for the palette and its Save As
-  command. In modal profiles use `:` directly. F2 is no longer assigned.
+  palette. In modal profiles use `:` directly. F2 and F3 are unassigned
+  in the released subset. The existing F1 palette entry remains available.
 - Classic Ctrl+G, line number and Enter jumps to that line; entering a
   count and pressing Ctrl+G makes the same absolute jump (e.g. Ctrl+5,
   Ctrl+G). For relative movement without selection, use palette
@@ -65,7 +69,7 @@ cargo build --release --locked
   Insert/Classic a vertical bar in the terminal default color. Modal status
   names have distinct muted foregrounds in a field separate from the
   profile name, on the ordinary status background.
-- If a terminal intercepts a shortcut, open `:keys` (in Classic: F3, then
+- If a terminal intercepts a shortcut, open `:keys` (in Classic: Ctrl+:, then
   `keys`, Enter) to inspect received events without editing or exposing
   clipboard contents; Esc closes. Save As is also available via the palette
   command `w filename`. Pressing w then Enter saves immediately;
@@ -98,7 +102,7 @@ map --when-focus-on var:edutor_active ctrl+shift+n
 Reload Kitty's configuration (e.g. `kill -SIGUSR1 "$KITTY_PID"` inside Kitty on Linux) or restart Kitty. Edutor sets the Kitty window
 variable on entry and clears it on a normal exit. Requires a Kitty version
 supporting conditional mappings. Edutor never changes your terminal config;
-F3, then `w filename`, Enter works without the shifted shortcut.
+The existing F1 palette entry, then `w filename`, Enter works without the shifted shortcut.
 A terminal multiplexer or global OS shortcut may still consume events.
 
 The profiles are not complete emulations. The released Vim subset includes

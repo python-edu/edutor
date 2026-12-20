@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.18
+
+- One contrasting foreground for both columns of the selected result; live match highlights only during Search, with a blank line before controls.
+- Count-only and complete counted shortcuts in F1 use the existing dispatcher; correct left/right result and invalid-input handling.
+- Group descriptions by leading action word without changing match rank or semantic family order.
+- Remove Classic F3 palette fallback; retain Ctrl+: and existing F1 access.
+
 ## 0.0.17
 
 - Logical Save and Insert family order within the existing exact/prefix/substring ranks; ordinary descriptions retain natural ordering.

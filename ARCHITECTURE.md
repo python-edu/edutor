@@ -1064,7 +1064,7 @@ disambiguated/alternate keys, all-key reporting and event types; legacy
 terminals ignore the private CSI sequence. It pops the mode at exit and resets
 cursor shape and focus reporting. No blocking capability probe delays opening.
 Raw PTY protocol tests are not graphical-terminal or physical-keyboard tests.
-F3 remains Classic's portable palette entry if Ctrl+: is not deliverable;
+F3 was a temporary palette entry, removed in 0.0.18;
 F2 is removed. Save As is a typed-path operation until the real picker is ready.
 
 The renderer consumes a marked modal status span and editor-owned UI colors.
@@ -1107,8 +1107,8 @@ key events and paste length before ordinary dispatch, exits with Esc, and
 does not edit documents or expose clipboard contents. A terminal may intercept
 or transform Ctrl+Shift+S; neither the diagnostic nor the editor can recover
 the intended physical key from a different event. The decoder tests both
-supported shifted-S encodings; F3 opens the palette in Classic if Ctrl+:
-or the Save As shortcut is unavailable.
+supported shifted-S encodings. Since 0.0.18, use the existing F1 palette
+entry if Ctrl+: or the Save As shortcut is unavailable.
 
 The terminal adapter requests the active filename RGB color with OSC 12
 on entering modal Normal/Visual, and resets the cursor default with OSC
@@ -1281,3 +1281,24 @@ theme foregrounds, gives the match color precedence over selection color,
 and coalesces adjacent same-color graphemes. The query remains intact during
 completion. The mechanism is shared by help, command palette, path and enum
 arguments without embedding escape codes in content or adding dependencies.
+
+
+## Selected rows, description groups and counted help (0.0.18)
+
+Help and palette use their common description comparator with the leading
+action word as the default group key. Existing explicit family metadata is
+still secondary to match rank. Close/quit force variants use the same leading
+action word as the protected operation. The shared menu renderer applies the
+selection foreground to both columns and the marker, and suppresses matching
+spans after a choice. Search state remains available internally. Footer spacing
+is explicit in the row layout.
+
+Help resolves an edited Shortcut field against the effective catalog, with
+optional positive numeric count. A count alone uses the original chosen row;
+a complete registered shortcut selects its own row. Unsupported counts and
+unrecognized text cannot execute. Countable entries carry the registered key
+sequence, including absolute-line variants; the ordinary input dispatcher
+consumes the pending count. No separate movement/selection implementation or
+new keyboard binding is introduced. Classic plain arrows with a count are
+selection operations, not a counted variant of its single-step move row.
+The F3 palette fallback has been removed in both editor and Help.

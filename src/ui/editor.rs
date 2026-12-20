@@ -322,7 +322,7 @@ impl Editor {
         if let Some(events) = &self.key_events {
             let mut rows = vec!["Terminal input test | Esc closes".to_owned()];
             rows.push("Press a shortcut; text and commands are not executed.".into());
-            let capacity = help::capacity(self.size).saturating_sub(1);
+            let capacity = super::terminal::overlay_capacity(self.size).saturating_sub(3);
             rows.extend(
                 events
                     .iter()
@@ -367,7 +367,7 @@ impl Editor {
         }
         Ok(())
     }
-    fn run_help(&mut self, run: help::Run) -> layout::Result<()> {
+    fn run_help(&mut self, run: help::Run, count: Option<u32>) -> layout::Result<()> {
         self.input.reset_sequence();
         match run {
             help::Run::OpenPalette => self.dispatch(Action::Palette)?,
@@ -384,7 +384,10 @@ impl Editor {
             }
             help::Run::Keys(sequence) | help::Run::Visual(sequence) => {
                 let newline = self.buffer().newline;
-                if let Some(action) = self.input.run_help(sequence, self.size.rows(), newline) {
+                if let Some(action) =
+                    self.input
+                        .run_help(sequence, count, self.size.rows(), newline)
+                {
                     self.dispatch(action)?;
                 }
             }
@@ -555,14 +558,13 @@ impl Editor {
             }
             if matches!(&self.buffer().prompt, Some(Prompt::Help(h)) if !h.choosing())
                 && key.kind == KeyEventKind::Press
-                && (key.code == KeyCode::F(3) && self.input.profile == Profile::Classic
-                    || key.code == KeyCode::Char(':')
-                        && !key.modifiers.intersects(
-                            KeyModifiers::ALT
-                                | KeyModifiers::SUPER
-                                | KeyModifiers::META
-                                | KeyModifiers::HYPER,
-                        ))
+                && (key.code == KeyCode::Char(':')
+                    && !key.modifiers.intersects(
+                        KeyModifiers::ALT
+                            | KeyModifiers::SUPER
+                            | KeyModifiers::META
+                            | KeyModifiers::HYPER,
+                    ))
             {
                 // In help only, a bare colon is a safe fallback for terminals
                 // which drop the Control modifier of a shifted colon.
@@ -619,9 +621,9 @@ impl Editor {
             match help.event(event, profile, size) {
                 help::Outcome::Stay => {}
                 help::Outcome::Close => self.buffer_mut().prompt = None,
-                help::Outcome::Run(run) => {
+                help::Outcome::Run(run, count) => {
                     self.buffer_mut().prompt = None;
-                    self.run_help(run)?;
+                    self.run_help(run, count)?;
                 }
             }
             return Ok(());

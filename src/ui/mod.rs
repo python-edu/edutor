@@ -440,6 +440,7 @@ impl Buffer {
                     } else {
                         "Unsaved edits or queued input".into()
                     },
+                    String::new(),
                     "save   discard   cancel (Esc)".into(),
                 ])
             }
@@ -456,11 +457,13 @@ impl Buffer {
             Some(Prompt::ConfirmOverwrite(stamp)) => Some(vec![
                 "Replace existing file?".into(),
                 stamp.path().display().to_string(),
+                String::new(),
                 "y Replace   Esc Cancel".into(),
             ]),
             Some(Prompt::Recovery(path)) => Some(vec![
                 "Export recovery to a new file".into(),
                 format!("Path: {path}"),
+                String::new(),
                 "Enter Export   Esc Cancel".into(),
             ]),
             None => None,

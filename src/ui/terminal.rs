@@ -332,7 +332,7 @@ impl Terminal {
                         SetBackgroundColor(WIDGET),
                         Print(" ".repeat(rest.min(padding)))
                     )?;
-                } else if screen.overlay_mnemonics && i == 1 {
+                } else if screen.overlay_mnemonics && i == 2 {
                     for (n, ch) in visible.char_indices() {
                         if matches!(n, 0 | 7 | 17) {
                             queue!(
@@ -355,8 +355,8 @@ impl Terminal {
                     if spans.is_empty() {
                         queue!(out, Print(visible))?;
                     } else {
-                        // Each non-overlapping run is emitted once. Match
-                        // foreground has priority over the selected row color.
+                        // Emit each contiguous style run once. Selection and
+                        // search highlighting are mutually exclusive.
                         let mut start = 0;
                         let mut color = WIDGET_TEXT;
                         for (index, grapheme) in visible.grapheme_indices(true) {

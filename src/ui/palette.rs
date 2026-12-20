@@ -105,12 +105,12 @@ const ENTRIES: &[Entry] = &[
     command(New, "new", "new", Arg::None, "Open new file", &["enew"]),
     command(Open, "o", "o <path>", Arg::Path { required: true }, "Open file", &["e"]),
     command(Close, "q", "q", Arg::None, "Close file", &["bd"]),
-    command(ForceClose, "q!", "q!", Arg::None, "Discard changes and close file", &[]),
+    command(ForceClose, "q!", "q!", Arg::None, "Close file (discard changes)", &[]),
     command(Quit, "qa", "qa", Arg::None, "Quit editor", &[]),
-    command(ForceQuit, "qa!", "qa!", Arg::None, "Discard all changes and quit editor", &[]),
-    command(Next, "bn", "bn", Arg::None, "Next buffer", &["bnext"]),
-    command(Previous, "bp", "bp", Arg::None, "Previous buffer", &["bprevious"]),
-    command(Profile, "profile", "profile <name>", Arg::Choice { values: &["classic", "edusel", "vim"], required: true }, "Switch Classic, EduSel or Vim", &[]),
+    command(ForceQuit, "qa!", "qa!", Arg::None, "Quit editor (discard all changes)", &[]),
+    command(Next, "bn", "bn", Arg::None, "Switch to next buffer", &["bnext"]),
+    command(Previous, "bp", "bp", Arg::None, "Switch to previous buffer", &["bprevious"]),
+    command(Profile, "profile", "profile <name>", Arg::Choice { values: &["classic", "edusel", "vim"], required: true }, "Switch profile: Classic, EduSel, Vim", &[]),
     command(SelectLines, "select-lines", "select-lines [N]", Arg::Count, "Select N whole lines", &[]),
     command(DeleteLines, "delete-lines", "delete-lines [N]", Arg::Count, "Delete N whole lines", &[]),
     command(Up, "move-up", "move-up <N>", Arg::Count, "Move up by N lines to line start (e.g. 5)", &[]),
@@ -537,9 +537,8 @@ impl Palette {
                 rows.result(
                     value,
                     offset.min(len)..len,
-                    fragment,
+                    if self.cycle.is_some() { "" } else { fragment },
                     self.cycle.is_some() && i == selected,
-                    false,
                 );
             }
             if !notice.is_empty() {
@@ -574,9 +573,12 @@ impl Palette {
                 rows.result(
                     text,
                     search,
-                    query.trim(),
+                    if self.cycle.is_some() {
+                        ""
+                    } else {
+                        query.trim()
+                    },
                     self.cycle.is_some() && i == selected,
-                    false,
                 );
             }
         }

@@ -30,7 +30,7 @@ pub(super) const VISUAL_MODE: Color = rgb(0xD2BAD9);
 pub(super) const COMMENT: Color = rgb(0x848D88);
 pub(super) const COMMAND: Color = rgb(0xA2C9E0);
 
-// Muted filename-family violet, lightened for readable selected descriptions.
-pub(super) const MENU_SELECTED: Color = rgb(0xC0A2C0);
-// Matching text stays distinct even within a selected description.
+// Brighter filename-family violet for both columns of the selected result.
+pub(super) const MENU_SELECTED: Color = rgb(0xE1B9DD);
+// Matching text is distinct in search focus only.
 pub(super) const MENU_MATCH: Color = rgb(0xC6C8A8);

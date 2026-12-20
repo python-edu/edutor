@@ -26,6 +26,7 @@ pub(super) struct Entry {
     shortcut: String,
     run: Run,
     family: Family,
+    counted: Option<&'static str>,
 }
 fn compact(key: &str) -> String {
     if key.split_whitespace().all(|s| s.chars().count() == 1) {
@@ -42,7 +43,12 @@ impl Entry {
             shortcut: compact(key),
             run,
             family: None,
+            counted: None,
         }
+    }
+    pub fn with_count(mut self, sequence: &'static str) -> Self {
+        self.counted = Some(sequence);
+        self
     }
     pub fn with_family(mut self, family: Family) -> Self {
         self.family = family;
@@ -57,7 +63,7 @@ impl Entry {
 fn catalog(profile: Profile) -> Vec<Entry> {
     let mut entries = input::help(profile);
     let palette_key = if profile == Profile::Classic {
-        "Ctrl+: (F3 fallback)"
+        "Ctrl+:"
     } else {
         ":"
     };
@@ -91,17 +97,23 @@ fn catalog(profile: Profile) -> Vec<Entry> {
         commands.extend([(Id::Up, true), (Id::Down, true)]);
     }
     if profile == Profile::EduSel {
-        entries.push(Entry::new(
-            "Go to absolute line N (e.g. 10gg)",
-            "Ngg",
-            Run::Palette(Id::Goto, true),
-        ));
+        entries.push(
+            Entry::new(
+                "Go to absolute line N (e.g. 10gg)",
+                "Ngg",
+                Run::Palette(Id::Goto, true),
+            )
+            .with_count("g g"),
+        );
     } else if profile == Profile::Vim {
-        entries.push(Entry::new(
-            "Go to absolute line N (e.g. 10G)",
-            "NG",
-            Run::Palette(Id::Goto, true),
-        ));
+        entries.push(
+            Entry::new(
+                "Go to absolute line N (e.g. 10G)",
+                "NG",
+                Run::Palette(Id::Goto, true),
+            )
+            .with_count("G"),
+        );
     }
     if profile == Profile::Vim {
         commands.extend([(Id::Next, false), (Id::Previous, false)]);
@@ -247,7 +259,7 @@ pub(super) struct Help {
 pub(super) enum Outcome {
     Stay,
     Close,
-    Run(Run),
+    Run(Run, Option<u32>),
 }
 impl Help {
     pub fn full() -> Self {
@@ -289,12 +301,51 @@ impl Help {
             .flat_map(|r| r.entries)
             .collect()
     }
-    fn selected(&self, choices: &[Entry]) -> Option<usize> {
-        if let Some(typed) = &self.typed {
-            let normalized = typed.replace(' ', "");
+    /// The editable shortcut field is not a second search. Resolve only
+    /// catalog entries; a count alone applies to the originally chosen entry.
+    /// A complete explicit shortcut may identify a different registered row.
+    fn typed_match(&self, profile: Profile, choices: &[Entry]) -> Option<(Entry, Option<u32>)> {
+        let typed = self.typed.as_ref()?.replace(' ', "");
+        let catalog = catalog(profile);
+        let exact = |e: &&Entry| e.shortcut.replace(' ', "") == typed;
+        if let Some(entry) = choices
+            .iter()
+            .find(exact)
+            .or_else(|| catalog.iter().find(exact))
+        {
+            return Some((entry.clone(), None));
+        }
+        let text = if profile == Profile::Classic {
+            typed.strip_prefix("Ctrl+").unwrap_or(&typed)
+        } else {
+            &typed
+        };
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || text.starts_with('0') {
+            return None;
+        }
+        let count = text[..digits]
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n <= 100_000)?;
+        let key = &text[digits..];
+        let entry = if key.is_empty() {
+            choices.get(self.selection?)?
+        } else {
+            catalog.iter().find(|e| {
+                e.counted
+                    .is_some_and(|s| compact(s).replace(' ', "") == key)
+            })?
+        };
+        entry.counted?;
+        Some((entry.clone(), Some(count)))
+    }
+    fn selected(&self, profile: Profile, choices: &[Entry]) -> Option<usize> {
+        if self.typed.is_some() {
+            let (entry, _) = self.typed_match(profile, choices)?;
             choices
                 .iter()
-                .position(|e| e.shortcut.replace(' ', "") == normalized)
+                .position(|e| e.run == entry.run && e.shortcut == entry.shortcut)
         } else {
             self.selection.filter(|&i| i < choices.len())
         }
@@ -304,7 +355,7 @@ impl Help {
         if choices.is_empty() {
             return;
         }
-        let index = match self.selected(&choices) {
+        let index = match self.selected(profile, &choices) {
             Some(i) if backward => (i + choices.len() - 1) % choices.len(),
             Some(i) => (i + 1) % choices.len(),
             None if backward => choices.len() - 1,
@@ -326,8 +377,14 @@ impl Help {
                 }
                 KeyCode::Enter if key.kind == KeyEventKind::Press => {
                     let choices = self.choices(profile);
-                    if let Some(i) = self.selected(&choices) {
-                        return Outcome::Run(choices[i].run);
+                    if self.typed.is_some() {
+                        if let Some((entry, count)) = self.typed_match(profile, &choices) {
+                            let run =
+                                count.map_or(entry.run, |_| Run::Keys(entry.counted.unwrap()));
+                            return Outcome::Run(run, count);
+                        }
+                    } else if let Some(i) = self.selected(profile, &choices) {
+                        return Outcome::Run(choices[i].run, None);
                     }
                     if !self.choosing() {
                         self.choose(profile, false);
@@ -362,7 +419,6 @@ impl Help {
                     if let Some(token) = input::key_name(key) {
                         let typed = self.typed.get_or_insert_with(String::new);
                         typed.push_str(&token);
-                        self.selection = None;
                     }
                 }
                 KeyCode::Char(c)
@@ -408,12 +464,15 @@ impl Help {
         )
     }
     pub fn lines(&self, profile: Profile, size: Size) -> menu::Rows {
-        let rows = self.rows(profile);
+        let mut rows = self.rows(profile);
         let choices: Vec<_> = rows
             .iter()
             .flat_map(|r| r.entries.iter().cloned())
             .collect();
-        let selected = self.selected(&choices);
+        let selected = self.selected(profile, &choices);
+        let external = self
+            .typed_match(profile, &choices)
+            .filter(|_| selected.is_none());
         let selected_row = selected.and_then(|i| {
             let mut first = 0;
             rows.iter().position(|r| {
@@ -421,6 +480,15 @@ impl Help {
                 i < first
             })
         });
+        let selected_row = if let Some((entry, _)) = &external {
+            rows = vec![single(entry.clone())];
+            Some(0)
+        } else {
+            if self.typed.is_some() && selected_row.is_none() {
+                rows.clear();
+            }
+            selected_row
+        };
         let value = if let Some(typed) = &self.typed {
             typed
         } else if let Some(index) = selected {
@@ -471,12 +539,12 @@ impl Help {
             out.result(
                 text,
                 description,
-                &self.query,
+                if self.choosing() { "" } else { &self.query },
                 selected_row == Some(i),
-                true,
             );
         }
-        out.push(if self.typed.is_some() && selected.is_none() {
+        out.push(String::new());
+        out.push(if self.typed.is_some() && selected_row.is_none() {
             "No matching shortcut  Tab: choose  Backspace: edit/search  Esc: close".into()
         } else if self.choosing() {
             "Tab: next  Type shortcut  Enter: run  Backspace: edit/search  Esc: close".into()
@@ -487,7 +555,7 @@ impl Help {
     }
 }
 pub(super) fn capacity(size: Size) -> usize {
-    overlay_capacity(size).saturating_sub(2).max(1)
+    overlay_capacity(size).saturating_sub(3).max(1)
 }
 pub(super) fn prefix(prefix: &str, items: Vec<(String, &'static str)>, size: Size) -> Vec<String> {
     let mut rows = vec![if prefix == "Ctrl" {
@@ -506,7 +574,7 @@ pub(super) fn prefix(prefix: &str, items: Vec<(String, &'static str)>, size: Siz
     rows.extend(
         items
             .into_iter()
-            .take(capacity(size))
+            .take(overlay_capacity(size).saturating_sub(2).max(1))
             .map(|(key, desc)| format!("{:<key_width$}  {desc}", fit(&key, key_width))),
     );
     rows
@@ -551,6 +619,23 @@ mod tests {
                 .map(|(i, _)| i)
                 .collect();
             assert_eq!(indexes[3] - indexes[0], 3);
+            let ranks: Vec<_> = rows
+                .iter()
+                .map(|r| rank(&r.description, "s").unwrap())
+                .collect();
+            assert!(ranks.windows(2).all(|p| p[0] <= p[1]));
+            let prefix: Vec<_> = rows
+                .iter()
+                .filter(|r| r.description.starts_with('S'))
+                .map(|r| r.description.split_whitespace().next().unwrap())
+                .collect();
+            assert!(prefix.windows(2).all(|p| natural_cmp(p[0], p[1]).is_le()));
+            h.query = "close".into();
+            let close = h.rows(profile);
+            assert_eq!(close[0].description, "Close file");
+            assert_eq!(close[1].description, "Close file (discard changes)");
+            assert_eq!(close[2].description, "Save and close file");
+
             // Exact match always outranks family order.
             h.query = "Save all files and quit editor".into();
             assert_eq!(labels(&h, profile).len(), 1);
@@ -563,7 +648,7 @@ mod tests {
                     .collect::<Vec<_>>(),
                 [
                     "Quit editor",
-                    "Discard all changes and quit editor",
+                    "Quit editor (discard all changes)",
                     "Save all files and quit editor"
                 ]
             );
@@ -576,7 +661,7 @@ mod tests {
         assert_eq!(labels(&h, Profile::EduSel), ["A", "I"]);
     }
     #[test]
-    fn retained_query_and_selection_have_independent_style_spans() {
+    fn search_and_selected_rows_have_distinct_styles_and_footer_spacing() {
         use super::menu::Role;
         let size = Size {
             width: 120,
@@ -586,34 +671,113 @@ mod tests {
             query: "sa".into(),
             ..Help::default()
         };
-        h.choose(Profile::EduSel, false);
         let rows = h.lines(Profile::EduSel, size);
-        assert!(rows.lines[0].contains("Shortcut: :w"));
-        let spans = |role| {
-            rows.spans
-                .iter()
-                .filter(move |s| s.role == role)
-                .map(|s| (s.row, &rows.lines[s.row][s.range.clone()]))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(spans(Role::Selected), [(1, ">"), (1, "Save file")]);
         assert_eq!(
-            spans(Role::Match),
-            [(1, "Sa"), (2, "Sa"), (3, "Sa"), (4, "Sa")]
+            rows.spans
+                .iter()
+                .map(|s| (s.role, &rows.lines[s.row][s.range.clone()]))
+                .collect::<Vec<_>>(),
+            vec![(Role::Match, "Sa"); 4]
         );
+        for index in 1..=4 {
+            h.choose(Profile::EduSel, false);
+            let rows = h.lines(Profile::EduSel, size);
+            assert_eq!(rows.spans.len(), 1);
+            let span = &rows.spans[0];
+            assert_eq!(span.role, Role::Selected);
+            assert_eq!(span.row, index);
+            assert_eq!(span.range, 0..rows.lines[index].len());
+            assert!(rows.lines[index].starts_with("> Save"));
+            assert!(rows.lines[rows.lines.len() - 2].is_empty());
+        }
+        h.reset_selection();
+        assert_eq!(h.query, "sa");
+        assert_eq!(h.lines(Profile::EduSel, size).spans.len(), 4);
+        // Initial quick-help layout also colors the entire row, including its
+        // shortcut on the left.
+        let mut h = Help::default();
+        h.choose(Profile::Classic, false);
+        let rows = h.lines(Profile::Classic, size);
+        assert!(rows.lines[1].starts_with("> Ctrl+:"));
+        assert_eq!(rows.spans[0].range, 0..rows.lines[1].len());
+    }
+
+    #[test]
+    fn counted_shortcuts_resolve_to_registered_actions() {
+        let size = Size {
+            width: 120,
+            height: 32,
+        };
+        for profile in [Profile::EduSel, Profile::Vim] {
+            for (query, typed, sequence) in [
+                ("ri", "5", "l"),
+                ("ri", "5l", "l"),
+                ("left", "5", "h"),
+                ("left", "5h", "h"),
+                ("ri", "5h", "h"),
+                ("left", "5l", "l"),
+            ] {
+                let mut h = Help {
+                    query: query.into(),
+                    ..Help::default()
+                };
+                h.event(key(KeyCode::Enter), profile, size);
+                for ch in typed.chars() {
+                    h.event(key(KeyCode::Char(ch)), profile, size);
+                }
+                let rows = h.lines(profile, size);
+                let marked = &rows.lines[rows.spans[0].row];
+                assert!(
+                    marked.contains(if sequence == "h" {
+                        "Move left"
+                    } else {
+                        "Move right"
+                    }),
+                    "{marked}"
+                );
+                assert!(matches!(h.event(key(KeyCode::Enter), profile, size),
+                    Outcome::Run(Run::Keys(s), Some(5)) if s == sequence));
+            }
+            for bad in ["5r", "5q", "5:wqa", "100001l"] {
+                let mut h = Help {
+                    query: "ri".into(),
+                    ..Help::default()
+                };
+                h.choose(profile, false);
+                for ch in bad.chars() {
+                    h.event(key(KeyCode::Char(ch)), profile, size);
+                }
+                let rows = h.lines(profile, size);
+                assert!(rows.lines.last().unwrap().contains("No matching shortcut"));
+                assert!(rows.spans.is_empty());
+                assert!(matches!(
+                    h.event(key(KeyCode::Enter), profile, size),
+                    Outcome::Stay
+                ));
+            }
+        }
+        let mut h = Help {
+            query: "select lines forward".into(),
+            ..Help::default()
+        };
+        h.choose(Profile::Classic, false);
+        h.event(key(KeyCode::Char('5')), Profile::Classic, size);
+        assert!(matches!(
+            h.event(key(KeyCode::Enter), Profile::Classic, size),
+            Outcome::Run(Run::Keys("Shift+Down"), Some(5))
+        ));
+        let mut h = Help {
+            query: "absolute line".into(),
+            ..Help::default()
+        };
         h.choose(Profile::EduSel, false);
-        let rows = h.lines(Profile::EduSel, size);
-        assert!(rows.lines[0].contains("Shortcut: :w filename"));
-        assert!(
-            rows.spans
-                .iter()
-                .any(|s| s.row == 2 && s.role == Role::Selected)
-        );
-        assert!(
-            rows.spans
-                .iter()
-                .any(|s| s.row == 1 && s.role == Role::Match)
-        );
+        for ch in "5gg".chars() {
+            h.event(key(KeyCode::Char(ch)), Profile::EduSel, size);
+        }
+        assert!(matches!(
+            h.event(key(KeyCode::Enter), Profile::EduSel, size),
+            Outcome::Run(Run::Keys("g g"), Some(5))
+        ));
     }
     #[test]
     fn search_then_type_shortcut_and_run() {
@@ -634,7 +798,7 @@ mod tests {
         h.event(key(KeyCode::Char('b')), Profile::EduSel, size);
         assert!(matches!(
             h.event(key(KeyCode::Enter), Profile::EduSel, size),
-            Outcome::Run(Run::Keys("b"))
+            Outcome::Run(Run::Keys("b"), None)
         ));
         let mut h = Help::full();
         h.query = "Ctrl+y".into();
@@ -648,7 +812,7 @@ mod tests {
         );
         assert!(matches!(
             h.event(key(KeyCode::Enter), Profile::Classic, size),
-            Outcome::Run(Run::Keys("Ctrl+Up"))
+            Outcome::Run(Run::Keys("Ctrl+Up"), None)
         ));
         h.query = "save".into();
         assert!(

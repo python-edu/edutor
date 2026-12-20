@@ -11,7 +11,9 @@ fn main() -> ExitCode {
         }
         [argument] if argument == "--help" || argument == "-h" => {
             println!("Usage: edutor [FILE ... | --version | --help]");
-            println!("Open one or more files, or a new document. F1 Help, F4 profile, F3 palette.");
+            println!(
+                "Open one or more files, or a new document. F1 Help, F4 profile, Palette: Ctrl+: (Classic), : (modal)."
+            );
             return ExitCode::SUCCESS;
         }
         [separator, rest @ ..] if separator == "--" => rest.iter().map(PathBuf::from).collect(),

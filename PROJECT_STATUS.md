@@ -640,3 +640,30 @@ large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_du
 - No new text-editing commands or bindings. Physical Kitty rendering and
   hardware, Windows/macOS runtime, mouse row selection, recursive picker
   and persistent keymap configuration remain pending.
+
+## Version 0.0.18 verification
+
+- Linux x86_64, Rust 1.100.1: formatting, all-target check, strict Clippy,
+  73 library + 21 UI + 3 CLI tests (97 total) and release build passed.
+- F1 and :shortcuts distinguish Search (live matched contiguous text) from
+  Shortcut (entire row uses #E1B9DD, no individual match highlights).
+  Help, palette and path completion share the styling. Footer spacing is
+  separated from results. Leading action words group descriptions naturally
+  within the original matching ranks, preserving Save/Insert order.
+- F3 is no longer a palette key or listed as one. Existing Classic Ctrl+:
+  and F1 palette access are unchanged. Tests check F3 is inert in the editor
+  and F1, and all three supported Ctrl+colon encodings still work.
+- Counted help shortcuts reuse the existing dispatcher. In EduSel and Vim
+  count-only (5) and explicit (5l, 5h) move exactly five characters; selecting
+  the opposite direction updates the visible row. Invalid 5r does not
+  execute. Classic counted line selection deletes precisely the selected
+  lines, with exact undo and save bytes. No new standalone shortcut.
+- The extracted binary passed the complete ordinary terminal regression suite,
+  real Git and IPython callers, and both 30,000,000-row (2.37 GB) scenarios:
+  first useful frame 14.290 ms, 1000-scroll burst 10.286 ms, full ready
+  cursor 14071.966 ms (environment-dependent); early edits/history/save and
+  full byte match passed. Local path-filtering latency n=24 median 2.2 ms,
+  max 2.2 ms. See examples/terminal_results_018.txt.
+- Physical Kitty appearance/input, Windows/macOS runtime and planned
+  configuration/keymap editor remain unverified. PTY protocol tests do not
+  measure graphical GUI paint or key interception.

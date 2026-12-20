@@ -49,14 +49,15 @@ the start:
 The program also accepts one file or no files (empty document).
 F4 cycles profiles; F1 opens centered help for the current profile.
 Classic Ctrl+Q closes the current document, modal `:q` does the same;
-closing the last exits. `:qa` (Classic F3 palette) quits all, with an
+closing the last exits. `:qa` (Classic Ctrl+: palette) quits all, with an
 independent save/discard/cancel decision (s/d/c or Esc) for each dirty buffer.
 The shared wq and wqa commands save before closing, retain buffers on errors,
 and never ask for discard. Explicit q! / qa! discard changes and close/quit;
 searching for an action does not execute it.
 In Classic, Ctrl+S saves the current path and Ctrl+Shift+S opens Save As
-(when reported by the terminal). F3 opens the legacy fallback palette,
-where `w filename` is available. The palette starts empty in every profile.
+(when reported by the terminal). The canonical palette shortcut is Ctrl+:
+in Classic; F1's palette entry also opens it. F3 is not a palette binding.
+The palette supports `w filename`. The palette starts empty in every profile.
 Space or Tab after an exact command accepting arguments switches to its
 argument field; w Enter saves immediately. Tab/Shift+Tab cycle contiguous
 command or argument search results; directory enumeration runs in a worker.

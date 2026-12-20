@@ -467,24 +467,30 @@ canonical entry.
   the shared exact/prefix/substring natural matching (§10.2).
   When a command family has a meaningful order, use explicit shared catalog
   metadata to order its matching variants within the same match rank. Sort
-  families naturally by their descriptive name, and unrelated entries by
-  their descriptions. Never move a weaker match above an exact or prefix
-  match to keep a family together. For Save, order w, w filename, wq, wqa
+  groups naturally by the first action word of the description (Save,
+  Select, Move, Open, Close, Delete, Insert, Switch, etc.), then by the
+  defined family order or the natural description order. Use consistent
+  leading action words for related operations; standalone verbs are fine.
+  For example, a query s shows the contiguous Save, Select and other
+  S-leading groups above descriptions containing s elsewhere. Never move
+  a weaker match above an exact or prefix match to keep a group together.
+  For Save, order w, w filename, wq, wqa
   (equivalent actual Classic bindings); for Insert, order a, A, i, I where
   available. Preserve normal description ordering for unrelated operations,
   including Quit. Do not rank by raw key length, because that would mix
   unrelated operations. Keep searchable phrases such as Save As.
-- In both help layouts, selected descriptions and their > marker use a
-  subdued theme-controlled grey-magenta foreground, readable against the
-  overlay without a new background. In all searchable selector windows,
-  highlight the actual contiguous matching text with a distinct subdued
-  theme foreground as the query changes. Retain the match highlight when
-  cycling choices, using the original query rather than the completed value.
-  Highlight the searched column, not unrelated shortcut text; an exact
-  palette command-token search highlights command syntax, and a path
-  argument search highlights the matching filename component.
-  Keep controls and ordering unchanged; no fuzzy highlighting. Match and
-  selection presentation must not change strings or break Unicode graphemes.
+- In both help layouts, the selected row (both columns and its > marker)
+  uses a more contrasting light grey-magenta theme foreground without a new
+  background. In all searchable selector windows highlight the actual
+  contiguous matching text with its own theme foreground during Search
+  focus. On explicit choice (Tab or Enter), retain the original search
+  internally but hide all match highlights; only the full selected row has
+  the selection foreground. Restore match highlights when returning to
+  Search. Highlight the searched column during search, not unrelated
+  shortcut text; an exact palette command-token search highlights command
+  syntax, and a path argument search highlights the matching filename
+  component. No fuzzy highlighting. Match and selection presentation must
+  not change strings or break Unicode graphemes.
 - Use concise beginner-oriented quick-help descriptions: explain that the
   palette opens typed commands, list Classic/EduSel/Vim in F4, explain that
   Insert mode is for typing text, and tell the user to type a new filename
@@ -497,7 +503,15 @@ canonical entry.
   the selected actual operation; typing its exact shortcut in that field
   instead selects that operation (e.g. F1, word, Tab, b, Enter). The
   original search remains intact; Backspace returns to search from a
-  selected suggestion. Enter from search without a selection first selects
+  selected suggestion. For countable registered shortcuts, typing only a
+  positive number applies that count to the chosen operation; typing a
+  complete counted shortcut (e.g. 5l or 5h in EduSel/Vim) selects its actual
+  catalog operation, even if different from the search result. Display the
+  matching row, not the previously selected direction. Enter dispatches the
+  existing operation and count exactly as direct editing does; invalid or
+  unsupported shortcut text does not execute. Classic counted selections use
+  the existing count semantics, not invented counted movement shortcuts.
+  Enter from search without a selection first selects
   an item and never implicitly executes a destructive search result.
   Esc closes the overlay without changing the document. Use this same
   explicit selection/execution principle in applicable future lists.
@@ -507,11 +521,16 @@ canonical entry.
   normal/visual/insert actions must never accidentally type shortcut
   letters into the document. Diagnostic keys and redundant palette-only
   select-lines/delete-lines entries are not advertised as shortcuts.
-- Command palette opens with `:` in EduSel and Vim, and preferably Ctrl+:
-  in Classic, with terminal-portable access required. Opening the palette
+- Command palette opens with `:` in EduSel and Vim, and Ctrl+:
+  in Classic. Ctrl+: is the only direct Classic palette binding; do not
+  add F3 or another fallback key. If the terminal consumes Ctrl+:, use the
+  existing F1 palette entry (including the scoped colon behavior) or replace
+  the binding through the planned keymap configuration. Opening the palette
   starts with an empty input; the invocation key is never part of its input.
   Show actual available command syntax in the left column and short
   descriptions in the right column; controls belong to a separate footer.
+  Leave an empty line between results/content and the last control line in
+  every overlay that has such a footer.
   Filter descriptions case-insensitively using the shared contiguous matching
   and natural ordering (§10.2). An exact command token shows its command
   family (w shows only save commands), preserving literal command entry.
@@ -2077,8 +2096,9 @@ implemented through the shared mechanisms whenever possible.
   profile behavior (e.g. Go to document end, Select to line end). Classic
   displays palette commands as such, without suggesting a modal colon key.
 - Save As uses the existing w filename command; do not add saveas aliases
-  or duplicate command entries. F3 remains a reliable Classic palette fallback.
-  The contextual w Tab completion was refined after checkpoint 0.0.14.
+  or duplicate command entries. The old F3 palette fallback was rejected
+  and removed after checkpoint 0.0.17. The contextual w Tab completion was
+  refined after checkpoint 0.0.14.
 - Classic Ctrl+n/p cycles buffers; Ctrl+Shift+n creates a document. Scoped
   terminal cooperation may be required for shifted shortcuts.
 - Every release must pass regression tests for the reported issues, including
@@ -2178,11 +2198,28 @@ implemented through the shared mechanisms whenever possible.
 
 ## Clarifications after interactive checkpoint 0.0.16
 
-- Search highlights, selected-description color, semantic family ordering
-  within one match rank and beginner-oriented help descriptions are specified
-  in §5.3. Apply the same metadata and styling to all three profiles and
+- Search highlights, semantic family ordering within one match rank and
+  beginner-oriented help descriptions are specified in §5.3. Selected-row
+  color and highlight visibility were refined after checkpoint 0.0.17. Apply
+  the same metadata and styling to all three profiles and
   existing searchable help, palette and path completion windows.
 - Do not change actual editing behavior, bindings or query rank merely to
   improve help presentation. Test family adjacency on broad queries,
   independent exact matches, ordinary Quit ranking, live highlights after
   input and deletion, Tab cycling, and RGB output in the release binary.
+
+
+---
+
+## Clarifications after interactive checkpoint 0.0.17
+
+- No extra F3 palette shortcut. Keep one direct binding (Classic Ctrl+:,
+  EduSel/Vim :) and the existing F1 entry. Do not invent additional bindings.
+- Select the entire result row using a brighter theme foreground, without
+  changing its background. Search match highlighting stops during explicit
+  selection; a blank line separates the footer from the content.
+- Counted help shortcuts use their actual registered operation and the
+  existing profile-specific count dispatcher. Test count-only, full
+  counted shortcut, opposite direction, invalid input and exact caret
+  positions. Prefix grouping is driven by the leading action word of
+  descriptions, within the unchanged match ranks and semantic variant order.

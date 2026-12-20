@@ -27,7 +27,7 @@ def measure(binary):
                      env={"EDUTOR_CACHE_DIR": str(root / "cache")})
         try:
             t.expect((b"Classic", b"first.md"))
-            t.action(b"\x1bORw ", b"matched-target.txt")
+            t.action(b"\x1b[58;5uw ", b"matched-target.txt")
             samples = []
             for _ in range(12):
                 for event, query in [(b"matched", b"matched"), (b"\x7f"*7, b"")]:

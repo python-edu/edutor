@@ -917,18 +917,9 @@ impl Input {
         {
             return None;
         }
-        if event.kind == KeyEventKind::Press {
-            match event.code {
-                F(1) => {
-                    self.reset_sequence();
-                    return Some(Action::Help);
-                }
-                F(3) if self.profile == Profile::Classic => {
-                    self.reset_sequence();
-                    return Some(Action::Palette);
-                } // temporary portable palette
-                _ => {}
-            }
+        if event.kind == KeyEventKind::Press && event.code == F(1) {
+            self.reset_sequence();
+            return Some(Action::Help);
         }
         // Escape cancels a prefix before changing mode or selection.
         if event.code == Esc
@@ -1251,6 +1242,7 @@ impl Input {
     pub(super) fn run_help(
         &mut self,
         sequence: &str,
+        count: Option<u32>,
         page: usize,
         newline: &str,
     ) -> Option<Action> {
@@ -1260,6 +1252,8 @@ impl Input {
             ));
         }
         self.reset_sequence();
+        // Exactly the same pending count consumed by physical key dispatch.
+        self.count = count.unwrap_or(0);
         let mut action = None;
         for token in sequence.split_whitespace() {
             action = self.key(event_from_token(token), page, newline);
@@ -1311,6 +1305,9 @@ pub(super) fn help(profile: Profile) -> Vec<super::help::Entry> {
                 "Move down 1 line / N lines to line start (e.g. 5j)"
             }
             Op::Move(Line(Fw)) if profile == Profile::Vim => "Move down 1 or N lines (e.g. 5j)",
+            Op::Buffer(Fw) => "Switch to next buffer",
+            Op::Buffer(B) => "Switch to previous buffer",
+            Op::Visual => "Select characters in Visual mode",
             Op::Find(_, _) => b.description(profile),
             Op::Cancel if profile != Profile::Classic => "Cancel selection / return to Normal",
             _ => b.description(profile),
@@ -1324,16 +1321,32 @@ pub(super) fn help(profile: Profile) -> Vec<super::help::Entry> {
             Op::InsertAt(FirstNonWhitespace) => Some(("Insert", 3)),
             _ => None,
         };
-        rows.push(
-            Entry::new(desc, k, Run::Keys(k))
-                .with_group(b.group)
-                .with_family(family),
-        );
+        let entry = Entry::new(desc, k, Run::Keys(k))
+            .with_group(b.group)
+            .with_family(family);
+        // Only operations whose implemented dispatcher consumes the count.
+        // Classic plain arrows with a count are selection actions, not the
+        // uncounted move advertised by those rows.
+        let counted = match b.op {
+            Op::Move(Character(_) | Line(_)) => profile != Profile::Classic,
+            Op::Move(Word { .. } | WordEnd(_))
+            | Op::Page(_)
+            | Op::SelectLines(_)
+            | Op::SelectChar
+            | Op::Find(..)
+            | Op::Delete(_)
+            | Op::DeleteLines
+            | Op::Undo
+            | Op::Redo
+            | Op::GoToLine => true,
+            _ => false,
+        };
+        rows.push(if counted { entry.with_count(k) } else { entry });
     }
     if profile == Profile::Vim {
         rows.extend([
-            Entry::new("Delete word on line", "dw", Run::Keys("d w")),
-            Entry::new("Change line(s)", "cc", Run::Keys("c c")),
+            Entry::new("Delete word on line", "dw", Run::Keys("d w")).with_count("d w"),
+            Entry::new("Change line(s)", "cc", Run::Keys("c c")).with_count("c c"),
             Entry::new("Delete visual selection", "d (Visual)", Run::Visual("d")),
             Entry::new("Change visual selection", "c (Visual)", Run::Visual("c")),
         ]);
@@ -1341,12 +1354,12 @@ pub(super) fn help(profile: Profile) -> Vec<super::help::Entry> {
     if profile == Profile::Classic {
         rows.extend([
             Entry::new(
-                "Extend character selection left",
+                "Select characters left (extend selection)",
                 "Shift+Left",
                 Run::Keys("Shift+Left"),
             ),
             Entry::new(
-                "Extend character selection right",
+                "Select characters right (extend selection)",
                 "Shift+Right",
                 Run::Keys("Shift+Right"),
             ),
