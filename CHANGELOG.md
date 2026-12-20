@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.20
+
+- Read partial user overrides from standard TOML using stable operation IDs.
+- Generate a commented keymaps template without overwriting existing files.
+- Validate normalized exact/prefix collisions, protected contexts and unknown operations; keep the last valid complete map.
+- Runtime dispatch, quick/full help, count execution, palette invocation labels and prefix hints use the effective map. Default shortcuts remain unchanged.
+- Monitor keymaps in the background; no editor restart required. Protected context grammar and in-editor keymap configuration remain pending.
+
 ## 0.0.19
 
 - Separate reusable interaction metadata and search ranking from the terminal UI; curated help resolves stable operation IDs. No key changes or new features.

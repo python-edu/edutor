@@ -3,17 +3,18 @@
 ## Requirements
 
 Rust and Cargo. Text storage and document modules remain independent of
-third-party libraries. Three direct dependencies are locked:
+third-party libraries. Four direct dependencies are locked:
 
 | Crate | Version | Purpose | License |
 |---|---|---|---|
 | unicode-segmentation | 1.14.0 | Grapheme navigation | MIT OR Apache-2.0 |
 | unicode-width | 0.2.3 | Terminal cell widths | MIT OR Apache-2.0 |
 | crossterm | 0.29.0 | Terminal events and operations | MIT |
+| toml | 0.9.12 | Standard TOML keymap parsing | MIT OR Apache-2.0 |
 
-Unicode crates do not bring normal dependencies of their own. Crossterm
+The TOML parser is used only in the interaction/configuration layer. Unicode crates do not bring normal dependencies of their own. Crossterm
 has transitive and platform-specific dependencies (28 resolved third-party
-packages for the current Linux target, including build-time dependencies). The Unix build enables
+packages for the earlier Linux target, including build-time dependencies). The Unix build enables
 `use-dev-tty` because the default event source left some buffered input
 unread during a 1,000-arrow PTY burst. The same test reaches exactly line
 1,001 with the replacement backend. Include applicable licenses and notices
@@ -56,7 +57,7 @@ and never ask for discard. Explicit q! / qa! discard changes and close/quit;
 searching for an action does not execute it.
 In Classic, Ctrl+S saves the current path and Ctrl+Shift+S opens Save As
 (when reported by the terminal). The canonical palette shortcut is Ctrl+:
-in Classic; F1's palette entry also opens it. F3 is not a palette binding.
+in Classic; F1's palette entry also opens it. F3 is not a default palette binding; deliberate user overrides are supported.
 The palette supports `w filename`. The palette starts empty in every profile.
 Space or Tab after an exact command accepting arguments switches to its
 argument field; w Enter saves immediately. Tab/Shift+Tab cycle contiguous
@@ -214,3 +215,9 @@ results, including the absence of stale matches. No GUI paint time is measured.
 
 The terminal suite also verifies semantic family ordering and real RGB spans
 in all profiles, including selection, typing/backspace and path completion.
+
+
+Keymap tests use a private temporary XDG configuration root; never run
+integration tests against the user's active configuration. Tests include
+both the default map and explicit remapping, including replacement,
+collision rejection, live reload, count semantics and generated help.

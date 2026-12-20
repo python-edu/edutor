@@ -4,14 +4,11 @@ Independent keyboard- and mouse-friendly terminal editor, written in Rust.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
 
-Version 0.0.19 shares the search/selection layout of Help and the palette,
-prioritizes actual shortcut matches, and improves confirmation mnemonics. It retains multiple independent
-buffers, three profiles with a tested initial subset, extended
-keyboard handling with legacy fallback, and refined built-in Edu Dark colors.
-Existing Unicode editing, progressive opening, Save/Save As and external
-reload are retained. The selection-first profile is now named EduSel.
-The reusable interaction definitions are now separated from terminal UI in
-`src/interaction/`; effective TOML override support remains planned.
+Version 0.0.20 loads a validated user keymap, including live reloading.
+It preserves the default keys, shared search and help behavior, three
+profiles, Unicode editing, independent buffers and progressive opening.
+The reusable interaction definitions and effective map live in
+`src/interaction/`; the terminal and document host stays separate.
 See REQUIREMENTS.md §2.1.1 and ARCHITECTURE.md.
 
 ```bash
@@ -53,7 +50,7 @@ cargo build --release --locked
   every profile, using the same operations as the corresponding key bindings.
 - Classic Ctrl+Shift+S opens the Save As path input. Ctrl+: opens the command
   palette. In modal profiles use `:` directly. F2 and F3 are unassigned
-  in the released subset. The existing F1 palette entry remains available.
+  by default. The existing F1 palette entry remains available.
 - Classic Ctrl+G, line number and Enter jumps to that line; entering a
   count and pressing Ctrl+G makes the same absolute jump (e.g. Ctrl+5,
   Ctrl+G). For relative movement without selection, use palette
@@ -114,8 +111,9 @@ characterwise Visual mode and explicitly supported dd, dw (within the current
 line) and cc operators. Unfinished Vim word-end/find variants, visual line mode,
 generalized operators and the browsable :w Tab file picker are withheld.
 The shared line commands already have common operation IDs. Full profile
-parity and editable TOML keymaps, the shared file picker, clipboard history,
-search, TOML configuration, syntax highlighting and LSP are pending.
+parity, the interactive shortcut editor and additional keymap contexts,
+the shared file picker, clipboard history, search, general TOML settings,
+syntax highlighting and LSP are pending.
 `PROJECT_STATUS.md` records the tested scope and limitations.
 
 ## Documentation
@@ -125,3 +123,41 @@ search, TOML configuration, syntax highlighting and LSP are pending.
 - [Project status](PROJECT_STATUS.md)
 - [Build and testing](BUILD.md)
 - [Changelog](CHANGELOG.md)
+
+
+## User shortcuts
+
+The first launch creates a commented `keymaps.toml` if it does not exist:
+
+- Linux/macOS: `$XDG_CONFIG_HOME/edutor/keymaps.toml` or
+  `~/.config/edutor/keymaps.toml`.
+- Windows: `%APPDATA%/edutor/keymaps.toml` (native Windows runtime not yet tested).
+
+Uncomment the relevant default assignment and replace its value. For example,
+to deliberately replace Classic Save and EduSel right movement:
+
+```toml
+[classic.normal]
+"file.save" = "F2"
+
+[edusel.normal]
+"navigate.character.right" = "r"
+```
+
+These are examples, not additional default shortcuts. A space separates keys
+of a sequence (e.g. `"z z"`); letters in modal profiles are case-sensitive.
+Use an explicit `Ctrl+Shift+` modifier for shifted Control shortcuts.
+Edit the existing tables rather than creating duplicate tables. The effective
+map is applied after validation, including swaps and prefix collisions.
+F1, :shortcuts and prefix hints use the actual binding. The old binding is
+removed, and a bad configuration keeps the last valid map (embedded defaults
+on initial launch). Remove or comment an assignment to restore its default.
+The configuration is re-read in the background approximately every 500 ms
+plus I/O and UI scheduling time; the editor never rewrites an existing file.
+
+This checkpoint supports configurable catalog operations in the normal
+context of all three profiles; the same applicable Vim motion bindings are
+used in Visual. Ordinary typing/navigation, Esc, the count grammar,
+F1/F4, and the Vim operator grammar are protected. Other contexts and the
+interactive :config shortcut editor remain pending. Only the listed
+operations in the generated template are currently editable.

@@ -1549,6 +1549,131 @@ def key_diagnostic(binary, directory):
     print("key_diagnostic: both Save As key encodings, paste length without clipboard content, no document mutation, ordinary Save As still works")
 
 
+def keymap_startup(binary, directory):
+    root = directory / "keymap-startup"
+    root.mkdir()
+    f = root / "test.txt"
+    f.write_text("test\n")
+    env = {"XDG_CONFIG_HOME": str(root / "config")}
+    config = root / "config" / "edutor" / "keymaps.toml"
+    t = Terminal(binary, [f], (24, 140), env=env)
+    try:
+        t.expect(Cursor(1, 1, 2))
+        template = config.read_text()
+        assert "[classic.normal]" in template and '# "file.save" = "Ctrl+s"' in template
+        t.action(b"\x1b[58;5u", b"Command: ")
+        t.send(b"qa\r")
+        t.close()
+    except BaseException:
+        t.dispose()
+        raise
+    malformed = '# personal comment\n[classic.normal]\n"file.save" = [\n'
+    config.write_text(malformed)
+    t = Terminal(binary, [f], (24, 140), env=env)
+    try:
+        t.expect(Cursor(1, 1, 2))
+        t.expect(b"Keymaps:")
+        t.action(b"\x1bOP", (b"Ctrl+s", b"Save file"))
+        t.action(b"\x1b[27u", b"F1 Help")
+        t.action(b"\x1b[58;5u", b"Command: ")
+        t.send(b"qa\r")
+        t.close()
+        assert config.read_text() == malformed
+    except BaseException:
+        t.dispose()
+        raise
+    print("keymap_startup: first launch template, malformed TOML defaults, persistent notice and preserved user text OK")
+
+
+def custom_keymaps(binary, directory):
+    root = directory / "keymap-case"
+    root.mkdir()
+    config = root / "config" / "edutor" / "keymaps.toml"
+    config.parent.mkdir(parents=True)
+    first, second = root / "first.md", root / "second.py"
+    first.write_bytes(b"alpha beta gamma\n")
+    second.write_bytes(b"second\n")
+    initial = """[classic.normal]
+"file.save" = "F2"
+"ui.palette" = "F3"
+[edusel.normal]
+"navigate.word.next" = "z z"
+"navigate.character.right" = "r"
+[vim.normal]
+"edit.history.undo" = "z z"
+"""
+    config.write_text(initial)
+    terminal = Terminal(binary, [first, second], (32, 140), cwd=root,
+                        env={"XDG_CONFIG_HOME": str(root / "config")})
+    try:
+        terminal.expect((b"Classic", b"alpha beta gamma"))
+        terminal.action(b"X", b"Xalpha beta gamma")
+        terminal.send(b"\x13") # old Ctrl+s
+        terminal.drain(0.3)
+        assert first.read_bytes() == b"alpha beta gamma\n"
+        terminal.action(b"\x1bOP", (b"F2", b"Save file", b"F3", b"Open command palette"))
+        terminal.action(b"save", (b"F2", b"Save file"))
+        terminal.action(b"\t\r", b"Saved")
+        assert first.read_bytes() == b"Xalpha beta gamma\n"
+        terminal.action(b"Y", b"XYalpha beta gamma")
+        config.write_text(initial.replace('"file.save" = "F2"', '"file.save" = "F3"'))
+        terminal.expect(b"Keymaps: Classic: shortcut/prefix collision")
+        terminal.send(b"\x1bOQ")
+        terminal.drain(0.6)
+        assert first.read_bytes() == b"XYalpha beta gamma\n", "invalid config replaced last valid map"
+        terminal.fresh()
+        config.write_text(initial.replace('"file.save" = "F2"', '"file.save" = "F5"'))
+        terminal.expect(b"Keymaps updated")
+        terminal.action(b"Z", b"XYZalpha beta gamma")
+        terminal.send(b"\x1bOQ")
+        terminal.drain(0.2)
+        assert first.read_bytes() == b"XYalpha beta gamma\n"
+        terminal.action(b"\x1b[15~", b"Saved")
+        assert first.read_bytes() == b"XYZalpha beta gamma\n"
+        # Palette entry is remappable, old Ctrl+: is not a second alias.
+        terminal.fresh()
+        terminal.send(b"\x1b[58;5u")
+        terminal.drain(0.2)
+        assert b"Command: " not in ESCAPE.sub(b"", terminal.output)
+        terminal.action(b"\x1bOR", b"Command: ")
+        terminal.action(b"\x1b[27u", b"F1 Help")
+        # EduSel: new prefix hint, count and help; old w is removed.
+        terminal.action(b"\x1bOS", b"EduSel    NORMAL")
+        terminal.action(b"gg", Cursor(1,1,2))
+        terminal.fresh()
+        terminal.send(b"z")
+        terminal.expect((b"z: press next key", b"Select word and following spaces"))
+        terminal.action(b"z", Cursor(9,1,2))
+        terminal.action(b"\x1b[27u", b"F1 Help")
+        terminal.action(b"gg", Cursor(1,1,2))
+        terminal.action(b"\x1bOP", (b"r / Nr", b"Move right"))
+        terminal.action(b"ri\t", (b"Shortcut: r", b"Move right"))
+        terminal.action(b"5r\r", Cursor(6,1,2))
+        terminal.action(b"gg", Cursor(1,1,2))
+        terminal.send(b"wd:w\r")  # old w inactive, d deletes just one character
+        terminal.expect(b"Saved")
+        assert first.read_bytes() == b"YZalpha beta gamma\n"
+        # Vim: remapped undo acts via the same operation.
+        terminal.action(b"\x1bOS", b"Vim    NORMAL")
+        terminal.action(b"ggx", b"Zalpha beta gamma")
+        terminal.send(b"u")
+        terminal.drain(0.1)
+        terminal.action(b"zz:w\r", b"Already saved")
+        assert first.read_bytes() == b"YZalpha beta gamma\n"
+        terminal.action(b"\x1bOS", b"Classic")
+        terminal.fresh()
+        config.write_text("")
+        terminal.expect(b"Keymaps updated")
+        terminal.action(b"\x1bOP", (b"Ctrl+s", b"Ctrl+:"))
+        terminal.action(b"\x1b[27u", b"F1 Help")
+        terminal.send(QUIT_ALL)
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("custom_keymaps: replacement, all three profiles, help, counts, prefix, live reload, collision rejection, defaults restored OK")
+
+
 def main():
     binary = Path(sys.argv[1] if len(sys.argv)>1 else "target/release/edutor").resolve()
     with tempfile.TemporaryDirectory(prefix="edutor-terminal-test-",
@@ -1556,6 +1681,7 @@ def main():
         directory = Path(directory)
         cache = directory / "snapshots"
         os.environ["EDUTOR_CACHE_DIR"] = str(cache)
+        os.environ["XDG_CONFIG_HOME"] = str(directory / "config")
         normal_edit(binary, directory)
         profiles_and_buffers(binary, directory)
         keyboard_and_presentation(binary, directory)
@@ -1572,6 +1698,8 @@ def main():
         styled_help_results(binary, directory)
         shared_menu_search(binary, directory)
         key_diagnostic(binary, directory)
+        keymap_startup(binary, directory)
+        custom_keymaps(binary, directory)
         new_file(binary, directory)
         external_changes(binary, directory)
         callers(binary, directory)

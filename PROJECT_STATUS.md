@@ -695,3 +695,36 @@ large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_du
   adapter are not implemented. They are separate next steps, not newly
   exposed features. Physical Kitty input/appearance and native
   Windows/macOS runtime tests remain open.
+
+## Version 0.0.20 verification
+
+- Linux x86_64, Rust 1.100.1: formatting, all-target check, strict Clippy,
+  77 library + 24 UI + 3 CLI tests (104 total), release build passed.
+- Standard TOML user overrides for the supported normal-context actions
+  in Classic, EduSel and Vim. Initial template, replacement (not aliases),
+  normalized exact and prefix collisions, simultaneous swaps and protection
+  of text entry and context grammar. An invalid edit retains the last valid
+  map, with default recovery at startup. Existing configuration bytes,
+  including personal comments, are never rewritten by this checkpoint.
+- Effective keys drive dispatch, quick help, full shortcuts, counts,
+  palette invocation labels and prefix hints. Tests compare every editable
+  operation under the default binding and a deliberately reassigned key,
+  including its applicable counts. Actual packaged PTY tests cover all
+  profiles, old binding removal, new prefix, help execution, live invalid
+  and corrected configurations, and return to defaults. A separate
+  packaged PTY startup test verifies first-launch template generation,
+  malformed TOML feedback and byte-for-byte unchanged user config.
+- The extracted Linux binary passed all ordinary terminal regressions
+  (including real Git and IPython callers) and both 30,000,000-row (2.37 GB)
+  scenarios. Useful first frame 14.060 ms; 1,000-scroll burst 10.860 ms;
+  final ready cursor 4118.168 ms; early edits/history/save and exact byte
+  match passed. Local path suggestion latency (n=24) median 2.2 ms, max
+  33.1 ms; a repeat (n=24) median 2.2 ms, max 2.2 ms. These are PTY
+  timings, not GUI paint. See examples/terminal_results_020.txt.
+- Protected ordinary/context keys (including F1/F4, Esc, count grammar
+  and Vim operators), separately configurable Insert/Visual contexts,
+  template synchronization on upgrades, the interactive :config shortcut
+  editor and remaining settings are not yet implemented. No new default
+  bindings or text-editing commands. Native Windows/macOS runtime,
+  physical Kitty input/appearance, portable event boundary and adapters
+  remain unverified or pending.

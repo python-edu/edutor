@@ -9,6 +9,7 @@ use WordKind::Word as W;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
 use edutor::commands::{Command, Direction, Motion, SelectionBehavior, WordKind};
 use edutor::interaction::bindings::{BINDINGS, Op, by_id};
+use edutor::interaction::keymap::Keymap;
 pub(super) use edutor::interaction::{Mode, Profile};
 
 #[derive(Debug)]
@@ -29,6 +30,8 @@ pub(super) enum Action {
 pub(super) struct Input {
     pub profile: Profile,
     pub mode: Mode,
+    pub keymap: Keymap,
+    pub keymap_error: String,
     prefix: String,
     count: u32,
     count_entry: bool,
@@ -89,12 +92,12 @@ impl Input {
         false
     }
     pub fn recognizes_control(&self, event: KeyEvent) -> bool {
-        self.profile == Profile::Classic
-            && event.kind != KeyEventKind::Release
+        event.kind != KeyEventKind::Release
             && key_name(event).is_some_and(|token| {
-                token.starts_with("Ctrl+")
+                (self.profile == Profile::Classic && token.starts_with("Ctrl+")
+                    || matches!(event.code, KeyCode::F(_)))
                     && BINDINGS.iter().any(|b| {
-                        let k = b.keys[0];
+                        let k = self.keymap.key(self.profile, b);
                         k == token
                             || k.strip_prefix(&token)
                                 .is_some_and(|rest| rest.starts_with(' '))
@@ -128,25 +131,38 @@ impl Input {
             .trim()
             .to_owned()
     }
-    pub fn continuations(&self) -> Vec<(String, &'static str)> {
+    pub fn continuations(&self) -> Vec<(String, String)> {
         let prefix = format!("{} ", self.prefix);
         let mut items: Vec<_> = BINDINGS
             .iter()
             .filter_map(|b| {
-                let key = b.keys[self.profile.index()];
+                let key = self.keymap.key(self.profile, b);
                 if self.ctrl_hint && self.prefix.is_empty() {
                     if !key.starts_with("Ctrl+") {
                         return None;
                     }
-                    let (first, group) = key
-                        .split_once(' ')
-                        .map_or((key, b.description(self.profile)), |(first, _)| {
-                            (first, "Line navigation / selection")
-                        });
+                    let (first, group) = key.split_once(' ').map_or_else(
+                        || (key, self.keymap.description(self.profile, b).into_owned()),
+                        |(first, _)| {
+                            (
+                                first,
+                                if first == "Ctrl+e" {
+                                    "Line navigation / selection"
+                                } else {
+                                    "Command group"
+                                }
+                                .to_owned(),
+                            )
+                        },
+                    );
                     Some((first.to_owned(), group))
                 } else if !self.prefix.is_empty() {
-                    key.strip_prefix(&prefix)
-                        .map(|key| (key.to_owned(), b.description(self.profile)))
+                    key.strip_prefix(&prefix).map(|key| {
+                        (
+                            key.to_owned(),
+                            self.keymap.description(self.profile, b).into_owned(),
+                        )
+                    })
                 } else {
                     None
                 }
@@ -413,7 +429,7 @@ impl Input {
         // Releasing and pressing again is intentional; holding a destructive
         // shortcut must not delete/close repeatedly on enhanced terminals.
         if event.kind == KeyEventKind::Repeat
-            && (ctrl || !self.prefix.is_empty() || self.count_entry)
+            && (ctrl || matches!(event.code, F(_)) || !self.prefix.is_empty() || self.count_entry)
             && !matches!(
                 event.code,
                 Left | Right | Up | Down | Home | End | PageUp | PageDown
@@ -517,14 +533,12 @@ impl Input {
                     return self.perform(op, n, page, false);
                 }
                 if let Some(token) = key_name(event)
-                    && let Some(binding) = BINDINGS
-                        .iter()
-                        .find(|b| b.keys[Profile::Classic.index()] == token)
+                    && let Some(binding) = self.keymap.binding(Profile::Classic, &token)
                 {
                     let n = self.take_count();
                     return self.perform(binding.op, n, page, false);
                 }
-                if ctrl {
+                if ctrl || shift && matches!(event.code, Up | Down) {
                     self.reset_sequence();
                     return None;
                 }
@@ -580,7 +594,10 @@ impl Input {
                 ));
             }
             let insert = |text| cmds(Command::InsertText { text, group: None });
-            if !ctrl && (typing || event.code == Backspace || event.code == Delete) {
+            if !ctrl
+                && (typing || event.code == Backspace || event.code == Delete)
+                && matches!(event.code, Backspace | Delete | Enter | Tab | Char(_))
+            {
                 let count = self.take_count();
                 match event.code {
                     Backspace => {
@@ -662,28 +679,22 @@ impl Input {
         } else {
             format!("{} {}", self.prefix, token)
         };
-        let exact = BINDINGS
-            .iter()
-            .find(|b| b.keys[self.profile.index()].trim() == sequence);
+        let exact = self.keymap.binding(self.profile, &sequence);
         if let Some(binding) = exact {
             self.prefix.clear();
             let counted = self.count > 0;
             let count = self.take_count();
             if counted
-                && (self.profile == Profile::Vim && sequence == "G"
-                    || self.profile == Profile::EduSel && sequence == "g g"
+                && (self.profile == Profile::Vim && matches!(binding.op, Op::Move(DocumentEnd))
+                    || self.profile == Profile::EduSel
+                        && matches!(binding.op, Op::Move(DocumentStart))
                     || matches!(binding.op, Op::GoToLine))
             {
                 return Some(self.motion(Motion::GoToLine(u64::from(count - 1)), 1, false));
             }
             return self.perform(binding.op, count, page, false);
         }
-        if BINDINGS.iter().any(|b| {
-            b.keys[self.profile.index()]
-                .trim()
-                .strip_prefix(&sequence)
-                .is_some_and(|s| s.starts_with(' '))
-        }) {
+        if self.keymap.has_prefix(self.profile, &sequence) {
             self.prefix = sequence;
             return None;
         }
@@ -724,6 +735,7 @@ pub(super) fn key_name(event: KeyEvent) -> Option<String> {
         End => "End".into(),
         PageUp => "PageUp".into(),
         PageDown => "PageDown".into(),
+        F(n) if (2..=12).contains(&n) && n != 4 && event.modifiers.is_empty() => format!("F{n}"),
         Esc => "Esc".into(),
         Backspace => "Backspace".into(),
         Delete => "Delete".into(),
@@ -770,16 +782,17 @@ pub(super) fn palette_description(profile: Profile) -> &'static str {
     by_id("ui.palette").unwrap().description(profile)
 }
 
-pub(super) fn help(profile: Profile) -> Vec<super::help::Entry> {
+pub(super) fn help(profile: Profile, keymap: &Keymap) -> Vec<super::help::Entry> {
     use super::help::{Entry, Run};
     let mut rows = Vec::new();
     for b in BINDINGS {
-        let k = b.keys[profile.index()].trim();
+        let k = keymap.key(profile, b);
         if k.is_empty() || matches!(b.op, Op::Palette) {
             continue;
         }
         let desc = b.description(profile);
-        let entry = Entry::new(desc, k, Run::Keys(k))
+        let entry = Entry::new(desc, k, Run::Binding(b.id))
+            .with_effective_description(keymap.description(profile, b))
             .with_group(b.group)
             .with_family(b.family());
         let counted = b.counted(profile);
@@ -830,6 +843,9 @@ fn event_from_token(token: &str) -> KeyEvent {
         "Backspace" => KeyCode::Backspace,
         "Delete" => KeyCode::Delete,
         "Esc" => KeyCode::Esc,
+        t if t.len() > 1 && t.starts_with('F') => {
+            KeyCode::F(t[1..].parse().expect("validated function key"))
+        }
         t => {
             assert_eq!(t.chars().count(), 1, "bad key token {t}");
             KeyCode::Char(t.chars().next().unwrap())
@@ -947,6 +963,43 @@ mod tests {
                 assert!(ok, "binding {profile:?} {sequence}: {}", binding.desc);
             }
             eprintln!("{profile:?}: {} canonical bindings dispatched", keys.len());
+        }
+    }
+
+    #[test]
+    fn every_editable_operation_can_replace_its_physical_binding() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            for binding in BINDINGS.iter().filter(|b| Keymap::editable(profile, b)) {
+                let mut original = Input::default();
+                original.set_profile(profile);
+                let mut custom = Input::default();
+                custom.set_profile(profile);
+                custom.keymap = Keymap::parse(&format!(
+                    "[{}.normal]\n\"{}\"='F2'",
+                    profile.name().to_ascii_lowercase(),
+                    binding.id
+                ))
+                .unwrap();
+                for count in [None, Some(5)] {
+                    if count.is_some() && !binding.counted(profile) {
+                        continue;
+                    }
+                    original.reset_sequence();
+                    custom.reset_sequence();
+                    let expected = original.run_help(binding.key(profile), count, 20, "\n");
+                    let actual = custom.run_help("F2", count, 20, "\n");
+                    assert_eq!(
+                        format!("{actual:?}"),
+                        format!("{expected:?}"),
+                        "{profile:?} {} count {count:?}",
+                        binding.id
+                    );
+                    assert_eq!(custom.pending(), original.pending());
+                    assert_eq!(custom.mode, original.mode);
+                    original.mode = Mode::Normal;
+                    custom.mode = Mode::Normal;
+                }
+            }
         }
     }
 

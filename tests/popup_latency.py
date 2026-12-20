@@ -24,7 +24,7 @@ def measure(binary):
         (root / "matched-target.txt").touch()
         (root / "other-target.txt").touch()
         t = Terminal(binary, [first, second], (32, 110), cwd=root,
-                     env={"EDUTOR_CACHE_DIR": str(root / "cache")})
+                     env={"EDUTOR_CACHE_DIR": str(root / "cache"), "XDG_CONFIG_HOME": str(root / "config")})
         try:
             t.expect((b"Classic", b"first.md"))
             t.action(b"\x1b[58;5uw ", b"matched-target.txt")

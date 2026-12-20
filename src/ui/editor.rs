@@ -36,6 +36,7 @@ struct Editor {
     next_id: u64,
     size: Size,
     input: Input,
+    keymap_file: super::keymap_file::KeymapFile,
     palette: Option<Palette>,
     key_events: Option<VecDeque<String>>,
     pending_exit: Option<PendingExit>,
@@ -77,6 +78,7 @@ impl Editor {
             next_id: 1,
             size,
             input: Input::default(),
+            keymap_file: super::keymap_file::KeymapFile::new(),
             palette: None,
             key_events: None,
             pending_exit: None,
@@ -95,6 +97,9 @@ impl Editor {
                 editor.open(Some(path))?;
             }
             editor.active = 0;
+        }
+        if let Some(result) = editor.keymap_file.initial() {
+            editor.apply_keymap(result);
         }
         Ok(editor)
     }
@@ -242,8 +247,40 @@ impl Editor {
             }
         }
     }
+    fn apply_keymap(
+        &mut self,
+        result: Result<edutor::interaction::keymap::Keymap, String>,
+    ) -> bool {
+        match result {
+            Ok(keymap) => {
+                let recovered = !self.input.keymap_error.is_empty();
+                self.input.keymap_error.clear();
+                if self.input.keymap == keymap {
+                    return recovered;
+                }
+                self.input.keymap = keymap;
+                self.input.reset_sequence();
+                self.prefix.clear();
+                self.hint_visible = false;
+                for buffer in &mut self.buffers {
+                    if let Some(Prompt::Help(help)) = &mut buffer.prompt {
+                        help.set_keymap(&self.input.keymap);
+                    }
+                }
+                self.buffer_mut().message = "Keymaps updated".into();
+                true
+            }
+            Err(error) => {
+                self.input.keymap_error = error;
+                true
+            }
+        }
+    }
     fn tick(&mut self) -> layout::Result<bool> {
         let mut changed = false;
+        if let Some(result) = self.keymap_file.tick() {
+            changed |= self.apply_keymap(result);
+        }
         for buf in &mut self.buffers {
             changed |= buf.tick()?;
         }
@@ -355,7 +392,9 @@ impl Editor {
             Action::Quit => self.begin_exit(false, false),
             Action::Close => self.begin_exit(true, false),
             Action::Help => {
-                self.buffer_mut().prompt = Some(Prompt::Help(help::Help::default()));
+                self.buffer_mut().prompt = Some(Prompt::Help(
+                    help::Help::default().with_keymap(&self.input.keymap),
+                ));
             }
             Action::Save => self.buffer_mut().request_save(false)?,
             Action::SaveAs => self.buffer_mut().request_save(true)?,
@@ -381,6 +420,22 @@ impl Editor {
             }
             help::Run::Visual(_) if self.input.mode != Mode::Visual => {
                 self.buffer_mut().message = "Select text in Visual mode first".into();
+            }
+            help::Run::Binding(id) => {
+                let binding =
+                    edutor::interaction::bindings::by_id(id).expect("registered operation");
+                let sequence = self
+                    .input
+                    .keymap
+                    .key(self.input.profile, binding)
+                    .to_owned();
+                let newline = self.buffer().newline;
+                if let Some(action) =
+                    self.input
+                        .run_help(&sequence, count, self.size.rows(), newline)
+                {
+                    self.dispatch(action)?;
+                }
             }
             help::Run::Keys(sequence) | help::Run::Visual(sequence) => {
                 let newline = self.buffer().newline;
@@ -469,7 +524,9 @@ impl Editor {
                 self.dispatch(Action::Command(operation))?;
             }
             (Id::Shortcuts, _) => {
-                self.buffer_mut().prompt = Some(Prompt::Help(help::Help::full()));
+                self.buffer_mut().prompt = Some(Prompt::Help(
+                    help::Help::full().with_keymap(&self.input.keymap),
+                ));
             }
             (Id::Keys, _) => {
                 self.input.reset_sequence();

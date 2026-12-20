@@ -151,8 +151,7 @@ modules' internals.
   development workflow. Do not invent extra shortcuts or change approved
   behavior to facilitate the extraction (§20.1).
 
-Example of the planned keymap format (illustrative, not a loaded config
-until the effective-map implementation is released):
+Example of the keymap format (partial overrides of the embedded defaults):
 
 ```toml
 [classic.normal]
@@ -167,7 +166,10 @@ until the effective-map implementation is released):
 Classic is non-modal; its `normal` context denotes ordinary editing, not
 an additional mode. A quoted dotted operation ID is independent of the
 shortcut, and a space separates successive keys. The final schema must
-cover all applicable contexts and support partial user overrides. In this
+cover all applicable contexts and support partial user overrides. In the first
+normal-context implementation, protected typing and context grammar remain
+fixed until their own contextual bindings are implemented and tested; this
+does not remove the requirement for the complete contextual keymap. In this
 example the two word bindings invoke the same existing selection behavior
 in Classic and EduSel. The persistence/interactive shortcut editor and
 invalid-configuration recovery remain governed by §8.

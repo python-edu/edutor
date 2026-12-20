@@ -6,6 +6,7 @@ mod help;
 mod theme;
 pub(crate) use editor::run;
 mod input;
+mod keymap_file;
 mod layout;
 mod menu;
 mod opening;
@@ -409,6 +410,13 @@ impl Buffer {
         } else {
             format!("{prefix}    {extra}")
         };
+        let extra = if input.keymap_error.is_empty() {
+            extra
+        } else if extra.is_empty() {
+            input.keymap_error.clone()
+        } else {
+            format!("{}    {extra}", input.keymap_error)
+        };
         let status = status::line(
             input,
             self.path.as_deref(),
@@ -798,7 +806,7 @@ impl Buffer {
         Ok(true)
     }
 
-    fn mouse(&mut self, event: MouseEvent, screen: &Screen) -> layout::Result<()> {
+    fn mouse(&mut self, event: MouseEvent, screen: &Screen, input: &Input) -> layout::Result<()> {
         if self.prompt.is_some() {
             return Ok(());
         }
@@ -807,7 +815,9 @@ impl Buffer {
             && usize::from(event.column) >= screen.help_start
             && usize::from(event.column) < screen.help_start + "F1 Help".len()
         {
-            self.prompt = Some(Prompt::Help(help::Help::default()));
+            self.prompt = Some(Prompt::Help(
+                help::Help::default().with_keymap(&input.keymap),
+            ));
             return Ok(());
         }
         match event.kind {
@@ -874,7 +884,7 @@ impl Buffer {
                     }
                 }
             },
-            Event::Mouse(mouse) => self.mouse(mouse, screen)?,
+            Event::Mouse(mouse) => self.mouse(mouse, screen, input)?,
             _ => {}
         }
         Ok(())

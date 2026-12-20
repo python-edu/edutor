@@ -12,7 +12,7 @@ fn main() -> ExitCode {
         [argument] if argument == "--help" || argument == "-h" => {
             println!("Usage: edutor [FILE ... | --version | --help]");
             println!(
-                "Open one or more files, or a new document. F1 Help, F4 profile, Palette: Ctrl+: (Classic), : (modal)."
+                "Open one or more files, or a new document. F1 Help, F4 profile, default Palette: Ctrl+: (Classic), : (modal)."
             );
             return ExitCode::SUCCESS;
         }

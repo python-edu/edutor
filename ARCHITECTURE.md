@@ -1351,3 +1351,35 @@ can be exposed. A catalog of defaults is not a configuration loader. No
 new dependencies, bindings, repositories or separate public crates are
 introduced. The next steps, including the TOML mapping and eventual
 JupyterLab adapter, are agreed in REQUIREMENTS.md §2.1.1.
+
+
+## Effective keymap (0.0.20)
+
+`interaction/keymap.rs` validates partial TOML assignments against the
+embedded catalog by stable operation ID. The immutable accepted snapshot
+contains only overrides; defaults remain in the catalog. Compare normalized
+sequences for exact and prefix collisions after applying every assignment,
+so simultaneous swaps are valid. Context grammar and ordinary text keys
+are protected; unsupported profiles, modes, operations and key forms are
+rejected rather than silently ignored.
+
+The terminal Input dispatcher resolves each sequence against this map,
+including Classic modified arrows, count/prefix behavior and hints. Help
+rows invoke stable binding IDs and resolve them through the current effective
+map. Counted entries identify their actual operation separately from their
+displayed shortcut. Explicit palette command names are unchanged; Help
+displays the effective palette entry key. Examples in remapped descriptions
+are derived from the same map. No extra default bindings are assigned.
+
+`ui/keymap_file.rs` resolves a user-specific configuration path independent
+of the working directory. It creates a commented template exclusively if
+missing, reads bounded snapshots and reloads in a background worker using
+the same polling cadence as document monitoring. Invalid snapshots keep the
+last accepted map and surface a persistent status notice. A successful
+update resets any pending key sequence and Help selection to avoid running
+an action selected in an obsolete map. User comments are not rewritten.
+Restoring a missing/empty configuration returns to embedded defaults.
+The context grammar (ordinary arrows and editing keys, count input,
+Esc, Vim's operators, fixed F1/F4) still has explicit host paths; future
+context-specific maps and the interactive editor remain intentionally
+unreleased.

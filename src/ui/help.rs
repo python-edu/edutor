@@ -8,11 +8,15 @@ use super::{
     terminal::overlay_capacity,
 };
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind};
-use edutor::{interaction::bindings::by_id, matching::natural_cmp};
+use edutor::{
+    interaction::{bindings::by_id, keymap::Keymap},
+    matching::natural_cmp,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Run {
     Keys(&'static str),
+    Binding(&'static str),
     Visual(&'static str),
     Palette(Id, bool),
     OpenPalette,
@@ -26,7 +30,9 @@ pub(super) struct Entry {
     shortcut: String,
     run: Run,
     family: Family,
-    counted: Option<&'static str>,
+    counted: Option<String>,
+    count_run: Option<Run>,
+    display_description: Option<String>,
     aliases: &'static [&'static str],
 }
 fn compact(key: &str) -> String {
@@ -45,11 +51,27 @@ impl Entry {
             run,
             family: None,
             counted: None,
+            count_run: None,
+            display_description: None,
             aliases: &[],
         }
     }
-    pub fn with_count(mut self, sequence: &'static str) -> Self {
-        self.counted = Some(sequence);
+    pub fn with_count(mut self, sequence: &str) -> Self {
+        self.counted = Some(sequence.to_owned());
+        self.count_run = Some(self.run);
+        self
+    }
+    fn with_count_run(mut self, run: Run) -> Self {
+        self.count_run = Some(run);
+        self
+    }
+    pub fn with_effective_description(
+        mut self,
+        description: std::borrow::Cow<'static, str>,
+    ) -> Self {
+        if let std::borrow::Cow::Owned(text) = description {
+            self.display_description = Some(text);
+        }
         self
     }
     pub fn with_family(mut self, family: Family) -> Self {
@@ -66,9 +88,9 @@ impl Entry {
     }
 }
 
-fn catalog(profile: Profile) -> Vec<Entry> {
-    let mut entries = input::help(profile);
-    let palette_key = by_id("ui.palette").unwrap().key(profile);
+fn catalog(profile: Profile, keymap: &Keymap) -> Vec<Entry> {
+    let mut entries = input::help(profile, keymap);
+    let palette_key = keymap.key(profile, by_id("ui.palette").unwrap());
     entries.extend([
         Entry::new(
             input::palette_description(profile),
@@ -98,24 +120,35 @@ fn catalog(profile: Profile) -> Vec<Entry> {
     } else {
         commands.extend([(Id::Up, true), (Id::Down, true)]);
     }
-    if profile == Profile::EduSel {
-        entries.push(
-            Entry::new(
-                "Go to absolute line N (e.g. 10gg)",
-                "Ngg",
-                Run::Palette(Id::Goto, true),
-            )
-            .with_count("g g"),
-        );
-    } else if profile == Profile::Vim {
-        entries.push(
-            Entry::new(
-                "Go to absolute line N (e.g. 10G)",
-                "NG",
-                Run::Palette(Id::Goto, true),
-            )
-            .with_count("G"),
-        );
+    if profile != Profile::Classic {
+        let id = if profile == Profile::EduSel {
+            "navigate.document.start"
+        } else {
+            "navigate.document.end"
+        };
+        let key = keymap.key(profile, by_id(id).unwrap());
+        let default = if profile == Profile::EduSel {
+            "gg"
+        } else {
+            "G"
+        };
+        let description = if profile == Profile::EduSel {
+            "Go to absolute line N (e.g. 10gg)"
+        } else {
+            "Go to absolute line N (e.g. 10G)"
+        };
+        let mut entry = Entry::new(
+            description,
+            &format!("N{}", compact(key)),
+            Run::Palette(Id::Goto, true),
+        )
+        .with_count(key)
+        .with_count_run(Run::Binding(id));
+        if compact(key) != default {
+            entry.display_description =
+                Some(description.replace(&format!("10{default}"), &format!("10{}", compact(key))));
+        }
+        entries.push(entry);
     }
     if profile == Profile::Vim {
         commands.extend([(Id::Next, false), (Id::Previous, false)]);
@@ -123,10 +156,10 @@ fn catalog(profile: Profile) -> Vec<Entry> {
     for (id, args) in commands {
         let key = format!(
             "{}{}{}",
-            if profile == Profile::Classic {
-                "Ctrl+: "
+            if palette_key == ":" {
+                ":".to_owned()
             } else {
-                ":"
+                format!("{} ", compact(palette_key))
             },
             palette::name(id),
             if args {
@@ -158,7 +191,10 @@ struct Row {
 fn single(entry: Entry) -> Row {
     Row {
         label: entry.shortcut.clone(),
-        description: entry.description.into(),
+        description: entry
+            .display_description
+            .clone()
+            .unwrap_or_else(|| entry.description.into()),
         entries: vec![entry],
     }
 }
@@ -217,7 +253,7 @@ fn quick(profile: Profile, catalog: &[Entry]) -> Vec<Row> {
             ("edit.history.undo", "edit.history.redo", ""),
         ],
     };
-    let binding_run = |id| Run::Keys(by_id(id).expect("curated operation exists").key(profile));
+    let binding_run = |id| Run::Binding(by_id(id).expect("curated operation exists").id);
     let by_run = |run| catalog.iter().find(|e| e.run == run).cloned().map(single);
     let mut rows: Vec<_> = [Run::OpenPalette, Run::Profile]
         .into_iter()
@@ -284,6 +320,7 @@ fn quick(profile: Profile, catalog: &[Entry]) -> Vec<Row> {
 #[derive(Default)]
 pub(super) struct Help {
     full: bool,
+    keymap: Keymap,
     query: String,
     selection: Option<usize>,
     typed: Option<String>,
@@ -295,6 +332,14 @@ pub(super) enum Outcome {
     Run(Run, Option<u32>),
 }
 impl Help {
+    pub fn with_keymap(mut self, keymap: &Keymap) -> Self {
+        self.keymap = keymap.clone();
+        self
+    }
+    pub fn set_keymap(&mut self, keymap: &Keymap) {
+        self.keymap = keymap.clone();
+        self.reset_selection();
+    }
     pub fn full() -> Self {
         Self {
             full: true,
@@ -310,7 +355,7 @@ impl Help {
         self.top = 0;
     }
     fn rows(&self, profile: Profile) -> Vec<Row> {
-        let catalog = catalog(profile);
+        let catalog = catalog(profile, &self.keymap);
         if !self.full && self.query.is_empty() {
             return quick(profile, &catalog);
         }
@@ -324,6 +369,9 @@ impl Help {
                     r
                 } else {
                     let (r, description, family) = desc?;
+                    if e.description != description {
+                        e.display_description = None;
+                    }
                     e.description = description;
                     e.family = family;
                     r + 2
@@ -365,7 +413,7 @@ impl Help {
     /// A complete explicit shortcut may identify a different registered row.
     fn typed_match(&self, profile: Profile, choices: &[Entry]) -> Option<(Entry, Option<u32>)> {
         let typed = self.typed.as_ref()?.replace(' ', "");
-        let catalog = catalog(profile);
+        let catalog = catalog(profile, &self.keymap);
         let exact = |e: &&Entry| e.shortcut.replace(' ', "") == typed;
         if let Some(entry) = choices
             .iter()
@@ -393,10 +441,11 @@ impl Help {
         } else {
             catalog.iter().find(|e| {
                 e.counted
+                    .as_deref()
                     .is_some_and(|s| compact(s).replace(' ', "") == key)
             })?
         };
-        entry.counted?;
+        entry.counted.as_ref()?;
         Some((entry.clone(), Some(count)))
     }
     fn selected(&self, profile: Profile, choices: &[Entry]) -> Option<usize> {
@@ -438,8 +487,7 @@ impl Help {
                     let choices = self.choices(profile);
                     if self.typed.is_some() {
                         if let Some((entry, count)) = self.typed_match(profile, &choices) {
-                            let run =
-                                count.map_or(entry.run, |_| Run::Keys(entry.counted.unwrap()));
+                            let run = count.map_or(entry.run, |_| entry.count_run.unwrap());
                             return Outcome::Run(run, count);
                         }
                     } else if let Some(i) = self.selected(profile, &choices) {
@@ -602,7 +650,7 @@ impl Help {
 pub(super) fn capacity(size: Size) -> usize {
     overlay_capacity(size).saturating_sub(3).max(1)
 }
-pub(super) fn prefix(prefix: &str, items: Vec<(String, &'static str)>, size: Size) -> Vec<String> {
+pub(super) fn prefix(prefix: &str, items: Vec<(String, String)>, size: Size) -> Vec<String> {
     let mut rows = vec![if prefix == "Ctrl" {
         "Hold Ctrl, press a listed shortcut; release to close".into()
     } else if prefix.starts_with("Ctrl+") {
@@ -656,7 +704,10 @@ mod tests {
         for (query, run) in [("u", "u"), ("U", "U"), ("x", "x"), ("X", "X")] {
             h.query = query.into();
             let rows = h.rows(Profile::EduSel);
-            let quick = quick(Profile::EduSel, &catalog(Profile::EduSel));
+            let quick = quick(
+                Profile::EduSel,
+                &catalog(Profile::EduSel, &Keymap::default()),
+            );
             let original = quick.iter().find(|r| r.label == rows[0].label).unwrap();
             assert_eq!(rows[0].description, original.description);
             assert_eq!(rows[0].entries[0].shortcut, run);
@@ -670,7 +721,7 @@ mod tests {
             h.event(key(KeyCode::Enter), Profile::EduSel, size);
             assert!(
                 matches!(h.event(key(KeyCode::Enter), Profile::EduSel, size),
-                    Outcome::Run(Run::Keys(s), None) if s == run)
+                    Outcome::Run(Run::Binding(id), None) if by_id(id).unwrap().key(Profile::EduSel) == run)
             );
             h.reset_selection();
         }
@@ -829,7 +880,7 @@ mod tests {
                     "{marked}"
                 );
                 assert!(matches!(h.event(key(KeyCode::Enter), profile, size),
-                    Outcome::Run(Run::Keys(s), Some(5)) if s == sequence));
+                    Outcome::Run(Run::Binding(id), Some(5)) if by_id(id).unwrap().key(profile) == sequence));
             }
             for bad in ["5r", "5q", "5:wqa", "100001l"] {
                 let mut h = Help {
@@ -857,7 +908,7 @@ mod tests {
         h.event(key(KeyCode::Char('5')), Profile::Classic, size);
         assert!(matches!(
             h.event(key(KeyCode::Enter), Profile::Classic, size),
-            Outcome::Run(Run::Keys("Shift+Down"), Some(5))
+            Outcome::Run(Run::Binding("navigate.selection.line_forward"), Some(5))
         ));
         let mut h = Help {
             query: "absolute line".into(),
@@ -869,7 +920,7 @@ mod tests {
         }
         assert!(matches!(
             h.event(key(KeyCode::Enter), Profile::EduSel, size),
-            Outcome::Run(Run::Keys("g g"), Some(5))
+            Outcome::Run(Run::Binding("navigate.document.start"), Some(5))
         ));
     }
     #[test]
@@ -891,7 +942,7 @@ mod tests {
         h.event(key(KeyCode::Char('b')), Profile::EduSel, size);
         assert!(matches!(
             h.event(key(KeyCode::Enter), Profile::EduSel, size),
-            Outcome::Run(Run::Keys("b"), None)
+            Outcome::Run(Run::Binding("navigate.word.previous"), None)
         ));
         let mut h = Help::full();
         h.query = "Ctrl+y".into();
@@ -905,7 +956,7 @@ mod tests {
         );
         assert!(matches!(
             h.event(key(KeyCode::Enter), Profile::Classic, size),
-            Outcome::Run(Run::Keys("Ctrl+Up"), None)
+            Outcome::Run(Run::Binding("navigate.document.start"), None)
         ));
         h.query = "save".into();
         assert!(
