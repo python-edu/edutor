@@ -86,6 +86,7 @@ fn matches(query: &str) -> Vec<Suggestion> {
 pub(super) enum Value {
     None,
     Path(PathBuf),
+    Paths(Vec<PathBuf>),
     Number(u64),
     Choice(String),
 }
@@ -116,6 +117,7 @@ pub(super) struct Palette {
     caret: usize,
     pending_enter: bool,
     error: String,
+    selection: edutor::interaction::selection::ListSelection,
 }
 impl Palette {
     pub fn arguments(id: Id) -> Self {
@@ -125,6 +127,7 @@ impl Palette {
         p
     }
     fn begin_arguments(&mut self, id: Id) {
+        self.selection = Default::default();
         self.command = Some(id);
         self.input.clear();
         self.caret = 0;
@@ -143,6 +146,7 @@ impl Palette {
         }
     }
     fn changed(&mut self) {
+        self.selection = Default::default();
         self.cycle = None;
         self.pending_tabs.clear();
         self.pending_enter = false;
@@ -291,10 +295,60 @@ impl Palette {
         }
         (changed, Outcome::Stay)
     }
+    fn focus_file(&mut self, index: usize, toggle: bool, extend: bool) {
+        let values = self.values();
+        let Some(value) = values.get(index) else { return; };
+        let query = self.query().to_owned();
+        if extend && self.selection.indices().next().is_none() {
+            let previous = self.cycle.as_ref().map_or(0, |c| c.index);
+            self.selection.choose(previous, false, false);
+        }
+        self.selection.choose(index, toggle, extend);
+        self.input = value.clone();
+        self.caret = self.input.len();
+        self.cycle = Some(Cycle { query, index, typed: false });
+    }
+    fn visible_start(&self, size: Size, len: usize) -> usize {
+        let notice = self.listing.as_ref().map_or("", paths::Listing::notice);
+        let capacity = overlay_capacity(size).saturating_sub(
+            3 + usize::from(!notice.is_empty()) + usize::from(!self.error.is_empty()),
+        ).max(1);
+        self.cycle.as_ref().map_or(0, |c| c.index)
+            .saturating_sub(capacity - 1).min(len.saturating_sub(capacity))
+    }
+    pub fn click(&mut self, row: usize, size: Size, modifiers: KeyModifiers) {
+        if self.command != Some(Open) || row == 0 { return; }
+        let values = self.values();
+        let notice = self.listing.as_ref().map_or("", paths::Listing::notice);
+        let capacity = overlay_capacity(size).saturating_sub(
+            3 + usize::from(!notice.is_empty()) + usize::from(!self.error.is_empty()),
+        ).max(1);
+        if row > capacity { return; }
+        let index = self.visible_start(size, values.len()) + row - 1;
+        if let Some(value) = values.get(index) {
+            if value.ends_with('/') {
+                if modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::SHIFT) { return; }
+                self.selection = Default::default();
+                self.input = value.clone();
+                self.caret = self.input.len();
+                self.changed();
+            } else {
+                self.focus_file(index, modifiers.contains(KeyModifiers::CONTROL), modifiers.contains(KeyModifiers::SHIFT));
+            }
+        }
+    }
     fn enter(&mut self) -> Outcome {
         if !self.pending_tabs.is_empty() {
             self.pending_enter = true;
             return Outcome::Stay;
+        }
+        if self.command == Some(Open) {
+            let values = self.values();
+            let selected: Vec<_> = self.selection.indices().filter_map(|i| values.get(i))
+                .filter(|value| !value.ends_with('/')).map(|value| paths::expand(value)).collect();
+            if !selected.is_empty() {
+                return Outcome::Run(Invocation { id: Open, value: Value::Paths(selected) });
+            }
         }
         let result = if let Some(id) = self.command {
             let e = entry(id);
@@ -345,6 +399,25 @@ impl Palette {
                 KeyCode::Tab | KeyCode::BackTab => self.complete(
                     key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT),
                 ),
+                KeyCode::Down | KeyCode::Up if self.command == Some(Open) && key.modifiers.contains(KeyModifiers::SHIFT) => {
+                    let len = self.values().len();
+                    if len > 0 {
+                        let current = self.cycle.as_ref().map_or(0, |c| c.index);
+                        let index = if key.code == KeyCode::Up { current.saturating_sub(1) } else { (current + 1).min(len - 1) };
+                        self.focus_file(index, false, true);
+                    }
+                }
+                // In the Open picker, focus and marking are independent.
+                // Before navigating results, Space remains ordinary path input.
+                KeyCode::Char(' ') if self.command == Some(Open)
+                    && self.cycle.is_some() && key.modifiers.is_empty() => {
+                    if key.kind == KeyEventKind::Press {
+                        let index = self.cycle.as_ref().unwrap().index;
+                        if self.values().get(index).is_some_and(|value| !value.ends_with('/')) {
+                            self.focus_file(index, true, false);
+                        }
+                    }
+                }
                 KeyCode::Down => self.complete(false),
                 KeyCode::Up => self.complete(true),
                 KeyCode::Left => self.caret = self.previous(),
@@ -443,13 +516,17 @@ impl Palette {
                 } else {
                     (0, query)
                 };
+                let marked = self.command == Some(Open)
+                    && self.selection.contains(i) && !value.ends_with('/');
                 let len = value.len();
-                rows.result(
-                    value,
-                    offset.min(len)..len,
-                    if self.cycle.is_some() { "" } else { fragment },
-                    self.cycle.is_some() && i == selected,
-                );
+                let focused = self.cycle.is_some() && i == selected;
+                if self.command == Some(Open) {
+                    rows.picker_result(value, offset.min(len)..len,
+                        if self.cycle.is_some() { "" } else { fragment }, focused, marked);
+                } else {
+                    rows.result(value, offset.min(len)..len,
+                        if self.cycle.is_some() { "" } else { fragment }, focused);
+                }
             }
             if !notice.is_empty() {
                 rows.push(notice.into());
@@ -515,6 +592,8 @@ impl Palette {
             "Tab: next  Enter: run  Backspace: search  Esc: cancel".into()
         } else if self.command.is_none() && !query.is_empty() && lookup(query.trim()).is_none() {
             "Tab/↑↓: choose  Enter: select  Esc: cancel".into()
+        } else if self.command == Some(Open) {
+            "Space: mark  Shift+↑↓: range  Enter: open  Esc: cancel".into()
         } else {
             format!("Tab: complete   Enter: {enter}   Esc: cancel")
         });
@@ -689,6 +768,33 @@ mod tests {
         )));
         assert!(p.lines(size).lines.join("\n").contains("Save file"));
     }
+    #[test]
+    fn open_picker_space_marks_without_moving_and_enter_opens_marked_files() {
+        let mut p = Palette::arguments(Open);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while p.loading() {
+            assert!(std::time::Instant::now() < deadline);
+            p.tick();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let values = p.values();
+        assert!(values.len() >= 2 && !values[0].ends_with('/') && !values[1].ends_with('/'));
+        let key = |code| Event::Key(crossterm::event::KeyEvent::new(code, KeyModifiers::NONE));
+        p.event(key(KeyCode::Tab));
+        p.event(key(KeyCode::Char(' ')));
+        assert_eq!(p.input, values[0]);
+        p.event(key(KeyCode::Down));
+        p.event(key(KeyCode::Char(' ')));
+        assert_eq!(p.selection.indices().collect::<Vec<_>>(), vec![0, 1]);
+        p.event(key(KeyCode::Up));
+        p.event(key(KeyCode::Char(' ')));
+        assert_eq!(p.selection.indices().collect::<Vec<_>>(), vec![1]);
+        p.event(key(KeyCode::Char(' ')));
+        assert!(matches!(p.event(key(KeyCode::Enter)),
+            Outcome::Run(Invocation { id: Open, value: Value::Paths(paths) })
+                if paths == vec![paths::expand(&values[0]), paths::expand(&values[1])]));
+    }
+
     #[test]
     fn command_and_choice_cycles_wrap() {
         let mut p = Palette::default();

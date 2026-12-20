@@ -54,6 +54,29 @@ pub(super) fn overlay_capacity(size: Size) -> usize {
     size.rows().saturating_sub(4).max(1).min(size.rows())
 }
 
+/// Content rectangle used by rendering and mouse hit testing.
+pub(super) fn overlay_bounds(screen: &Screen, size: Size) -> Option<(usize, usize, usize, usize)> {
+    let lines = screen.overlay.as_ref()?;
+            let width = lines
+                .iter()
+                .map(|line| UnicodeWidthStr::width(line.as_str()))
+                .max()
+                .unwrap_or(1)
+                .saturating_add(if screen.overlay_input.is_some() { 7 } else { 6 })
+                .max(if screen.overlay_input.is_some() {
+                    size.width * 3 / 5
+                } else {
+                    0
+                })
+                .min(size.width.saturating_sub(4).max(1));
+            let border = width >= 8 && size.rows() >= 4;
+            let height = lines.len().min(overlay_capacity(size));
+            let frame = usize::from(border);
+            let x = size.width.saturating_sub(width) / 2;
+            let y = 1 + size.rows().saturating_sub(height + 2 * frame) / 2;
+    Some((x + frame, y + frame, width.saturating_sub(2 * frame), height))
+}
+
 pub(crate) struct Terminal {
     out: BufWriter<Stdout>,
     modal_cursor_color: bool,
@@ -354,6 +377,8 @@ impl Terminal {
                         .iter()
                         .filter(|span| span.row == i)
                         .collect();
+                    let focused = spans.iter().any(|span| span.role == Role::PickerFocus);
+                    if focused { queue!(out, SetBackgroundColor(PICKER_FOCUS))?; }
                     if spans.is_empty() {
                         queue!(out, Print(visible))?;
                     } else {
@@ -370,7 +395,9 @@ impl Terminal {
                                         && index < span.range.end
                                 })
                             };
-                            let next = if contains(Role::Match) {
+                            let next = if contains(Role::PickerMarked) {
+                                PICKER_MARKED
+                            } else if contains(Role::Match) {
                                 MENU_MATCH
                             } else if contains(Role::Selected) {
                                 MENU_SELECTED
@@ -389,7 +416,7 @@ impl Terminal {
                         }
                         queue!(out, SetForegroundColor(color), Print(&visible[start..]))?;
                     }
-                    queue!(out, Print(" ".repeat(rest)))?;
+                    queue!(out, Print(" ".repeat(rest)), SetBackgroundColor(WIDGET))?;
                 }
                 if border {
                     queue!(out, SetForegroundColor(BORDER), Print("│"))?;

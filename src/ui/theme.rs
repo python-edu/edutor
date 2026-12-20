@@ -37,3 +37,7 @@ pub(super) const MENU_MATCH: Color = rgb(0xC6C8A8);
 
 // Warm muted red for actionable confirmation mnemonics, not error styling.
 pub(super) const MNEMONIC: Color = rgb(0xE0A1A0);
+
+// Independent picker focus and marked-file colors.
+pub(super) const PICKER_MARKED: Color = rgb(0xD6B477);
+pub(super) const PICKER_FOCUS: Color = rgb(0x353C48);

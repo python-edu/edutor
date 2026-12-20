@@ -5,6 +5,7 @@ pub mod events;
 pub mod input;
 pub mod keymap;
 pub mod palette;
+pub mod selection;
 
 use crate::matching::{natural_cmp, rank};
 use std::cmp::Ordering;

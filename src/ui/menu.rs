@@ -60,6 +60,8 @@ impl Columns {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Role {
     Selected,
+    PickerFocus,
+    PickerMarked,
     Match,
 }
 pub(super) struct Span {
@@ -95,6 +97,19 @@ impl Rows {
             }
         }
         self.push(text);
+    }
+    /// Focus and marking are independent presentation roles for file pickers.
+    pub fn picker_result(&mut self, text: String, search: Range<usize>, query: &str,
+        focused: bool, marked: bool) {
+        let row = self.lines.len();
+        let len = text.len();
+        self.result(text, search, query, false);
+        if focused {
+            self.spans.push(Span { row, range: 0..len, role: Role::PickerFocus });
+        }
+        if marked {
+            self.spans.push(Span { row, range: 0..len, role: Role::PickerMarked });
+        }
     }
     /// Highlight only the exact case-sensitive typed shortcut prefix; paired
     /// labels may contain both lower- and uppercase inverse shortcuts.

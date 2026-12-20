@@ -540,6 +540,9 @@ impl Editor {
             (Id::Quit, _) => self.dispatch(Action::Quit)?,
             (Id::New, _) => self.dispatch(Action::New)?,
             (Id::Open, Value::Path(path)) => self.open(Some(path))?,
+            (Id::Open, Value::Paths(paths)) => {
+                for path in paths { self.open(Some(path))?; }
+            }
             (Id::Next, _) => self.dispatch(Action::Buffer(Direction::Forward))?,
             (Id::Previous, _) => self.dispatch(Action::Buffer(Direction::Backward))?,
             (Id::Profile, Value::Choice(name)) => {
@@ -656,6 +659,15 @@ impl Editor {
             return Ok(());
         }
         if let Some(palette) = &mut self.palette {
+            if let Event::Mouse(mouse) = &event
+                && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                && let Some((x, y, width, height)) = super::terminal::overlay_bounds(screen, self.size)
+                && (x..x + width).contains(&usize::from(mouse.column))
+                && (y..y + height).contains(&usize::from(mouse.row))
+            {
+                palette.click(usize::from(mouse.row) - y, self.size, mouse.modifiers);
+                return Ok(());
+            }
             let outcome = palette.event(event);
             self.palette_outcome(outcome)?;
             return Ok(());

@@ -3,7 +3,7 @@
 Status: initial design proposal, following REQUIREMENTS.md.
 
 Edutor (executable: `edutor`; Windows: `edutor.exe`) is an independent Rust
-terminal editor with three equivalent interaction profiles: Classic, Helix2 and
+text editor with equivalent TUI and GUI frontends and three interaction profiles: Classic, EduSel and
 Vim. This document proposes how to implement the agreed requirements. It does
 not describe already implemented capabilities or verified performance.
 
@@ -24,7 +24,7 @@ than rewrites of existing components.
 | One command registry and input interpreter | Generate help and menus directly from operational metadata |
 | One settings registry | Generate validated TOML templates and config UI from the same definitions |
 | One list/filter/sort mechanism | Reuse for pickers, completion, clipboard history and menus |
-| UI owns presentation, not edit logic | Enables a future alternative frontend without rewriting core |
+| UI owns presentation, not edit logic | Both frontends share editor behavior without rewriting core |
 | Services work on snapshots and return revision-tagged results | Slow or obsolete work cannot corrupt live document state |
 | Large-file support designed from first increment | Prevent a small-file-only data model that later needs replacing |
 | Offline, optional external tools | Normal editing depends neither on LSP nor Git |
@@ -1429,3 +1429,27 @@ per-feature terminal capabilities. Implement bounded, optional discovery
 and negotiation later rather than treating a request as confirmation.
 No GUI, browser integration, or additional terminal-specific mapping is
 introduced by this checkpoint.
+
+
+## Next checkpoint: equivalent TUI and GUI (design only)
+
+The approved launch and parity requirements in REQUIREMENTS.md §2.1.3
+supersede the earlier GUI deferral. Preserve the historical 0.0.21 record.
+
+```text
+CLI / graphical launcher
+          |
+    frontend selection
+      /           \
+ terminal host   graphical host
+      \           /
+ shared application and presentation state
+          |
+ interaction / commands / documents / text
+```
+
+Extract existing menu state and editor coordination incrementally before
+adding a graphical renderer. Keep host-specific drawing, event conversion,
+clipboard integration and lifecycle outside shared state. Do not select a
+GUI dependency until its cross-platform input, rendering and packaging
+properties have been evaluated. The proposed launch flags are not implemented.

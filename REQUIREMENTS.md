@@ -2,7 +2,7 @@
 
 Status: specification agreed on 16 December 2026, supplemented on 20 December 2026.
 
-This document defines an independent, open-source terminal text editor written in
+This document defines an independent, open-source text editor with terminal and graphical interfaces written in
 Rust. It is the authoritative functional and non-functional specification, not a
 description of an existing implementation.
 
@@ -20,10 +20,10 @@ implemented or tested simply because it appears here.
 # 1. Fundamental principles
 
 - F01. Implement the editor in Rust.
-- F02. Provide a terminal user interface (TUI), launchable from a terminal or
-  from the operating system's application menu. Keep the editing engine
-  independent of the UI so that a future graphical frontend would not require
-  rewriting it. A GUI is not a requirement for the initial project.
+- F02. Provide equivalent terminal (TUI) and graphical (GUI) interfaces in
+  one editor, sharing the editing engine, interaction model and presentation
+  semantics. Automatically select the frontend according to launch context;
+  provide explicit overrides. Neither frontend is a separate editor.
 - F03. Support Linux, Windows and macOS.
 - F04. Create an independent codebase and architecture. Do not depend on or
   incorporate the editor codebases of Helix, Vim, Flow, Micro or VS Code.
@@ -176,10 +176,10 @@ invalid-configuration recovery remain governed by §8.
 
 ## 2.1.2 Frontend and terminal independence (approved 20 December 2026)
 
-The future graphical frontend and the current TUI must be clients of the same
+The graphical frontend and the current TUI must be clients of the same
 editor and interaction components, not separate implementations of editing.
-These requirements strengthen §2.1.1 and do not authorize a GUI project or
-change any of the approved shortcuts or menu behavior.
+These requirements strengthen §2.1.1 and authorize incremental GUI implementation
+without changing approved shortcuts or menu behavior.
 
 - Editing engine: expose logical text, document, selection, cursor,
   transaction and history operations independently of widgets, screen cells,
@@ -225,8 +225,8 @@ change any of the approved shortcuts or menu behavior.
   may render the same model with different geometry, but must preserve
   command semantics and the agreed focus and search/selection transitions.
   Keep filesystem, clipboard, rendering and other platform services at
-  explicit host boundaries. No selection of a GUI toolkit or separate GUI
-  application is required yet.
+  explicit host boundaries. A GUI toolkit must be evaluated before adoption; do not create a separate
+  GUI application with duplicated editor logic.
 
 Acceptance checks: build and test the library without the terminal backend;
 exercise equivalent normalized input with a host without a terminal, and
@@ -234,6 +234,28 @@ verify the actual TUI end-to-end. Future GUI and editor adapters must use the
 same behavioral tests where applicable. These are incremental engineering
 requirements, not a claim that every boundary or capability probe has
 already been implemented.
+
+## 2.1.3 Equivalent frontends and launch selection
+
+- Launch from an interactive terminal, SSH, Git or IPython terminal workflow:
+  use TUI by default. Launch from a graphical application menu, file manager
+  or graphical application: use GUI by default.
+- Provide explicit `--tui` and `--gui` overrides; conflicting overrides are
+  errors. Help and version output must not initialize either frontend.
+- Determine automatic selection from available host context, not solely from
+  the presence of DISPLAY or an equivalent environment variable. Graphical
+  launchers should explicitly select GUI where context is ambiguous. A forced
+  unavailable frontend must report a clear error rather than silently switch.
+- Preserve the same profiles, commands, menus, focus transitions, settings,
+  themes, document operations and mouse semantics. Use a common presentation
+  model; geometry and native host capabilities may differ. Aim for visually
+  indistinguishable content and layout where host capabilities permit.
+- Test launch selection independently from frontend initialization, then test
+  actual terminal, graphical, SSH, Git and IPython launches where available.
+  Compare both frontends using the same behavioral fixtures. Report untested
+  platforms and unavoidable host differences explicitly.
+
+---
 
 ## 2.2 Cross-cutting requirements
 
@@ -2424,3 +2446,13 @@ implemented through the shared mechanisms whenever possible.
   bindings or duplicate results.
 - The conflict-reporting rule in §20.1 is mandatory before altering previously
   agreed behavior.
+
+### Shared file picker interaction
+
+All file picker entry points (including future Helix and Flow-style entry points)
+reuse the same navigation, matching, marking and opening mechanisms across
+Classic, EduSel and Vim, in TUI and GUI. Tab and arrows move focus; Space toggles
+a file in result-navigation mode; Shift+arrows extend a range. Enter opens marked
+files, or the focused file if none are marked. Mouse behavior is unchanged.
+Focus and marking are separate visual roles; marked filenames use a muted warm
+foreground from the theme, without checkbox prefixes.

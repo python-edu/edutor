@@ -764,3 +764,11 @@ large_early_edit: rows=30000000 early_mode_observed=True history_save_as_edit_du
   terminal capability discovery, common host-independent menu state,
   contextual F1/F4/Esc mapping, interactive configuration, and GUI/browser
   adapters remain pending. No new defaults or independent GUI project.
+
+
+## Post-0.0.21 specification draft
+
+Updated requirements and architecture for equivalent TUI/GUI and automatic
+launch selection. No Rust source or version changed. Compilation and runtime
+verification are blocked in the current environment: cargo/rustc unavailable
+and Rust distribution host DNS resolution failed. This is not a release.
