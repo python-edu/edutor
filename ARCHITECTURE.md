@@ -1831,3 +1831,19 @@ handoff, on successful Save As and on settings changes. Mixed file types
 in the same session keep independent effective views. No extension checks
 or settings persistence are duplicated in GUI/TUI. Detection is deliberately
 filename-based at this checkpoint, not a syntax/content classifier.
+
+### Configuration annotations and visual ruler
+
+Settings metadata generates both the fresh template and standard annotation
+migration. Startup and set use the same checked publication path; active TOML
+values, user comments and invalid-file handling remain independent from
+documentation. External watcher reads do not trigger writes. Canonical
+section-based files are supported; unusual table syntax is not normalized.
+
+The shared file classifier supplies the default ruler width. The editor's
+typed global policy resolves it per active document at frame construction.
+The shared painter clears the overflow region using darker colors, accounting
+for the gutter and horizontal scroll; selected glyphs retain selection
+background. Visual rows use their own display columns when wrapped. During raw
+preview and handoff the guide is suppressed until layout coordinates are
+stable. No changes to document text or frontend-specific policy.

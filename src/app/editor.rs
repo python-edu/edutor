@@ -11,7 +11,7 @@ use super::{
     palette::{Id, Invocation, Outcome, Palette, Value},
 };
 use crate::interaction::clipboard::ClipboardOp;
-use crate::interaction::settings::{Change as SettingChange, Numbers, Snapshot, WrapPolicy};
+use crate::interaction::settings::{Change as SettingChange, Numbers, Ruler, Snapshot, WrapPolicy};
 use crate::interaction::events::{
     Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -61,6 +61,7 @@ pub struct Editor {
     numbers: Numbers,
     wrap: WrapPolicy,
     wrap_width: u16,
+    ruler: Ruler,
     screen_buffer: usize,
 }
 fn same_path(a: &Path, b: &Path) -> bool {
@@ -122,6 +123,7 @@ impl Editor {
             numbers: Snapshot::default().numbers,
             wrap: Snapshot::default().wrap,
             wrap_width: Snapshot::default().wrap_width,
+            ruler: Snapshot::default().ruler,
             screen_buffer: usize::MAX,
         };
         if let Some(result) = editor.config_file.initial() {
@@ -340,7 +342,7 @@ impl Editor {
         }
     }
     fn settings(&self) -> Snapshot {
-        Snapshot { hints: self.hints, profile: self.input.profile, numbers: self.numbers, wrap: self.wrap, wrap_width: self.wrap_width }
+        Snapshot { hints: self.hints, profile: self.input.profile, numbers: self.numbers, wrap: self.wrap, wrap_width: self.wrap_width, ruler: self.ruler }
     }
 
     fn apply_settings(&mut self, settings: Snapshot) {
@@ -366,6 +368,7 @@ impl Editor {
             }
             self.screen_buffer = usize::MAX;
         }
+        self.ruler = settings.ruler;
         if let Some(palette) = &mut self.palette { palette.update_settings(settings); }
     }
 
@@ -536,6 +539,7 @@ impl Editor {
                 &self.input,
                 &self.prefix,
                 &errors,
+                self.ruler,
             )?;
         }
         screen.tabs = self.tabs();
@@ -1515,6 +1519,29 @@ mod tests {
         editor.dispatch(Action::Clipboard(ClipboardOp::History)).unwrap();
         assert_eq!(editor.clipboard.history.texts(), ["next external"]);
         assert_eq!(document_text(&editor), "internal");
+        editor.shutdown();
+    }
+
+    #[test]
+    fn ruler_resolves_for_active_file_and_global_override_is_independent_of_wrap() {
+        let mut editor = empty_editor();
+        let root = std::env::temp_dir().join(format!("edutor-ruler-{}-{:?}",
+            std::process::id(), std::thread::current().id()));
+        editor.open(Some(root.join("script.py"))).unwrap();
+        editor.open(Some(root.join("guide.md"))).unwrap();
+        editor.open(Some(root.join("data.csv"))).unwrap();
+        let mut screen = Screen::default();
+        for (index, expected) in [(0, Some(79)), (1, Some(120)), (2, None)] {
+            editor.switch(index);
+            editor.screen(&mut screen).unwrap();
+            assert_eq!(screen.ruler, expected);
+        }
+        editor.apply_config(Ok(Snapshot { ruler: Ruler::Column(83), ..Snapshot::default() }));
+        editor.screen(&mut screen).unwrap();
+        assert_eq!(screen.ruler, Some(83));
+        editor.apply_config(Ok(Snapshot { ruler: Ruler::Column(0), ..Snapshot::default() }));
+        editor.screen(&mut screen).unwrap();
+        assert_eq!(screen.ruler, None);
         editor.shutdown();
     }
 

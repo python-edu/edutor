@@ -212,22 +212,29 @@ profile = "edusel"
 numbers = "relative"
 wrap = "auto"
 wrap_width = 0
+ruler = "auto"
 
 [hints]
 enabled = true
 ```
 
-Omitted assignments use built-in defaults (classic, relative, auto, width 0, true).
+Omitted assignments use built-in defaults (classic, relative, auto, width 0, ruler auto, true).
 No active configuration is required. `:set wrap-width 83` sets the manual
 wrapping limit to 83 display cells, excluding the gutter. Zero uses the
 available window width; a narrower window always limits wrapping. In auto
 mode the detected file type controls both mode and width: the stored manual
 width is retained but ignored until word/char is explicitly selected.
 A valid external file change reloads the full settings snapshot; invalid
-changes keep the current settings and report an error. Only `:set` writes the selected setting, preserving other values and user
+changes keep the current settings and report an error. `:set` writes the selected setting, preserving other values and user
 comments. External reloads do not write the file. If saving fails, the
 setting applies only to the current session and an error is displayed.
-Automatic migration of older template annotations remains pending.
+Existing section-based configuration files receive missing standard comments
+and updated generated default descriptions on startup and on set, without
+changing active values. Unusual inline/dotted table layouts are not reformatted.
+The visual length guide is independent of wrapping: `:set ruler auto` uses
+file-type defaults, `:set ruler off` disables it, and `:set ruler 79` sets
+a global manual limit. The darker area begins after the configured display
+column (per visual row when wrapped). It never modifies file contents.
 During progressive file opening, a preview with no reliable cursor reference
 uses known absolute numbers, or no numbers when coordinates are unknown.
 

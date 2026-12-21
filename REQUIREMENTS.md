@@ -1213,6 +1213,11 @@ override embedded values.
 # Default: 0
 # wrap_width = 0
 
+# Visual length guide
+# Values: "auto", "off", integer 0..10000 (0 = off)
+# Default: "auto"
+# ruler = "auto"
+
 [hints]
 
 # Automatic command hints
@@ -1238,14 +1243,14 @@ comments or duplicate active keys. Do not overwrite concurrent external edits.
   explanations and valid choices. Support `:set <setting> <value>` directly.
   Select a setting and then a value with keyboard navigation and Enter.
   Initially only implemented runtime settings (hints on/off, profile
-  classic/edusel/vim, numbers relative/absolute/off, wrap auto/off/word/char, wrap-width 0..10000) are listed. Do not show unavailable settings.
+  classic/edusel/vim, numbers relative/absolute/off, wrap auto/off/word/char, wrap-width 0..10000, ruler auto/off/0..10000) are listed. Do not show unavailable settings.
   Logical subgroups and reset-to-default are planned as settings expand.
   Set persists only the selected setting in config.toml; built-in defaults
   remain authoritative for omitted assignments. Manual edits also persist;
   valid reloads apply a full snapshot, invalid reloads keep current values.
   If saving fails, keep the session setting and report the failure without
-  overwriting invalid or concurrently changed data. Template migration
-  remains pending. F4 profile cycling is session-only.
+  overwriting invalid or concurrently changed data. Standard section-based template annotations are migrated at startup and on set;
+  unusual inline/dotted layouts are not reformatted. F4 profile cycling is session-only.
   Future theme, spell and keymap settings belong beneath set; do
   not add standalone setting commands or a second config dialog.
 - Apply validated settings immediately where possible; notify if a restart or
@@ -1320,7 +1325,10 @@ Visual ruler is a **darker background after the recommended column**, not a
 vertical stripe, not a hard limit and not automatic formatting. Values:
 Python 79, Markdown/TXT 120, CSV/TSV none. Proposed other defaults: Rust 100,
 C/C++ 80, Java 100, JS/TS 80, HTML/CSS 80, TOML/YAML/JSON 120; review by language.
-Each language can configure limit, and zero disables it.
+The implemented global override is `:set ruler auto/off/N` (0 disables it).
+Auto uses the values above and disables the guide for other/unknown file
+types. The guide tracks horizontal scrolling and uses display columns of each
+visual row when wrapped. Per-language customization remains planned.
 
 Soft wrap is available through `:set wrap auto` (default), `:set wrap off`,
 `:set wrap word` (prefer whitespace boundaries) and `:set wrap char`

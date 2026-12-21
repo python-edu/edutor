@@ -1,5 +1,5 @@
 //! Shared bounded configuration file lifecycle. Only validated snapshots reach the editor.
-use crate::interaction::{keymap::Keymap, settings::{Snapshot as Settings, Change}};
+use crate::interaction::{keymap::Keymap, settings::{Snapshot as Settings, Change, Setting}};
 use std::marker::PhantomData;
 use std::{
     fs::{self, OpenOptions},
@@ -117,6 +117,13 @@ impl<T: Config> ConfigFile<T> {
             Ok(None) => create_template(path, &T::template()).and_then(|_| read(path)),
             other => other,
         };
+        let initial = if T::FILE == "config.toml" && matches!(&initial, Ok(Some(text)) if Settings::parse(text).is_ok()) {
+            // A read-only filesystem must not prevent using valid overrides.
+            match edit_config(path, annotate_settings) {
+                Ok(text) => Ok(Some(text)),
+                Err(_) => initial,
+            }
+        } else { initial };
         self.accept(initial)
     }
 
@@ -144,9 +151,85 @@ impl<T: Config> ConfigFile<T> {
     }
 }
 
+/// Refresh generated comments in the ordinary section-based configuration.
+/// Preserve active assignments verbatim, including their inline comments.
+fn annotate_settings(source: &str) -> Result<String, String> {
+    let settings = Settings::parse(source)?;
+    let table: toml::Table = source.parse::<toml::Table>().map_err(|e| e.to_string())?;
+    let newline = if source.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
+    for setting in Setting::ALL {
+        let (group, key) = setting.field();
+        let header = format!("[{group}]");
+        let is_header = |line: &String| line.trim().split('#').next().unwrap_or("").trim() == header;
+        let start = match lines.iter().position(is_header) {
+            Some(i) => i + 1,
+            None if !table.contains_key(group) => {
+                if let Some(last) = lines.last_mut() {
+                    if !last.ends_with('\n') { last.push_str(newline); }
+                }
+                lines.push(format!("{newline}{header}{newline}"));
+                lines.len()
+            }
+            // Inline and dotted tables are deliberately not reformatted.
+            None => continue,
+        };
+        let end = (start..lines.len()).find(|&i| lines[i].trim_start().starts_with('[')).unwrap_or(lines.len());
+        let active = table.get(group).and_then(toml::Value::as_table).is_some_and(|t| t.contains_key(key));
+        let assignment = (start..end).find(|&i| {
+            let line = lines[i].trim();
+            let line = if active { line } else { line.strip_prefix("# ").unwrap_or("") };
+            if active {
+                line.split_once('=').is_some_and(|(name, _)| name.trim() == key)
+            } else {
+                line == format!("{key} = {}", setting.toml_literal(Settings::default()))
+                    || (setting == Setting::Wrap && line == "wrap = \"off\""
+                        && i >= start + 3 && lines[i-3].trim() == "# Visual line wrapping"
+                        && lines[i-2].starts_with("# Values: ") && lines[i-1].starts_with("# Default: "))
+            }
+        });
+        let annotation = setting.annotation().replace('\n', newline);
+        let example = format!("# {key} = {}{newline}", setting.toml_literal(Settings::default()));
+        if let Some(i) = assignment {
+            // Recognize only our generated three-line annotation, including
+            // the two previous wrap descriptions. Other comments are untouched.
+            let generated = i >= start + 3 && {
+                let description = lines[i-3].trim();
+                (description == format!("# {}", setting.description())
+                    || (setting == Setting::Wrap && description == "# Visual line wrapping")
+                    || (setting == Setting::WrapWidth && description == "# Maximum wrap columns (0 = window)"))
+                    && lines[i-2].starts_with("# Values: ")
+                    && lines[i-1].starts_with("# Default: ")
+            };
+            let first = if generated { i - 3 } else { i };
+            let mut replacement: Vec<String> = annotation.split_inclusive('\n').map(str::to_owned).collect();
+            replacement.push(if active { lines[i].clone() } else { example });
+            lines.splice(first..=i, replacement);
+        } else if !active {
+            if end > 0 && !lines[end-1].ends_with('\n') { lines[end-1].push_str(newline); }
+            let block = format!("{newline}{annotation}{example}");
+            lines.splice(end..end, block.split_inclusive('\n').map(str::to_owned));
+        }
+    }
+    let output = lines.concat();
+    // Reject even an equivalent effective setting if the active TOML data changed.
+    let mut after: toml::Table = output.parse::<toml::Table>().map_err(|e| e.to_string())?;
+    for group in ["editor", "hints"] {
+        if !table.contains_key(group) && after.get(group).and_then(toml::Value::as_table).is_some_and(|t| t.is_empty()) {
+            after.remove(group);
+        }
+    }
+    if after != table || Settings::parse(&output)? != settings {
+        return Err("Generated comments would change configuration; file left intact".into());
+    }
+    Ok(output)
+}
+
 /// Edit only one known assignment, preserving other options and user comments.
 /// Standard commented examples are activated in place whenever possible.
 fn updated_settings(source: &str, change: Change) -> Result<(String, Settings), String> {
+    let annotated = annotate_settings(source)?;
+    let source = annotated.as_str();
     let mut desired = Settings::parse(source)?;
     desired.apply(change);
     let setting = change.setting();
@@ -185,59 +268,66 @@ fn updated_settings(source: &str, change: Change) -> Result<(String, Settings), 
     if Settings::parse(&output)? != desired {
         return Err("Configuration edit changed other settings; file left intact".into());
     }
-    Ok((output, desired))
+    Ok((annotate_settings(&output)?, desired))
+}
+
+fn edit_config(path: &PathBuf, edit: impl FnOnce(&str) -> Result<String, String>) -> Result<String, String> {
+    use super::file_io::{Target, Temp};
+    use crate::text::SourceStamp;
+    use std::sync::Arc;
+    let parent = path.parent().ok_or("Configuration directory missing")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let target = match fs::symlink_metadata(path) {
+        Ok(_) => Target::Existing(Arc::new(SourceStamp::capture(path).map_err(|e| e.to_string())?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Target::New(path.clone()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let permissions = target.verify()?;
+    let before = read(path)?;
+    let source = before.clone().unwrap_or_else(Settings::template);
+    let output = edit(&source)?;
+    if output.len() as u64 > LIMIT { return Err("Configuration exceeds 256 KiB".into()); }
+    if before.as_deref() != Some(output.as_str()) {
+        let temp = Temp::new(parent).map_err(|e| e.to_string())?;
+        let data = temp.data();
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&data).map_err(|e| e.to_string())?;
+        file.write_all(output.as_bytes()).map_err(|e| e.to_string())?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions).map_err(|e| e.to_string())?;
+        }
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+        target.verify()?;
+        if read(path)? != before {
+            return Err("Configuration changed on disk; retry set".into());
+        }
+        match target {
+            Target::New(_) => fs::hard_link(&data, path),
+            Target::Existing(_) => fs::rename(&data, path),
+        }.map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        if let Ok(dir) = fs::File::open(parent) { let _ = dir.sync_all(); }
+    }
+    Ok(output)
 }
 
 impl ConfigFile<Settings> {
-    /// A successful write acknowledges exactly the bytes published. If another
-    /// program changed the file since the last read, return the merged snapshot
-    /// for the editor to apply, otherwise preserve other temporary runtime state.
+    /// Merge the most recent on-disk values before publishing one setting.
     pub fn persist(&mut self, change: Change) -> Result<Option<Settings>, String> {
-        use super::file_io::{Target, Temp};
-        use crate::text::SourceStamp;
-        use std::sync::Arc;
         let Some(path) = self.path.clone() else { return Ok(None); };
-        let parent = path.parent().ok_or("Configuration directory missing")?;
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let target = match fs::symlink_metadata(&path) {
-            Ok(_) => Target::Existing(Arc::new(SourceStamp::capture(&path).map_err(|e| e.to_string())?)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Target::New(path.clone()),
-            Err(e) => return Err(e.to_string()),
-        };
-        let permissions = target.verify()?;
-        let before = read(&path)?;
-        let external_change = self.seen.as_ref() != Some(&Ok(before.clone()));
-        let source = before.clone().unwrap_or_else(Settings::template);
-        let (output, settings) = updated_settings(&source, change)?;
-        if output.len() as u64 > LIMIT { return Err("Configuration exceeds 256 KiB".into()); }
-        if before.as_deref() != Some(output.as_str()) {
-            let temp = Temp::new(parent).map_err(|e| e.to_string())?;
-            let data = temp.data();
-            let mut options = OpenOptions::new();
-            options.create_new(true).write(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options.open(&data).map_err(|e| e.to_string())?;
-            file.write_all(output.as_bytes()).map_err(|e| e.to_string())?;
-            if let Some(permissions) = permissions {
-                file.set_permissions(permissions).map_err(|e| e.to_string())?;
-            }
-            file.sync_all().map_err(|e| e.to_string())?;
-            drop(file);
-            target.verify()?;
-            if read(&path)? != before {
-                return Err("Configuration changed on disk; retry set".into());
-            }
-            match target {
-                Target::New(_) => fs::hard_link(&data, &path),
-                Target::Existing(_) => fs::rename(&data, &path),
-            }.map_err(|e| e.to_string())?;
-            #[cfg(unix)]
-            if let Ok(dir) = fs::File::open(parent) { let _ = dir.sync_all(); }
-        }
+        let mut external_change = false;
+        let output = edit_config(&path, |source| {
+            external_change = self.seen.as_ref() != Some(&Ok(Some(source.to_owned())));
+            updated_settings(source, change).map(|(text, _)| text)
+        })?;
+        let settings = Settings::parse(&output)?;
         // Discard any outstanding read of the previous revision.
         self.worker = None;
         self.seen = Some(Ok(Some(output)));
@@ -249,6 +339,31 @@ impl ConfigFile<Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_active_wrap_values_receive_current_comments_without_value_changes() {
+        let old = "# personal\n[editor]\nwrap = \"char\" # keep\nwrap_width = 79\n\n# Interaction profile\n# Values: classic, edusel, vim\n# Default: \"classic\"\nprofile = \"edusel\"\n[hints]\n# Automatic prefix hints\n# Values: true, false\n# Default: true\n# enabled = true\n";
+        let new = annotate_settings(old).unwrap();
+        assert_eq!(Settings::parse(old).unwrap(), Settings::parse(&new).unwrap());
+        assert!(new.contains("# Default: \"auto\"\nwrap = \"char\" # keep"));
+        assert!(new.contains("# Default: 0\nwrap_width = 79"));
+        assert!(new.contains("# ruler = \"auto\""));
+        assert!(new.contains("# numbers = \"relative\""));
+        assert_eq!(new.matches("# Interaction profile").count(), 1);
+        assert_eq!(annotate_settings(&new).unwrap(), new);
+    }
+
+    #[test]
+    fn old_commented_wrap_default_is_updated_and_personal_comments_survive() {
+        let old = "[editor]\r\n# Visual line wrapping\r\n# Values: off, word, char\r\n# Default: \"off\"\r\n# wrap = \"off\"\r\n# wrap_width = 79 # personal example\r\n";
+        let new = annotate_settings(old).unwrap();
+        assert!(!new.contains("# wrap = \"off\""));
+        assert!(new.contains("# wrap = \"auto\"\r\n"));
+        assert!(new.contains("# wrap_width = 79 # personal example"));
+        assert!(new.contains("# wrap_width = 0\r\n"));
+        assert_eq!(annotate_settings(&new).unwrap(), new);
+        assert!(annotate_settings("[editor]\nwrap = 12").is_err());
+    }
 
     #[test]
     fn setting_edit_activates_template_and_preserves_existing_comments() {
@@ -310,7 +425,11 @@ mod tests {
         fs::write(&path, text).unwrap();
         assert_eq!(file.initial().unwrap().unwrap().numbers, crate::interaction::settings::Numbers::Off);
         assert!(file.initial().is_none());
-        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        let migrated = fs::read_to_string(&path).unwrap();
+        assert!(migrated.contains("# User comment"));
+        assert!(migrated.contains("# wrap = \"auto\""));
+        assert_eq!(Settings::parse(&migrated).unwrap().numbers, crate::interaction::settings::Numbers::Off);
+        assert_eq!(annotate_settings(&migrated).unwrap(), migrated);
         fs::write(&path, "[editor]\nnumbers = 7").unwrap();
         assert!(file.initial().unwrap().is_err());
         let _ = fs::remove_dir_all(path.parent().unwrap());

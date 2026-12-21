@@ -55,8 +55,23 @@ impl Numbers {
     }
 }
 
+/// Independent visual length guide; zero disables a fixed guide.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ruler {
+    #[default]
+    Auto,
+    Column(u16),
+}
+impl Ruler {
+    pub fn resolve(self, automatic: u16) -> Option<usize> {
+        let width = match self { Self::Auto => automatic, Self::Column(n) => n };
+        (width != 0).then_some(usize::from(width))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
+    Ruler,
     Hints,
     Profile,
     Numbers,
@@ -66,6 +81,7 @@ pub enum Setting {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
+    Ruler(Ruler),
     Hints(bool),
     Profile(Profile),
     Numbers(Numbers),
@@ -76,6 +92,7 @@ pub enum Change {
 impl Change {
     pub fn setting(self) -> Setting {
         match self {
+            Self::Ruler(_) => Setting::Ruler,
             Self::Hints(_) => Setting::Hints,
             Self::Profile(_) => Setting::Profile,
             Self::Numbers(_) => Setting::Numbers,
@@ -93,10 +110,11 @@ pub struct Snapshot {
     pub wrap: WrapPolicy,
     /// Zero means use the visible content width.
     pub wrap_width: u16,
+    pub ruler: Ruler,
 }
 impl Default for Snapshot {
     fn default() -> Self {
-        Self { hints: true, profile: Profile::Classic, numbers: Numbers::Relative, wrap: WrapPolicy::Auto, wrap_width: 0 }
+        Self { hints: true, profile: Profile::Classic, numbers: Numbers::Relative, wrap: WrapPolicy::Auto, wrap_width: 0, ruler: Ruler::Auto }
     }
 }
 
@@ -120,6 +138,10 @@ impl Snapshot {
                 };
                 let change = (if setting == Setting::WrapWidth {
                     value.as_integer().and_then(|n| u16::try_from(n).ok()).filter(|n| *n <= 10000).map(Change::WrapWidth)
+                } else if setting == Setting::Ruler {
+                    if let Some(n) = value.as_integer() {
+                        u16::try_from(n).ok().filter(|n| *n <= 10000).map(|n| Change::Ruler(Ruler::Column(n)))
+                    } else { raw.filter(|v| matches!(*v, "auto" | "off")).and_then(|v| setting.parse(v)) }
                 } else { raw.and_then(|v| setting.parse(v)) })
                     .ok_or_else(|| format!("{group}.{key}: expected {}", setting.config_choices()))?;
                 settings.apply(change);
@@ -130,6 +152,7 @@ impl Snapshot {
 
     pub fn apply(&mut self, change: Change) {
         match change {
+            Change::Ruler(value) => self.ruler = value,
             Change::Hints(value) => self.hints = value,
             Change::Profile(value) => self.profile = value,
             Change::Numbers(value) => self.numbers = value,
@@ -148,8 +171,8 @@ impl Snapshot {
             for setting in Setting::ALL.into_iter().filter(|s| s.field().0 == group) {
                 let (_, key) = setting.field();
                 let default = setting.toml_literal(defaults);
-                text.push_str(&format!("# {}\n# Values: {}\n# Default: {default}\n# {key} = {default}\n\n",
-                    setting.description(), setting.config_choices()));
+                text.push_str(&setting.annotation());
+                text.push_str(&format!("# {key} = {default}\n\n"));
             }
         }
         text
@@ -157,7 +180,7 @@ impl Snapshot {
 }
 
 impl Setting {
-    pub const ALL: [Self; 5] = [Self::Hints, Self::Profile, Self::Numbers, Self::Wrap, Self::WrapWidth];
+    pub const ALL: [Self; 6] = [Self::Hints, Self::Profile, Self::Numbers, Self::Wrap, Self::WrapWidth, Self::Ruler];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -166,6 +189,7 @@ impl Setting {
             Self::Numbers => "numbers",
             Self::Wrap => "wrap",
             Self::WrapWidth => "wrap-width",
+            Self::Ruler => "ruler",
         }
     }
 
@@ -184,6 +208,7 @@ impl Setting {
             Self::Numbers => "Line numbers",
             Self::Wrap => "Visual wrapping (auto = file type)",
             Self::WrapWidth => "Manual wrap columns (0 = window)",
+            Self::Ruler => "Visual length guide (auto = file type)",
         }
     }
 
@@ -198,17 +223,31 @@ impl Setting {
             Self::Numbers => &["relative", "absolute", "off"],
             Self::Wrap => &["auto", "off", "word", "char"],
             Self::WrapWidth => &["0", "79", "80", "100", "120"],
+            Self::Ruler => &["auto", "off", "79", "80", "100", "120"],
         }
+    }
+
+    pub(crate) fn annotation(self) -> String {
+        format!("# {}\n# Values: {}\n# Default: {}\n",
+            self.description(), self.config_choices(), self.toml_literal(Snapshot::default()))
     }
 
     fn config_choices(self) -> String {
         if self == Self::Hints { "true, false".into() }
         else if self == Self::WrapWidth { "integer 0..10000 (0 = window)".into() }
+        else if self == Self::Ruler { "\"auto\", \"off\", integer 0..10000 (0 = off)".into() }
         else { self.choices().join(", ") }
     }
 
     pub fn current(self, snapshot: Snapshot) -> String {
         if self == Self::WrapWidth { return snapshot.wrap_width.to_string(); }
+        if self == Self::Ruler {
+            return match snapshot.ruler {
+                Ruler::Auto => "auto".into(),
+                Ruler::Column(0) => "off".into(),
+                Ruler::Column(n) => n.to_string(),
+            };
+        }
         match self {
             Self::Hints => if snapshot.hints { "on" } else { "off" },
             Self::Profile => match snapshot.profile {
@@ -218,7 +257,7 @@ impl Setting {
             },
             Self::Numbers => snapshot.numbers.name(),
             Self::Wrap => match snapshot.wrap { WrapPolicy::Auto => "auto", WrapPolicy::Off => "off", WrapPolicy::Word => "word", WrapPolicy::Char => "char" },
-            Self::WrapWidth => unreachable!(),
+            Self::WrapWidth | Self::Ruler => unreachable!(),
         }.to_owned()
     }
 
@@ -226,12 +265,23 @@ impl Setting {
         match self {
             Self::Hints => snapshot.hints.to_string(),
             Self::WrapWidth => snapshot.wrap_width.to_string(),
+            Self::Ruler => match snapshot.ruler {
+                Ruler::Column(n) if n > 0 => n.to_string(),
+                _ => format!("\"{}\"", self.current(snapshot)),
+            },
             _ => format!("\"{}\"", self.current(snapshot)),
         }
     }
 
     pub fn parse(self, value: &str) -> Option<Change> {
         if self == Self::WrapWidth { return value.parse::<u16>().ok().filter(|n| *n <= 10000).map(Change::WrapWidth); }
+        if self == Self::Ruler {
+            return match value.to_ascii_lowercase().as_str() {
+                "auto" => Some(Change::Ruler(Ruler::Auto)),
+                "off" => Some(Change::Ruler(Ruler::Column(0))),
+                _ => value.parse::<u16>().ok().filter(|n| *n <= 10000).map(|n| Change::Ruler(Ruler::Column(n))),
+            };
+        }
         match (self, value.to_ascii_lowercase().as_str()) {
             (Self::Hints, "on") => Some(Change::Hints(true)),
             (Self::Hints, "off") => Some(Change::Hints(false)),
@@ -269,6 +319,20 @@ mod tests {
     }
 
     #[test]
+    fn ruler_accepts_auto_off_and_bounded_fixed_columns() {
+        assert_eq!(Ruler::Auto.resolve(79), Some(79));
+        assert_eq!(Ruler::Auto.resolve(0), None);
+        assert_eq!(Ruler::Column(0).resolve(79), None);
+        assert_eq!(Ruler::Column(83).resolve(79), Some(83));
+        for (literal, expected) in [("\"auto\"", Ruler::Auto), ("\"off\"", Ruler::Column(0)), ("0", Ruler::Column(0)), ("83", Ruler::Column(83))] {
+            assert_eq!(Snapshot::parse(&format!("[editor]\nruler = {literal}")).unwrap().ruler, expected);
+        }
+        for literal in ["-1", "10001", "true", "3.5", "\"83\""] {
+            assert!(Snapshot::parse(&format!("[editor]\nruler = {literal}")).is_err());
+        }
+    }
+
+    #[test]
     fn width_accepts_custom_integers_but_not_invalid_types_or_ranges() {
         assert_eq!(Setting::WrapWidth.parse("83"), Some(Change::WrapWidth(83)));
         assert_eq!(Setting::WrapWidth.parse("0"), Some(Change::WrapWidth(0)));
@@ -289,7 +353,7 @@ mod tests {
             .replace("# numbers =", "numbers =").replace("# wrap =", "wrap =").replace("# wrap_width =", "wrap_width =").replace("# enabled =", "enabled =");
         assert_eq!(Snapshot::parse(&uncommented).unwrap(), Snapshot::default());
         assert_eq!(Snapshot::parse("[editor]\nprofile = \"edusel\"\nnumbers = \"off\"\n[hints]\nenabled = false").unwrap(),
-            Snapshot { profile: Profile::EduSel, hints: false, numbers: Numbers::Off, wrap: WrapPolicy::Auto, wrap_width: 0 });
+            Snapshot { profile: Profile::EduSel, hints: false, numbers: Numbers::Off, wrap: WrapPolicy::Auto, wrap_width: 0, ruler: Ruler::Auto });
         assert_eq!(Snapshot::parse("[editor]\nwrap = \"word\"").unwrap().wrap, WrapPolicy::Word);
         for invalid in ["[editor]\nwrap = \"on\"", "[editor]\nnumbers = \"zero\"", "[editor]\nnumbers = 1",
             "[hints]\nenabled = \"off\"", "[editor]\nunknown = 3",

@@ -678,7 +678,7 @@ fn parse(e: &Entry, input: &str, argument: bool) -> Result<Invocation, &'static 
         ),
         Arg::Settings => {
             let (setting, value) = setting_parts(input).ok_or("Choose a setting and value")?;
-            Value::Setting(setting.parse(value.trim()).ok_or(if setting == Setting::WrapWidth { "Enter a column count from 0 to 10000 (0 = window)" } else { "Choose one of the listed values" })?)
+            Value::Setting(setting.parse(value.trim()).ok_or(if setting == Setting::WrapWidth { "Enter a column count from 0 to 10000 (0 = window)" } else if setting == Setting::Ruler { "Choose auto, off or a column count from 0 to 10000" } else { "Choose one of the listed values" })?)
         }
     };
     Ok(Invocation { id: e.id, value })
@@ -900,7 +900,7 @@ mod tests {
         let rows = p.lines(SIZE);
         assert!(rows.lines.iter().any(|r| r.starts_with("hints") && r.contains("off")));
         assert!(rows.lines.iter().any(|r| r.starts_with("profile") && r.contains("edusel")));
-        assert_eq!(p.values(), ["hints", "numbers", "profile", "wrap", "wrap-width"]);
+        assert_eq!(p.values(), ["hints", "numbers", "profile", "ruler", "wrap", "wrap-width"]);
         p.complete(false, SIZE);
         assert_eq!(p.input, "hints");
         assert!(matches!(p.enter(SIZE), Outcome::Stay));

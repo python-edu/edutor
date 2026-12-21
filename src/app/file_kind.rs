@@ -12,6 +12,9 @@ pub(super) enum FileKind {
     Markdown,
     Text,
     Code,
+    Code80,
+    Code100,
+    Structured120,
     Table,
     Unknown,
 }
@@ -32,13 +35,25 @@ impl FileKind {
             "md" | "markdown" | "mdown" | "mkd" => Self::Markdown,
             "txt" | "text" | "rst" | "adoc" | "asciidoc" => Self::Text,
             "csv" | "tsv" | "psv" => Self::Table,
-            "rs" | "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "cs" | "java" |
-            "kt" | "kts" | "scala" | "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" |
-            "html" | "htm" | "css" | "scss" | "json" | "jsonl" | "yaml" | "yml" |
+            "rs" | "java" => Self::Code100,
+            "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" |
+            "html" | "htm" | "css" | "scss" => Self::Code80,
+            "json" | "jsonl" | "yaml" | "yml" => Self::Structured120,
+            "cs" | "kt" | "kts" | "scala" |
             "xml" | "ini" | "conf" | "sh" | "bash" | "zsh" | "fish" | "ps1" |
             "rb" | "go" | "lua" | "php" | "swift" | "sql" | "r" | "jl" | "ipynb" |
             "tex" | "log" => Self::Code,
             _ => Self::Unknown,
+        }
+    }
+
+    pub fn ruler(self) -> u16 {
+        match self {
+            Self::Python => 79,
+            Self::Code80 => 80,
+            Self::Code100 => 100,
+            Self::Toml | Self::Markdown | Self::Text | Self::Structured120 => 120,
+            _ => 0,
         }
     }
 
@@ -71,14 +86,23 @@ mod tests {
             ("code.PY", FileKind::Python), ("Cargo.toml", FileKind::Toml),
             ("guide.MD", FileKind::Markdown), ("README", FileKind::Text),
             ("notes.txt", FileKind::Text), ("table.CSV", FileKind::Table),
-            ("script.rs", FileKind::Code), ("Dockerfile", FileKind::Code),
-            ("data.json", FileKind::Code), ("flight.unknown", FileKind::Unknown),
+            ("script.rs", FileKind::Code100), ("Dockerfile", FileKind::Code),
+            ("data.json", FileKind::Structured120), ("flight.unknown", FileKind::Unknown),
         ] {
             assert_eq!(FileKind::detect(Some(Path::new(name))), expected);
         }
         assert_eq!(FileKind::detect(None), FileKind::Unknown);
         assert!(matches!(FileKind::Python.indentation(), IndentLanguage::Python));
         assert!(matches!(FileKind::Toml.indentation(), IndentLanguage::Toml));
+    }
+    #[test]
+    fn auto_ruler_is_independent_of_wrap_and_unknown_formats_have_none() {
+        for (name, width) in [("a.py", 79), ("a.rs", 100), ("a.cpp", 80),
+            ("a.java", 100), ("a.ts", 80), ("a.css", 80), ("a.toml", 120),
+            ("a.yaml", 120), ("a.json", 120), ("a.md", 120), ("a.txt", 120),
+            ("a.csv", 0), ("a.tsv", 0), ("a.unknown", 0)] {
+            assert_eq!(FileKind::detect(Some(Path::new(name))).ruler(), width);
+        }
     }
     #[test]
     fn automatic_wrap_is_per_file_and_manual_values_override_it() {

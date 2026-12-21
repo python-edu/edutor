@@ -90,6 +90,15 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
             foreground(TEXT),
             Op::ClearLine
         )?;
+        let overflow = if current { RULER_CURRENT } else { RULER };
+        let cell_bg = |x: usize| if screen.ruler.is_some_and(|limit| x >= limit) { overflow } else { bg };
+        if let Some(limit) = screen.ruler {
+            let from = screen.gutter.saturating_add(limit);
+            if from < size.width {
+                paint!(canvas, Op::Position(from, y), background(overflow),
+                    Op::ClearLine, Op::Position(0, y), background(bg))?;
+            }
+        }
         if let Some(row) = row {
             if screen.gutter > 0 {
                 let digits = screen.gutter.saturating_sub(1);
@@ -103,7 +112,7 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                 )?;
             }
             let mut x = 0;
-            let mut selected = false;
+            let mut glyph_bg = bg;
             for glyph in &row.glyphs {
                 if screen
                     .gutter
@@ -116,20 +125,19 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                 if glyph.x != x {
                     paint!(canvas, Op::Position(screen.gutter + glyph.x, y))?;
                 }
-                if glyph.selected != selected {
-                    selected = glyph.selected;
-                    paint!(canvas, background(if selected { SELECTED } else { bg }))?;
+                let next_bg = if glyph.selected { SELECTED } else { cell_bg(glyph.x) };
+                if next_bg != glyph_bg {
+                    glyph_bg = next_bg;
+                    paint!(canvas, background(glyph_bg))?;
                 }
                 paint!(canvas, text(glyph.text.as_str()))?;
                 x = glyph.x + glyph.width;
-            }
-            if selected {
-                paint!(canvas, background(bg))?;
             }
             if row.clipped && x < size.width.saturating_sub(screen.gutter) {
                 paint!(
                     canvas,
                     Op::Position(size.width - 1, y),
+                    background(cell_bg(size.width.saturating_sub(screen.gutter + 1))),
                     foreground(MUTED),
                     text("›"),
                     foreground(TEXT)
@@ -355,6 +363,7 @@ mod tests {
         fg: Rgb,
         bg: Rgb,
         runs: Vec<(String, Rgb, Rgb)>,
+        clears: Vec<Rgb>,
         cursor: Option<Cursor>,
         shown: bool,
     }
@@ -365,6 +374,7 @@ mod tests {
                 fg: TEXT,
                 bg: BACKGROUND,
                 runs: Vec::new(),
+                clears: Vec::new(),
                 cursor: None,
                 shown: false,
             }
@@ -377,6 +387,7 @@ mod tests {
                 Op::Foreground(color) => self.fg = color,
                 Op::Background(color) => self.bg = color,
                 Op::Text(value) => self.runs.push((value.into_owned(), self.fg, self.bg)),
+                Op::ClearLine => self.clears.push(self.bg),
                 Op::CursorShape(shape) => self.cursor = Some(shape),
                 Op::Show => self.shown = true,
                 Op::Hide => self.shown = false,
@@ -384,6 +395,31 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn ruler_overflow_is_shared_and_selection_wins() {
+        use crate::presentation::layout::{Glyph, Row};
+        let glyph = |x, value: &str, selected| Glyph {
+            x, width: 1, text: value.into(), start: x as u64, end: x as u64 + 1, selected,
+        };
+        let row = Row {
+            number: Some(1), glyphs: vec![glyph(0, "a", false), glyph(1, "b", false), glyph(2, "c", true)],
+            current: true, end: 3, end_x: 3, cursor_x: None, clipped: false, editable: true,
+        };
+        let mut screen = Screen { gutter: 3, ruler: Some(1), rows: vec![row], ..Screen::default() };
+        let size = Size { width: 12, height: 5 };
+        let mut canvas = Recording::default();
+        draw(&mut canvas, &screen, size).unwrap();
+        assert!(canvas.runs.iter().any(|(t, _, bg)| t == "a" && *bg == CURRENT));
+        assert!(canvas.runs.iter().any(|(t, _, bg)| t == "b" && *bg == RULER_CURRENT));
+        assert!(canvas.runs.iter().any(|(t, _, bg)| t == "c" && *bg == SELECTED));
+        assert!(canvas.clears.contains(&RULER));
+        screen.ruler = None;
+        let mut canvas = Recording::default();
+        draw(&mut canvas, &screen, size).unwrap();
+        assert!(!canvas.runs.iter().any(|(_, _, bg)| *bg == RULER || *bg == RULER_CURRENT));
+        assert!(!canvas.clears.contains(&RULER) && !canvas.clears.contains(&RULER_CURRENT));
     }
 
     #[test]

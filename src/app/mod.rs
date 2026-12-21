@@ -20,7 +20,7 @@ use crate::interaction::events::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use crate::presentation::{frame, layout, menu};
-use crate::interaction::settings::{Numbers, WrapPolicy};
+use crate::interaction::settings::{Numbers, Ruler, WrapPolicy};
 use crate::{
     commands::{self, Command},
     document::{DocumentId, Selection, SelectionSet, ViewId},
@@ -434,8 +434,14 @@ impl Buffer {
         input: &Input,
         prefix: &str,
         keymap_error: &str,
+        ruler: Ruler,
     ) -> layout::Result<()> {
         self.set_cursor_policy(input.mode != Mode::Insert && input.profile != Profile::Classic);
+        previous.ruler = match self.state() {
+            State::Ready(ready) => ruler.resolve(file_kind::FileKind::detect(self.path.as_deref()).ruler())
+                .map(|column| column.saturating_sub(ready.view.left)),
+            _ => None,
+        };
         let (rows, gutter, status) = match self.state() {
             State::Opening(opening) => {
                 let (rows, gutter) = opening.rows(self.size)?;

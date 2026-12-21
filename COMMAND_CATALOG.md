@@ -27,7 +27,7 @@ without creating duplicate rows.
 | Quit | `qa`, `qa!` | editor, discard, changes |
 | Clipboard | `history` | history, clipboard |
 | Inspect | `keys` | terminal, key, events |
-| Set | `set` | configuration, hints, numbers, profile, wrap, wrap-width |
+| Set | `set` | configuration, hints, numbers, profile, wrap, wrap-width, ruler |
 | Switch | `bn`, `bp` | buffer, next, previous |
 
 Existing aliases (e, enew, bd, bnext, bprevious, clipboard-history)
@@ -48,6 +48,7 @@ Tab reaches its value list. Direct complete invocations are also supported:
 | numbers | relative, absolute, off |
 | wrap | auto, off, word, char |
 | wrap-width | 0–10000 manual display cells (0 = window; ignored in auto) |
+| ruler | auto, off, 0–10000 display cells (0 = off) |
 
 For example, type set hints off or set profile edusel and press Enter.
 Picker and direct changes apply immediately and persist the selected

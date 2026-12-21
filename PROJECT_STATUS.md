@@ -1158,7 +1158,7 @@ and Rust distribution host DNS resolution failed. This is not a release.
 - New dependency toml_edit for preservation of TOML formatting; Cargo will
   update the lockfile during the user's build.
 
-## Automatic file-type wrapping (pending user test)
+## Automatic file-type wrapping (confirmed on Linux)
 
 - User confirmed persistent settings; attached full test result: 169 library,
   12 binary, 7 CLI (188 total), all passed on Linux.
@@ -1169,6 +1169,18 @@ and Rust distribution host DNS resolution failed. This is not a release.
   Resolve each buffer independently, including after successful Save As.
 - Three new tests; expanded settings and palette assertions; existing
   horizontal-scroll terminal fixtures explicitly select wrap off.
-  Expected 172 library, 12 binary, 7 CLI (191 total).
-- Rust compilation and runtime tests left to user. Language-specific
-  customization and ruler implementation remain pending.
+  172 library, 12 binary, 7 CLI (191 total) passed on Linux.
+- Language-specific customization remains pending.
+
+## Configuration annotation migration and visual ruler (pending user test)
+
+- Restore missing or outdated standard generated annotations in section-based
+  TOML at startup and on set; preserve active values and user text.
+- Shared automatic ruler, with file-specific defaults and manual global
+  override. No source modification, wrapping remains independent.
+- Six new regression tests covering migration, preservation, validation,
+  classification, shared frame policy and selection/overflow paint priority.
+  Expected 178 library, 12 binary, 7 CLI (197 total); Rust compilation
+  and runtime verification remain with the user.
+- Per-language overrides, reset-to-default and unusual TOML annotation
+  migration remain future work.

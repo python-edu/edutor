@@ -13,6 +13,8 @@ pub struct Screen {
     pub help_start: usize,
     pub mode_span: Option<(std::ops::Range<usize>, Mode)>,
     pub gutter: usize,
+    /// Visible text cells before the darker overflow area; None disables it.
+    pub ruler: Option<usize>,
     pub rows: Vec<Row>,
     pub overlay: Option<Vec<String>>,
     /// A fixed outer width for overlays that must not resize while searching.

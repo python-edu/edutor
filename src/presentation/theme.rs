@@ -16,6 +16,8 @@ const fn rgb(hex: u32) -> Rgb {
     }
 }
 pub const BACKGROUND: Rgb = rgb(0x20242B);
+pub const RULER: Rgb = rgb(0x1B1F25);
+pub const RULER_CURRENT: Rgb = rgb(0x13171C);
 pub const CURRENT: Rgb = rgb(0x171B20);
 pub const TEXT: Rgb = rgb(0xC2C9D4);
 pub const MUTED: Rgb = rgb(0x8993A3);
