@@ -206,11 +206,69 @@ def normal_edit(binary, directory):
     print("normal_edit: keyboard, selection, Undo/Redo, mouse, CRLF, F1, resize, overlay/filter, Save As, ordinary save, quit, TTY restore OK")
 
 
+def empty_window(binary, directory):
+    path = directory / "empty-start-open.txt"
+    path.write_text("existing document\n")
+    for profile, switch, palette in (
+        (b"Classic", b"", b"\x1b[58;5u"),
+        (b"EduSel    NORMAL", b"\x1bOS", b":"),
+        (b"Vim    NORMAL", b"\x1bOS\x1bOS", b":"),
+    ):
+        terminal = Terminal(binary, [], (28, 100))
+        try:
+            terminal.expect((b"Classic", b"F1 Help"))
+            if switch:
+                terminal.action(switch, profile)
+            def assert_empty():
+                terminal.drain(0.1)
+                raw = bytes(terminal.output).rsplit(b"\x1b[?25l", 1)[-1]
+                frame = ESCAPE.sub(b"", raw)
+                assert b"[New file]" not in frame and b"Ln 1/" not in frame, frame
+                assert b"\x1b[?25h" not in raw, raw
+            assert_empty()
+            terminal.action(b"i", (profile, b"F1 Help"))
+            assert_empty()
+            terminal.action(palette + b"bn\r", (profile, b"F1 Help"))
+            assert_empty()
+            terminal.action(palette + b"w\r", b"No active document")
+            assert_empty()
+            terminal.action(b"\x1bOP", (b" | Help  ", b"Read-only"))
+            terminal.action(b":o", (b"Search: :o", b"Open file"))
+            terminal.action(b"p", (b"Search: :op", b"Open file"))
+            terminal.action(b"\r", (b"Search: :op", b"Read-only"))
+            visible = ESCAPE.sub(b"", terminal.output)
+            assert b"Command o:" not in visible
+            terminal.action(b"\x1b[27u", (profile, b"F1 Help"))
+            assert_empty()
+            terminal.resize(32, 110)
+            terminal.expect((profile, b"F1 Help"))
+            assert_empty()
+            terminal.action(palette + b"o\t", b"Command o: ")
+            terminal.action(os.fsencode(path) + b"\r", b"existing document")
+            terminal.expect((profile, b"Ln 1/2"))
+            assert b"[New file]" not in ESCAPE.sub(b"", terminal.output)
+            terminal.send(palette + b"qa\r")
+            terminal.close()
+        except BaseException:
+            terminal.dispose()
+            raise
+    terminal = Terminal(binary, [])
+    try:
+        terminal.expect(b"F1 Help")
+        terminal.send(QUIT_ALL)
+        terminal.close()
+    except BaseException:
+        terminal.dispose()
+        raise
+    print("empty_window: no buffer/caret at startup; all profiles, global help, resize, open and quit OK")
+
+
 def new_file(binary, directory):
     target = directory / "new.txt"
     terminal = Terminal(binary, [])
     try:
-        terminal.expect(b"[New file]")
+        terminal.expect(b"F1 Help")
+        terminal.action(b"\x1b[58;5unew\r", b"[New file]")
         terminal.action(b"\x1b[200~hello \xf0\x9f\x98\x8a\nworld\x1b[201~", b"world")
         terminal.action(b"\x13", b"Command w: ")
         terminal.send(os.fsencode(target) + b"\r")
@@ -222,7 +280,7 @@ def new_file(binary, directory):
     except BaseException:
         terminal.dispose()
         raise
-    print("new_file: empty launch, bracketed UTF-8 paste, Save As, clean exit OK")
+    print("new_file: explicit new document, bracketed UTF-8 paste, Save As, clean exit OK")
 
 
 def large_preview(binary, directory, rows):
@@ -533,11 +591,14 @@ def keyboard_and_presentation(binary, directory):
         terminal.action(b"\x1b[57442;5:1u\x1b[110;5u\x1b[57442;1:3u", b"other buffer")
         terminal.action(b"\x10", b"alpha beta gamma")
 
-        # F1 query, then Ctrl+A directly from menu, without Esc.
+        # Actual Ctrl+A is a search inside Help, and acts only after Esc.
         terminal.action(b"\x1bOP", b"Classic | Help")
         assert b"\x1b[38;2;161;163;139m" in terminal.output, "olive heading absent"
         terminal.action(b"select all", b"Search: select all")
         terminal.expect(b"Ctrl+a")
+        terminal.action(b"\x01", b"Search: Ctrl+a")
+        terminal.action(b"\r", b"Search: Ctrl+a")
+        terminal.action(b"\x1b[27u", (b"Classic", b"Ln"))
         terminal.action(b"\x01", (b"Classic", b"Ln"))
         terminal.action(b"REPLACED", b"1 REPLACED")
         terminal.action(b"\x1a" * 8, b"alpha beta gamma")
@@ -550,6 +611,8 @@ def keyboard_and_presentation(binary, directory):
         terminal.action(b"\x1b", (b"Classic", b"Ln"))
         terminal.action(b"\x1bOP", b"Classic | Help")
         terminal.action(b"save as", b"Search: save as")
+        terminal.action(b"\x1b[115:83;6u", b"Search: Ctrl+Shift+s")
+        terminal.action(b"\x1b[27u", b"Classic")
         terminal.action(b"\x1b[115:83;6u", b"Command w: ")
         terminal.send(os.fsencode(target) + b"\r")
         terminal.expect(b"Saved")
@@ -559,8 +622,8 @@ def keyboard_and_presentation(binary, directory):
             terminal.action(event, b"Command: ")
             terminal.action(b"\x1b", (b"Classic", b"Ln"))
             terminal.action(b"\x1bOP", b"Classic | Help")
-            terminal.action(event, b"Command: ")
-            terminal.action(b"\x1b", (b"Classic", b"Ln"))
+            terminal.action(event, b"Search: Ctrl+:")
+            terminal.action(b"\x1b[27u", (b"Classic", b"Ln"))
         terminal.fresh()
         terminal.send(b"\x1b[59;5u")
         terminal.drain(0.35)
@@ -575,18 +638,20 @@ def keyboard_and_presentation(binary, directory):
         terminal.send(b"\x1bOR")
         terminal.drain(0.35)
         assert b"Command: " not in ESCAPE.sub(b"", terminal.output)
-        # Existing F1 access is sufficient in terminals that swallow Ctrl+colon.
-        terminal.action(b":", b"Command: ")
+        # Bare colon stays search text; palette access is independent.
+        terminal.action(b"\x1b[3~:", b"Search: :")
+        terminal.action(b"\x1b[27u", b"Classic")
+        terminal.action(b"\x1b[58;5u", b"Command: ")
         terminal.action(b"w " + os.fsencode(directory / "fallback-save.txt") + b"\r", b"Saved")
         assert (directory / "fallback-save.txt").read_bytes() == target.read_bytes()
         # Disable and reenable hold hints, no accidental delayed popup.
-        terminal.action(b"\x1b[58;5uhints off\r", b"Hints off")
+        terminal.action(b"\x1b[58;5uset hints off\r", b"Hints off")
         terminal.fresh()
         terminal.send(b"\x1b[57442;5:1u")
         terminal.drain(0.4)
         assert b"Hold Ctrl, press a listed shortcut" not in ESCAPE.sub(b"", terminal.output)
         terminal.send(b"\x1b[57442;1:3u")
-        terminal.action(b"\x1b[58;5uhints on\r", b"Hints on")
+        terminal.action(b"\x1b[58;5uset hints on\r", b"Hints on")
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
         assert b"\x1b[38;2;198;200;168m\x1b[48;2;48;54;64mNORMAL" in terminal.output
         assert b"\x1b[2 q" in terminal.output
@@ -618,7 +683,7 @@ def keyboard_and_presentation(binary, directory):
     except BaseException:
         terminal.dispose()
         raise
-    print("keyboard_and_presentation: extended/legacy decoding, left/right Ctrl press/release, quick chords, direct F1 shortcuts, F2/F3 absent, both Save As encodings, three colon encodings, hints toggle, sorted g popup, RGB tab/section/mode colors, cursor shapes and cleanup OK")
+    print("keyboard_and_presentation: extended/legacy decoding, left/right Ctrl press/release, quick chords, read-only F1 search, F2/F3 absent, both Save As encodings, three colon encodings, hints toggle, sorted g popup, RGB tab/section/mode colors, cursor shapes and cleanup OK")
 
 
 
@@ -669,7 +734,7 @@ def buffer_commands_and_numpad(binary, directory):
         terminal.action(b"\x1b", b"Vim    NORMAL")
         terminal.action(b":q\r", b"Unsaved edits")
         terminal.action(b"d", b"other")
-        terminal.action(b":profile classic\r", (b"Classic", b"Ln"))
+        terminal.action(b":set profile classic\r", (b"Classic", b"Ln"))
         terminal.fresh()
         terminal.send(QUIT_ALL)
         terminal.close()
@@ -688,8 +753,8 @@ def counted_lines_and_close(binary, directory):
     profiles = [
         ("classic-ctrl-count", b"", b"\x1b[53;5u\x1b[B\x1b[3~", b"\x1b[53;5u\x0b", b"\x1a", b"\x13"),
         ("classic-portable-count", b"", b"\x15" + b"5\x1b[B\x1b[3~", b"\x15" + b"5\x0b", b"\x1a", b"\x13"),
-        ("edusel", b"\x1bOS", b"5xd", b":delete-lines 5\r", b"u", b":w\r"),
-        ("vim", b"\x1bOS\x1bOS", b":select-lines 5\r\x1b[3~", b"5dd", b"u", b":w\r"),
+        ("edusel", b"\x1bOS", b"5xd", b"5xd", b"u", b":w\r"),
+        ("vim", b"\x1bOS\x1bOS", b"5dd", b"5dd", b"u", b":w\r"),
     ]
     for name, profile, select_delete, delete, undo, save in profiles:
         path = directory / f"{name}.txt"
@@ -717,7 +782,7 @@ def counted_lines_and_close(binary, directory):
         except BaseException:
             terminal.dispose()
             raise
-    print("counted_lines: Classic enhanced and portable counts, EduSel 5xd, Vim selection palette and 5dd; identical saved bytes, undo, shared delete-lines and close OK")
+    print("counted_lines: Classic enhanced and portable counts, EduSel 5xd, Vim 5dd; identical saved bytes, undo, direct line deletion and close OK")
 
     path = directory / "repeated-lines.txt"
     path.write_bytes(original)
@@ -850,9 +915,10 @@ def navigation_regressions(binary, directory):
     try:
         terminal.expect((b"Classic", b"Ln 1"))
         assert b"\x1b]1337;SetUserVar=edutor_active=MQ==\x07" in terminal.output
-        terminal.action(b"\x07", b"Command goto: ")
-        terminal.action(b"4\r", Cursor(1, 4, 8))
-        terminal.action(b"\x1b[58;5umove-up 2\r", Cursor(1, 2, 8))
+        terminal.action(b"\x07", b"Go to line: ")
+        terminal.action(b"0\r", b"Enter a positive line number")
+        terminal.action(b"\x7f4\r", Cursor(1, 4, 8))
+        terminal.action(b"\x07" + b"2\r", Cursor(1, 2, 8))
         terminal.action(b"\x05", b"Select to first nonblank character")
         assert b"Go to line start" not in ESCAPE.sub(b"", terminal.output)
         terminal.action(b"s", Cursor(4, 2, 8))
@@ -860,7 +926,7 @@ def navigation_regressions(binary, directory):
         terminal.action(b"\x1b[3~", b"2 second long row")
         terminal.action(b"\x1a", b"    second long row")
         terminal.action(b"\x1b[27u", Cursor(5, 2, 8))
-        terminal.action(b"\x1b[58;5umove-down 2\r", Cursor(1, 4, 8))
+        terminal.action(b"\x07" + b"4\r", Cursor(1, 4, 8))
         terminal.action(b"\x1b[53;5u\x07", Cursor(1, 5, 8))
         terminal.action(b"\x1b[1;5A", Cursor(1, 1, 8))
         terminal.action(b"\x1b[57420;5u", Cursor(1, 8, 8))
@@ -957,10 +1023,11 @@ def till_and_save_dialogs(binary, directory):
         assert b"Unsaved edits" not in ESCAPE.sub(b"", terminal.output)
         terminal.action(b":w", b"Save all files and quit editor")
         visible = ESCAPE.sub(b"", terminal.output)
-        for label in (b"Save As", b"wq", b"wqa", b"Tab: complete", b"Enter: run", b"Esc: cancel"):
+        for label in (b"Save As", b"wq", b"wqa", b"Tab/", b"Enter: run", b"Esc: cancel"):
             assert label in visible, label
-        for label in (b"Open new file", b"Select N whole lines", b"Switch Classic"):
-            assert label not in visible, label
+        for label in (b"Open new file", b"Set configuration"):
+            assert label in visible, label
+        assert b"Select N whole lines" not in visible
         terminal.action(b" abc", b"Command w: abc")
         assert b"\x1b[48;2;23;27;32m\x1b[38;2;194;201;212mabc" in terminal.output
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
@@ -998,7 +1065,9 @@ def till_and_save_dialogs(binary, directory):
         terminal.action(b"\x0e", b"second")
         terminal.action(b"B", b"Bsecond")
         terminal.action(b"\x1bOP", b"Classic | Help")
-        terminal.action(b":", b"Command: ")
+        terminal.action(b":", b"Search: :")
+        terminal.action(b"\x1b[27u", b"Classic")
+        terminal.action(b"\x1b[58;5u", b"Command: ")
         terminal.fresh()
         terminal.send(b"wqa\r")
         terminal.close()
@@ -1038,7 +1107,8 @@ def till_and_save_dialogs(binary, directory):
     # never closes the document or loses the typed text.
     terminal = Terminal(binary, [], (28, 100))
     try:
-        terminal.expect((b"Classic", b"Ln"))
+        terminal.expect((b"Classic", b"F1 Help"))
+        terminal.action(b"\x1b[58;5unew\r", b"[New file]")
         terminal.action(b"kept text", b"kept text")
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
         terminal.action(b":wq\r", b"Command w: ")
@@ -1053,7 +1123,7 @@ def till_and_save_dialogs(binary, directory):
     except BaseException:
         terminal.dispose()
         raise
-    print("till_and_save_dialogs: reported t2 repetition, exact persisted bytes, save-only palette and input field, clean save, shared Save As, mnemonic cancel, wq/wqa and save failure retention OK")
+    print("till_and_save_dialogs: reported t2 repetition, exact persisted bytes, full-list Save priority and input field, clean save, shared Save As, mnemonic cancel, wq/wqa and save failure retention OK")
 
 
 def palette_and_counted_arrows(binary, directory):
@@ -1075,20 +1145,23 @@ def palette_and_counted_arrows(binary, directory):
         visible = ESCAPE.sub(b"", terminal.output)
         assert b"Command: :" not in visible
         terminal.action(b"save", b"Save As")
-        for key, value in [(b"\t", b"w"), (b"\t", b"wq"),
-                           (b"\t", b"wqa"), (b"\t", b"w"), (b"\x1b[Z", b"wqa")]:
-            terminal.action(key, b"Command: " + value)
-            visible = ESCAPE.sub(b"", terminal.output)
-            assert b"Command: " + value + b" " in visible
-            # The input renderer emits the exact editable text before padding.
-            field = b"\x1b[48;2;23;27;32m\x1b[38;2;194;201;212m"
-            assert field + value + b" " in terminal.output
-            if value == b"w":
-                assert field + b"wq" not in terminal.output
+        # Navigation changes focus, not the query or columns.
+        field = b"\x1b[48;2;23;27;32m\x1b[38;2;194;201;212m"
+        focus = b"\x1b[48;2;62;72;86m"
+        for key, row in [(b"\t", b"w +Save file"), (b"\t", b"w <path> +Save As"),
+                         (b"\t", b"wq +Save and close file"),
+                         (b"\t", b"wqa +Save all files"),
+                         (b"\x1b[Z", b"wq +Save and close file")]:
+            terminal.action(key, b"Command: save")
+            frame = bytes(terminal.output).rsplit(b"\x1b[?25l", 1)[-1]
+            assert field + b"save " in frame
+            assert focus in frame
+            assert re.search(row, ESCAPE.sub(b"", frame))
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
         terminal.action(b":wabc", b"Command: wabc")
         visible = ESCAPE.sub(b"", terminal.output)
-        assert b"Save As" not in visible and b"Save all" not in visible
+        assert b"Save As" in visible and b"Save all" in visible
+        assert b"Match: w" in visible
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
         # No duplicate modal arrow operations, even when received from a keypad.
         terminal.action(b"gg", Cursor(1, 1, 7))
@@ -1129,7 +1202,7 @@ def palette_and_counted_arrows(binary, directory):
         terminal.action(b"\x13", b"Saved")
         # Search descriptions never execute a destructive suggestion.
         terminal.action(b"Z", b"Z")
-        terminal.action(b"\x1b[58;5udiscard\r", (b"Command: q!", b"> Close file (discard changes)"))
+        terminal.action(b"\x1b[58;5udiscard\r", (b"Command: discard", b"Close file (discard changes)"))
         terminal.action(b"\x1b[27u", (b"Classic", b"Ln"))
         assert terminal.process.poll() is None
         terminal.action(b"\x1b[58;5uq!\r", b"1 untouched")
@@ -1168,12 +1241,12 @@ def palette_arguments_and_status(binary, directory):
         assert b"Ln 1/2" in status and b"byte " not in status and b"|" not in status
         assert b"\x1b[38;2;132;141;136m" in terminal.output
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
-        # F1 opens exactly the same empty palette in both modal profiles.
+        # Colon is search text in Help; open the palette separately.
         terminal.action(b"\x1bOP", b"EduSel | Help")
+        terminal.action(b":", b"Search: :")
+        terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
         terminal.action(b":", b"Command: ")
-        terminal.expect(b"Save and close file")
         assert field + b" " in terminal.output
-        assert b"Search: :" not in ESCAPE.sub(b"", terminal.output)
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
         terminal.action(b":w\r", b"Already saved")
         assert b"Command w:" not in ESCAPE.sub(b"", terminal.output)
@@ -1216,17 +1289,17 @@ def palette_arguments_and_status(binary, directory):
         terminal.action(b":o\r", b"Command o: ")
         terminal.action(b"~/python-edu/read\t\r", b"home document")
         terminal.expect(b"~/python-edu/readme.md")
-        terminal.action(b":goto ", b"Command goto: ")
-        terminal.action(b"0\r", b"Enter a positive line number")
-        terminal.action(b"\x7f1\r", Cursor(1,1,2))
-        terminal.action(b":profile ", b"Command profile: ")
-        terminal.action(b"vi\t\r", b"Vim    NORMAL")
+        terminal.action(b"gg", Cursor(1,1,2))
+        terminal.action(b":set ", (b"Command set: ", b"Interaction profile", b"Automatic prefix hints"))
+        terminal.action(b"profile vi\t\r", b"Vim    NORMAL")
         terminal.action(b"\x1bOP", b"Vim | Help")
+        terminal.action(b":", b"Search: :")
+        terminal.action(b"\x1b[27u", b"Vim    NORMAL")
         terminal.action(b":", b"Command: ")
-        terminal.action(b"hints ", b"Command hints: ")
+        terminal.action(b"set hints ", b"Command set: hints ")
         terminal.action(b"of\t\r", b"Hints off")
         # Switch to Classic and save from its normal shortcut; common label.
-        terminal.action(b":profile classic\r", b"Classic")
+        terminal.action(b":set profile classic\r", b"Classic")
         terminal.action(b"\x1b[115:83;6u", b"Command w: ")
         terminal.action(b"ab1\t\r", b"Replace existing file?")
         terminal.action(b"\x1b[27u", b"Classic")
@@ -1237,7 +1310,7 @@ def palette_arguments_and_status(binary, directory):
     except BaseException:
         terminal.dispose()
         raise
-    print("palette_arguments_and_status: empty modal help entry, immediate save, common argument label and color, path filtering/natural order, cyclic completion, directory navigation, HOME expansion, fast Tab+Enter, new-file save, validation, shared open and profile choices, overwrite protection, status roles OK")
+    print("palette_arguments_and_status: independent Help and palette, immediate save, common argument label and color, path filtering/natural order, cyclic completion, directory navigation, HOME expansion, fast Tab+Enter, new-file save, validation, shared open and profile choices, overwrite protection, status roles OK")
 
 
 def searchable_shortcuts(binary, directory):
@@ -1256,54 +1329,26 @@ def searchable_shortcuts(binary, directory):
     t = Terminal(binary, [first, second], (36, 124), cwd=work)
     try:
         t.expect((b"Classic", b"first.md", b"second.py"))
-        # Classic uses the same search/choice interaction and actual actions.
-        t.action(b"\x1bOP", (b"Classic | Help", b"Show all shortcuts"))
-        t.action(b"word", (b"Search: word", b"Ctrl+Left", b"Ctrl+Right"))
-        t.action(b"\t", b"Shortcut:")
-        t.action(b"\x1b[1;5C", b"Shortcut: Ctrl+Right")
-        t.action(b"\r", Cursor(6, 1, 3))
-        t.action(b"\x1b[27u", Cursor(6, 1, 3))
+        # F1 is the only Help entry point in every profile.
         t.action(b"\x1bOP", b"Classic | Help")
-        t.action(b"first line", b"Ctrl+Up")
-        t.action(b"\t", b"Shortcut:")
-        t.action(b"\x1b[1;5A", b"Shortcut: Ctrl+Up")
-        t.action(b"\r", Cursor(1, 1, 3))
+        t.action(b"word", (b"Search: word", b"Ctrl+Left", b"Ctrl+Right"))
+        t.action(b"\x1b[1;5C", b"Search: Ctrl+Right")
+        t.action(b"\r\r", b"Search: Ctrl+Right")
+        t.action(b"\x1b[27u", b"Classic")
         t.action(b"\x1bOS", b"EduSel    NORMAL")
-        t.action(b"gl\x1b[27u", Cursor(16, 1, 3))
-        t.action(b"\x1bOP", (b"EduSel | Help", b"Show all shortcuts"))
-        frame = ESCAPE.sub(b"", t.output)
-        ordered = [b"Open command palette (type commands)", b"Switch profile: Classic, EduSel, Vim", b"Insert before cursor/selection (type text in Insert mode)",
-                   b"Cancel selection", b"Open file", b"Save file", b"Save As",
-                   b"Close file", b"Close file (discard changes)", b"h / Nh", b"l / Nl",
-                   b"j / Nj", b"k / Nk", b"Go to first line", b"Go to last line",
-                   b"x / X", b"Delete character / selection", b"u / U", b"Show all shortcuts"]
-        positions = [frame.index(item) for item in ordered]
-        assert positions == sorted(positions), frame
-        t.action(b"word", (b"Search: word", b"Select backward to word start"))
-        t.action(b"\t", b"Shortcut:")
-        t.action(b"b", b"Shortcut: b")
-        t.action(b"\r", Cursor(12, 1, 3))
-        # Match the documented backward range and exact saved contents.
-        t.action(b"bd:w\r", b"Saved")
-        assert first.read_bytes() == b"alpha gamma\nsecond line\n"
-        t.action(b"u:w\r", b"Saved")
-        assert first.read_bytes() == original
-        # The final F1 entry opens the same full list as :shortcuts.
-        t.action(b"\x1bOP", b"EduSel | Help")
-        t.action(b"\x1b[Z", b"Shortcut: :shortcuts")
-        t.action(b"\r", b"EduSel | Shortcuts")
-        t.action(b"file", (b"Search: file", b"Open file", b"Save file"))
-        frame = ESCAPE.sub(b"", t.output).rsplit(b"EduSel | Shortcuts", 1)[-1]
-        assert frame.find(b"Open file") < frame.find(b":o"), frame
-        assert b"Select word" not in frame
-        t.action(b"\x7f"*4 + b"zzzzno-match", b"Search: zzzzno-match")
-        frame = ESCAPE.sub(b"", t.output).rsplit(b"EduSel | Shortcuts", 1)[-1]
-        assert b"Open file" not in frame and b"Save file" not in frame
+        t.action(b"\x1bOPword", (b"Search: word", b"Select backward to word start"))
+        t.action(b"\r\t", b"Search: word")
         t.action(b"\x1b[27u", b"EduSel    NORMAL")
-        t.action(b":shortcuts\r", b"EduSel | Shortcuts")
-        t.action(b"undo", (b"Search: undo", b"Undo"))
-        t.action(b"\t", b"Shortcut: u")
-        t.action(b"\t", b"Shortcut: u")
+        t.action(b":shortcuts\r", b"Unknown or not yet implemented command")
+        t.action(b"\x1b[27u", b"EduSel    NORMAL")
+        t.action(b"\x1bOP", b"EduSel | Help")
+        t.action(b"file", (b"Search: file", b"Open file", b"Save file"))
+        frame = ESCAPE.sub(b"", t.output).rsplit(b"EduSel | Help", 1)[-1]
+        assert frame.find(b":o") < frame.find(b"Open file"), frame
+        t.action(b"\x1b[3~zzzzno-match", b"Search: zzzzno-match")
+        frame = ESCAPE.sub(b"", t.output).rsplit(b"EduSel | Help", 1)[-1]
+        # No-match Help and command-name search keep their default lists.
+        assert b"Open file" in frame and b"Save file" in frame
         t.action(b"\x1b[27u", b"EduSel    NORMAL")
         # Directory choice remains on the sibling level until Enter; Enter
         # shows real children, first Tab then cycles them without dummy input.
@@ -1317,13 +1362,13 @@ def searchable_shortcuts(binary, directory):
         t.action(b"\x1b[27u", b"EduSel    NORMAL")
         t.action(b"\x1bOS", b"Vim    NORMAL")
         t.action(b"gg", Cursor(1, 1, 3))
-        t.action(b":shortcuts\r", b"Vim | Shortcuts")
+        t.action(b"\x1bOP", b"Vim | Help")
         t.action(b"word", (b"Search: word", b"Go to next word"))
-        t.action(b"\t", b"Shortcut:")
-        t.action(b"w", b"Shortcut: w")
-        t.action(b"\r", Cursor(7, 1, 3))
+        t.action(b"\r", b"Search: word")
+        t.action(b"\x1b[27u", b"Vim    NORMAL")
+        t.action(b"w", Cursor(7, 1, 3))
         t.action(b"\x1bOS", b"Classic")
-        t.action(b"\x1b[58;5ushortcuts\r", b"Classic | Shortcuts")
+        t.action(b"\x1bOP", b"Classic | Help")
         t.action(b"save", (b"Search: save", b"Save file", b"Ctrl+s"))
         t.action(b"\x1b[27u", b"Classic")
         t.send(QUIT_ALL)
@@ -1334,7 +1379,7 @@ def searchable_shortcuts(binary, directory):
     except BaseException:
         t.dispose()
         raise
-    print("searchable_shortcuts: quick order and paired rows, all profiles, both entry points, shortcut and description matching, typed shortcut dispatch, cyclic selection, nested directory traversal, exact persisted bytes OK")
+    print("searchable_shortcuts: stable full-list order, all profiles, F1-only entry, shortcut and description matching, read-only shortcut search, nested directory traversal, exact persisted bytes OK")
 
 
 def counted_help_shortcuts(binary, directory):
@@ -1347,32 +1392,17 @@ def counted_help_shortcuts(binary, directory):
     try:
         t.expect(b"Classic")
         t.action(b"\x1bOPselect lines forward", b"Search: select lines forward")
-        t.action(b"\r", b"Shortcut: Shift+Down")
-        t.action(b"5", b"Shortcut: 5")
-        t.action(b"\r", Cursor(10, 5, 7))
-        t.action(b"\x1b[3~\x13", b"Saved")
-        assert first.read_bytes() == b"sixth line\n"
-        t.action(b"\x1a\x13", b"Saved")
-        assert first.read_bytes() == source
+        t.action(b"\r", b"Search: select lines forward")
         t.action(b"\x1b[27u", b"Classic")
+        # Counted editing uses the ordinary dispatcher, not Help.
         for profile in [b"EduSel", b"Vim"]:
             t.action(b"\x1bOS", profile + b"    NORMAL")
             t.action(b"gg", Cursor(1, 1, 7))
-            for query, typed, expected in [(b"ri", b"5", 6), (b"left", b"5h", 1),
-                                            (b"ri", b"5l", 6), (b"ri", b"5h", 1)]:
-                t.action(b"\x1bOP" + query, b"Search: " + query)
-                t.action(b"\r", b"Shortcut:")
-                t.action(typed, b"Shortcut: " + typed)
-                if typed == b"5h":
-                    frame = ESCAPE.sub(b"", t.output)
-                    assert b"Move left" in frame and b"> Move right" not in frame
-                t.action(b"\r", Cursor(expected, 1, 7))
-            t.action(b"\x1bOPri\t", b"Shortcut: l")
-            t.action(b"5r", b"No matching shortcut")
-            t.action(b"\r", b"No matching shortcut")
+            t.action(b"\x1bOP5l", b"Search: 5l")
+            t.action(b"\r", b"Search: 5l")
             t.action(b"\x1b[27u", Cursor(1, 1, 7))
-            t.action(b"\x1bOPri\t", b"Shortcut: l")
-            t.action(b"5l\r", Cursor(6, 1, 7))
+            t.action(b"5l", Cursor(6, 1, 7))
+            t.action(b"5h", Cursor(1, 1, 7))
             t.action(b":w\r", b"Already saved")
         t.action(b"\x1bOS", b"Classic")
         t.send(QUIT_ALL)
@@ -1382,7 +1412,7 @@ def counted_help_shortcuts(binary, directory):
     except BaseException:
         t.dispose()
         raise
-    print("counted_help_shortcuts: count-only and explicit modal movements, correct left/right row, invalid input, Classic counted selection, exact unchanged bytes OK")
+    print("counted_help_shortcuts: read-only count search and direct counted modal movements, exact unchanged bytes OK")
 
 
 def styled_help_results(binary, directory):
@@ -1392,7 +1422,8 @@ def styled_help_results(binary, directory):
     second.write_text("print(1)\n")
     t = Terminal(binary, [first, second], (36, 124), cwd=directory)
     selected = b"\x1b[38;2;225;185;221m"
-    matched = b"\x1b[38;2;198;200;168m"
+    matched = b"\x1b[38;2;208;211;157m"
+    focused = b"\x1b[48;2;62;72;86m"
 
     def frame():
         t.drain()
@@ -1411,15 +1442,18 @@ def styled_help_results(binary, directory):
             ordered(raw, [b"Save file", b"Save As (type new filename)",
                           b"Save and close file", b"Save all files and quit editor"])
             assert raw.count(matched + b"Sa") == 4, raw[-1800:]
-            t.action(b"\t", b"Shortcut:")
+            t.action(b"\t\r", b"Search: sa")
             raw = frame()
-            assert re.search(re.escape(selected) + rb"> Save file +(?:Ctrl\+s|:w)", raw), raw[-1800:]
-            assert matched + b"Sa" not in raw
-            assert b"F3 fallback" not in ESCAPE.sub(b"", raw)
-            t.action(b"\t", b"Shortcut:")
-            raw = frame()
-            assert re.search(re.escape(selected) + rb"> Save As \(type new filename\) +(?:Ctrl\+Shift\+s|:w filename)", raw), raw[-1800:]
-            assert matched + b"Sa" not in raw
+            assert raw.count(matched + b"Sa") == 4, raw[-1800:]
+            assert selected + b"> " not in raw
+            assert focused in raw
+            t.action(b"\x1b[3~fil", b"Search: fil")
+            count = frame().count(matched + b"fil")
+            assert count >= 8
+            t.action(b"r", (b"Search: filr", b"Match: fil"))
+            assert frame().count(matched + b"fil") == count
+            t.action(b"\x7f", b"Search: fil")
+            assert frame().count(matched + b"fil") == count
             t.action(b"\x1b[27u", b"F1 Help")
             t.action(b"\x1bOPq", b"Search: q")
             ordered(frame(), [b"Quit editor", b"Quit editor (discard all changes)",
@@ -1445,6 +1479,7 @@ def styled_help_results(binary, directory):
         t.action(b"\t", b"Command w: styled.md")
         raw = frame()
         assert selected + b"styled.md" in raw and matched + b"styled" not in raw
+        assert focused in raw
         t.action(b"\x1b[27u", b"Classic")
         t.send(QUIT_ALL)
         t.close()
@@ -1453,7 +1488,7 @@ def styled_help_results(binary, directory):
     except BaseException:
         t.dispose()
         raise
-    print("styled_help_results: all profiles, semantic save/insert order, unchanged quit ranking, whole row RGB, match spans only in Search, palette/path, no text mutation OK")
+    print("styled_help_results: all profiles, semantic save/insert order, unchanged quit ranking, persistent match spans in Help, palette/path, no text mutation OK")
 
 
 def shared_menu_search(binary, directory):
@@ -1470,43 +1505,32 @@ def shared_menu_search(binary, directory):
         frame = ESCAPE.sub(b"", t.output)
         assert frame.find(b"Go to first line") < frame.find(b"Go to last line")
         t.action(b"e", b"Search: ge")
-        t.action(b"\r", b"Shortcut: ge")
-        t.action(b"\r", Cursor(1, 4, 4))
-        t.action(b"\x1bOPgg", b"Search: gg")
-        t.action(b"\r", b"Shortcut: gg")
-        t.action(b"\r", Cursor(1, 1, 4))
-        t.action(b"iZ\x1b[27u", b"Zalpha")
-        t.action(b"\x1bOPu", (b"Search: u", b"Undo / Redo", b"u / U"))
-        t.action(b"\r", b"Shortcut: u")
-        t.action(b"\r", b"alpha beta gamma")
-        t.action(b"\x1bOPU", (b"Search: U", b"Undo / Redo", b"u / U"))
-        t.action(b"\r", b"Shortcut: U")
-        t.action(b"\r", b"Zalpha")
-        t.action(b"\x1bOPu\r\r", b"alpha beta gamma")
-        t.action(b"\x1bOPx", (b"Search: x", b"Select lines forward / backward"))
-        t.action(b"\r", b"Shortcut: x")
-        t.action(b"\r", b"Ln")
-        t.action(b"\x1b[27u", b"F1 Help")
+        t.action(b"\r", b"Search: ge")
+        t.action(b"\x1b[27u", Cursor(1, 1, 4))
+        for query, label in [(b"gg", b"Go to first line"), (b"u", b"Undo"),
+                             (b"U", b"Redo"), (b"x", b"Select lines forward")]:
+            t.action(b"\x1bOP" + query, (b"Search: " + query, label))
+            t.action(b"\r", b"Search: " + query)
+            t.action(b"\x1b[27u", Cursor(1, 1, 4))
         for profile in (b"EduSel", b"Vim", b"Classic"):
             palette = b"\x1b[58;5u" if profile == b"Classic" else b":"
             t.action(b"\x1bOP", profile + b" | Help")
             t.action(b"clo", (b"Close file after saving", b"Close editor after saving all files"))
             frame = ESCAPE.sub(b"", t.output)
             assert re.search(rb"(?:Ctrl\+: )?wq +Close file after saving|:wq +Close file after saving", frame), frame
-            t.action(b"\r", b"Shortcut:")
+            t.action(b"\r", b"Search: clo")
             frame = ESCAPE.sub(b"", t.output)
-            assert re.search(rb"Close file after saving +(?:Ctrl\+: wq|:wq)", frame), frame
-            t.action(b"\x7f", b"Search: clo")
+            assert re.search(rb"(?:Ctrl\+: wq|:wq) +Close file after saving", frame), frame
             t.action(b"\x1b[27u", b"F1 Help")
             t.action(palette, b"Command: ")
-            frame = ESCAPE.sub(b"", t.output)
-            assert re.search(rb"w +Save file", frame)
             t.action(b"sa", b"Save file")
             frame = ESCAPE.sub(b"", t.output)
             assert re.search(rb"w +Save file", frame)
-            t.action(b"\r", (b"Command: w", b"> Save file"))
-            t.action(b"\t", (b"Command: wq", b"> Save and close file"))
-            t.action(b"\x7f", b"Command: sa")
+            t.action(b"\r", (b"Command: sa", b"Save file"))
+            assert b"\x1b[48;2;62;72;86m" in t.output
+            t.action(b"\t", (b"Command: sa", b"Save As"))
+            assert b"\x1b[48;2;62;72;86m" in t.output
+            t.action(b"\x7f", b"Command: s")
             t.action(b"\x1b[27u", b"F1 Help")
             t.action(b"\x1bOS", b"F1 Help")
         t.action(b":w\r", b"Already saved")
@@ -1517,7 +1541,7 @@ def shared_menu_search(binary, directory):
     except BaseException:
         t.dispose()
         raise
-    print("shared_menu_search: shortcut-first g/gg/ge/x, case-sensitive Undo/Redo pair dispatch, shared Close and Save search groups and palette layout/selection in all profiles, exact file bytes OK")
+    print("shared_menu_search: shortcut-first g/gg/ge/x, smart-case individual Undo/Redo matches, shared Close and Save search groups and palette layout/selection in all profiles, exact file bytes OK")
 
 
 
@@ -1558,39 +1582,34 @@ def menu_focus_and_cancel(binary, directory):
             assert b" *" in ESCAPE.sub(b"", before)
 
             t.action(b"\x1bOPsa", (profile + b" | Help", b"Search: sa", b"Save file"))
-            # Reverse wrap then forward wrap: only chosen row changes,
-            # never executes. Backspace restores live search and original text.
-            t.action(b"\x1b[Z", b"Shortcut:")
-            assert b"> Save all files and quit editor" in plain()
-            t.action(b"\t", b"Shortcut:")
-            assert b"> Save file" in plain()
-            t.action(b"\x7f", b"Search: sa")
+            # Tab and Enter never activate a result or replace the search.
+            t.action(b"\x1b[Z\t\r", b"Search: sa")
+            assert b"Save file" in plain()
             t.action(b"\x7f\x7fzzzzno-match", b"Search: zzzzno-match")
             t.action(b"\t\r", b"Search: zzzzno-match")
-            assert b"Save file" not in plain()
+            assert b"Save file" in plain()
             assert b"Shortcut:" not in plain()
             t.action(esc, (profile, b"Ln 1/4"))
             assert frame() == before, "F1 cancellation changed the document view"
 
-            # A destructive descriptive query and one Enter only select.
-            # A repeat event must not execute it, even with dirty text.
+            # Even repeated Enter cannot execute a destructive help result.
             t.action(b"\x1bOPdiscard changes", b"Search: discard changes")
-            t.action(b"\r", b"Shortcut:")
-            t.action(b"\x1b[13;1:2u", b"Shortcut:")
+            t.action(b"\r\r", b"Search: discard changes")
+            t.action(b"\x1b[13;1:2u", b"Search: discard changes")
             t.action(esc, (profile, b"Ln 1/4"))
             assert frame() == before, "Help search/cancel changed the document view"
 
-            # Direct palette and F1 palette access have identical content
-            # and field state. Cancellation restores selection and caret.
-            t.action(palette, b"Command: ")
-            direct = frame()
+            # Help cannot switch profile or open the palette.
+            t.action(b"\x1bOP:", b"Search: :")
+            t.action(b"\r\x1bOS", b"Search: F4")
             t.action(esc, (profile, b"Ln 1/4"))
             assert frame() == before
-            t.action(b"\x1bOP:", b"Command: ")
-            assert frame() == direct, "Different palette opened from help"
+            # Palette remains a separate command execution mechanism.
+            t.action(palette, b"Command: ")
             t.action(b"discard changes", b"Command: discard changes")
-            t.action(b"\r", b"> Close file (discard changes)")
-            t.action(b"\x1b[13;1:2u", b"> Close file (discard changes)")
+            t.action(b"\r", (b"Command: discard changes", b"Close file (discard changes)"))
+            assert b"\x1b[48;2;62;72;86m" in t.output
+            t.action(b"\x1b[13;1:2u", b"Command: discard changes")
             t.action(esc, (profile, b"Ln 1/4"))
             assert frame() == before, "Palette cancellation changed the document view"
             assert source.read_bytes() == original
@@ -1605,7 +1624,7 @@ def menu_focus_and_cancel(binary, directory):
             t.dispose()
             raise
         assert companion.read_bytes() == b"untouched\n"
-    print("menu_focus_and_cancel: all profiles, reverse/forward cycle, no-match, explicit destructive selection and repeat, identical F1/direct palette, exact restored screen and saved bytes OK")
+    print("menu_focus_and_cancel: all profiles, no-match, inert destructive Help results and repeat, independent palette, exact restored screen and saved bytes OK")
 
 
 def key_diagnostic(binary, directory):
@@ -1635,6 +1654,48 @@ def key_diagnostic(binary, directory):
         terminal.dispose()
         raise
     print("key_diagnostic: both Save As key encodings, paste length without clipboard content, no document mutation, ordinary Save As still works")
+
+
+def config_and_numbers(binary, directory):
+    root = directory / "config-numbers"
+    root.mkdir()
+    f = root / "lines.txt"
+    original = b"alpha\nbeta\ngamma\ndelta\nepsilon"
+    f.write_bytes(original)
+    env = {"XDG_CONFIG_HOME": str(root / "config")}
+    config = root / "config" / "edutor" / "config.toml"
+    t = Terminal(binary, [f], (24, 140), env=env)
+    try:
+        t.expect(Cursor(1, 1, 5))
+        template = config.read_text()
+        assert '# numbers = "relative"' in template
+        assert '# profile = "classic"' in template
+        t.action(b"\x07" + b"3\r", (b"2 alpha", b"1 beta", b"3 gamma", b"1 delta", b"2 epsilon"))
+        t.action(b"\x1b[58;5uset numbers absolute\r", (b"1 alpha", b"2 beta", b"3 gamma", b"4 delta"))
+        t.action(b"\x1b[58;5uset numbers off\r", b"Ln 3/5")
+        t.drain(.3)
+        frame = ESCAPE.sub(b"", bytes(t.output).rsplit(b"\x1b[?25l", 1)[-1])
+        assert b"gamma" in frame and b"3 gamma" not in frame
+        persisted = config.read_text()
+        assert 'numbers = "off"' in persisted and '# profile = "classic"' in persisted
+        t.action(b"\x1b[58;5uset wrap-width 83\r", b"Ln 3/5")
+        t.drain(.2)
+        assert "wrap_width = 83" in config.read_text()
+        t.fresh()
+        config.write_text('# custom\n[editor]\nnumbers = "absolute"\n')
+        t.expect((b"1 alpha", b"2 beta", b"3 gamma", b"4 delta"))
+        t.fresh()
+        config.write_text('[editor]\nnumbers = 99\n')
+        t.expect(b"Config:")
+        frame = ESCAPE.sub(b"", bytes(t.output).rsplit(b"\x1b[?25l", 1)[-1])
+        assert b"3 gamma" in frame
+        t.send(QUIT_ALL)
+        t.close()
+        assert f.read_bytes() == original
+    except BaseException:
+        t.dispose()
+        raise
+    print("config_and_numbers: generated defaults, relative/absolute/off, live reload, invalid config retains values, no source changes OK")
 
 
 def keymap_startup(binary, directory):
@@ -1701,7 +1762,9 @@ def custom_keymaps(binary, directory):
         assert first.read_bytes() == b"alpha beta gamma\n"
         terminal.action(b"\x1bOP", (b"F2", b"Save file", b"F3", b"Open command palette"))
         terminal.action(b"save", (b"F2", b"Save file"))
-        terminal.action(b"\t\r", b"Saved")
+        terminal.action(b"\t\r", b"Search: save")
+        terminal.action(b"\x1b[27u", b"Classic")
+        terminal.action(b"\x1bOQ", b"Saved")
         assert first.read_bytes() == b"Xalpha beta gamma\n"
         terminal.action(b"Y", b"XYalpha beta gamma")
         config.write_text(initial.replace('"file.save" = "F2"', '"file.save" = "F3"'))
@@ -1735,8 +1798,9 @@ def custom_keymaps(binary, directory):
         terminal.action(b"\x1b[27u", b"F1 Help")
         terminal.action(b"gg", Cursor(1,1,2))
         terminal.action(b"\x1bOP", (b"r / Nr", b"Move right"))
-        terminal.action(b"ri\t", (b"Shortcut: r", b"Move right"))
-        terminal.action(b"5r\r", Cursor(6,1,2))
+        terminal.action(b"ri\t", (b"Search: ri", b"Move right"))
+        terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
+        terminal.action(b"5r", Cursor(6,1,2))
         terminal.action(b"gg", Cursor(1,1,2))
         terminal.send(b"wd:w\r")  # old w inactive, d deletes just one character
         terminal.expect(b"Saved")
@@ -1770,6 +1834,10 @@ def main():
         cache = directory / "snapshots"
         os.environ["EDUTOR_CACHE_DIR"] = str(cache)
         os.environ["XDG_CONFIG_HOME"] = str(directory / "config")
+        config = directory / "config" / "edutor" / "config.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text('[editor]\nnumbers = "absolute"\nwrap = "off"\n')
+        config_and_numbers(binary, directory)
         normal_edit(binary, directory)
         profiles_and_buffers(binary, directory)
         keyboard_and_presentation(binary, directory)
@@ -1789,6 +1857,7 @@ def main():
         key_diagnostic(binary, directory)
         keymap_startup(binary, directory)
         custom_keymaps(binary, directory)
+        empty_window(binary, directory)
         new_file(binary, directory)
         external_changes(binary, directory)
         callers(binary, directory)

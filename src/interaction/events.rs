@@ -8,6 +8,7 @@ pub enum KeyCode {
     F(u8),
     Esc,
     Tab,
+    BackTab,
     Enter,
     Left,
     Right,
@@ -76,6 +77,14 @@ impl std::ops::BitOrAssign for KeyModifiers {
     }
 }
 
+impl std::ops::Sub for KeyModifiers {
+    type Output = Self;
+
+    fn sub(self, rhs: Self) -> Self {
+        Self(self.0 & !rhs.0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyEvent {
     pub code: KeyCode,
@@ -95,4 +104,45 @@ impl KeyEvent {
             kind,
         }
     }
+}
+
+/// Pointer input in the common presentation grid, not pixels or terminal bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseEventKind {
+    Down(MouseButton),
+    Up(MouseButton),
+    Drag(MouseButton),
+    Moved,
+    ScrollUp,
+    ScrollDown,
+    ScrollLeft,
+    ScrollRight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MouseEvent {
+    pub kind: MouseEventKind,
+    pub column: usize,
+    pub row: usize,
+    pub modifiers: KeyModifiers,
+}
+
+/// Events accepted by the application, irrespective of the frontend.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Key(KeyEvent),
+    Mouse(MouseEvent),
+    /// Text committed by an input method or a multi-scalar key, not clipboard data.
+    Text(String),
+    Paste(String),
+    Resize(usize, usize),
+    FocusGained,
+    FocusLost,
 }

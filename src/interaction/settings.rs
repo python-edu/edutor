@@ -1,0 +1,300 @@
+//! Typed live settings and their TOML representation, shared by every host.
+//! The editor owns live values; the picker receives a read-only snapshot.
+use super::Profile;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WrapMode {
+    #[default]
+    Off,
+    Word,
+    Char,
+}
+
+/// A persisted choice, distinct from the resolved visual layout policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WrapPolicy {
+    #[default]
+    Auto,
+    Off,
+    Word,
+    Char,
+}
+impl WrapPolicy {
+    pub fn manual_mode(self) -> Option<WrapMode> {
+        match self {
+            Self::Auto => None,
+            Self::Off => Some(WrapMode::Off),
+            Self::Word => Some(WrapMode::Word),
+            Self::Char => Some(WrapMode::Char),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Numbers {
+    #[default]
+    Relative,
+    Absolute,
+    Off,
+}
+impl Numbers {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Relative => "relative",
+            Self::Absolute => "absolute",
+            Self::Off => "off",
+        }
+    }
+
+    /// The primary cursor's row always has its actual one-based number.
+    pub fn label(self, line: u64, current: u64) -> Option<u64> {
+        match self {
+            Self::Off => None,
+            Self::Relative if line != current => Some(line.abs_diff(current)),
+            _ => Some(line.saturating_add(1)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    Hints,
+    Profile,
+    Numbers,
+    Wrap,
+    WrapWidth,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Hints(bool),
+    Profile(Profile),
+    Numbers(Numbers),
+    Wrap(WrapPolicy),
+    WrapWidth(u16),
+}
+
+impl Change {
+    pub fn setting(self) -> Setting {
+        match self {
+            Self::Hints(_) => Setting::Hints,
+            Self::Profile(_) => Setting::Profile,
+            Self::Numbers(_) => Setting::Numbers,
+            Self::Wrap(_) => Setting::Wrap,
+            Self::WrapWidth(_) => Setting::WrapWidth,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub hints: bool,
+    pub profile: Profile,
+    pub numbers: Numbers,
+    pub wrap: WrapPolicy,
+    /// Zero means use the visible content width.
+    pub wrap_width: u16,
+}
+impl Default for Snapshot {
+    fn default() -> Self {
+        Self { hints: true, profile: Profile::Classic, numbers: Numbers::Relative, wrap: WrapPolicy::Auto, wrap_width: 0 }
+    }
+}
+
+impl Snapshot {
+    pub fn parse(source: &str) -> Result<Self, String> {
+        let table: toml::Table = source.parse::<toml::Table>().map_err(|e| e.to_string())?;
+        let mut settings = Self::default();
+        for (group, entries) in table {
+            if !Setting::ALL.iter().any(|s| s.field().0 == group.as_str()) {
+                return Err(format!("Unknown settings group: {group}"));
+            }
+            let entries = entries.as_table().ok_or_else(|| format!("{group}: expected a table"))?;
+            for (key, value) in entries {
+                let setting = Setting::ALL.into_iter()
+                    .find(|s| s.field() == (group.as_str(), key.as_str()))
+                    .ok_or_else(|| format!("Unknown setting: {group}.{key}"))?;
+                let raw = if setting == Setting::Hints {
+                    value.as_bool().map(|b| if b { "on" } else { "off" })
+                } else {
+                    value.as_str()
+                };
+                let change = (if setting == Setting::WrapWidth {
+                    value.as_integer().and_then(|n| u16::try_from(n).ok()).filter(|n| *n <= 10000).map(Change::WrapWidth)
+                } else { raw.and_then(|v| setting.parse(v)) })
+                    .ok_or_else(|| format!("{group}.{key}: expected {}", setting.config_choices()))?;
+                settings.apply(change);
+            }
+        }
+        Ok(settings)
+    }
+
+    pub fn apply(&mut self, change: Change) {
+        match change {
+            Change::Hints(value) => self.hints = value,
+            Change::Profile(value) => self.profile = value,
+            Change::Numbers(value) => self.numbers = value,
+            Change::Wrap(value) => self.wrap = value,
+            Change::WrapWidth(value) => self.wrap_width = value,
+        }
+    }
+
+    /// Only actual supported settings are documented here. The running
+    /// defaults, allowed values and descriptions come from the same types.
+    pub fn template() -> String {
+        let defaults = Self::default();
+        let mut text = "# Edutor configuration. Uncomment a setting to override its default.\n\n".to_owned();
+        for group in ["editor", "hints"] {
+            text.push_str(&format!("[{group}]\n\n"));
+            for setting in Setting::ALL.into_iter().filter(|s| s.field().0 == group) {
+                let (_, key) = setting.field();
+                let default = setting.toml_literal(defaults);
+                text.push_str(&format!("# {}\n# Values: {}\n# Default: {default}\n# {key} = {default}\n\n",
+                    setting.description(), setting.config_choices()));
+            }
+        }
+        text
+    }
+}
+
+impl Setting {
+    pub const ALL: [Self; 5] = [Self::Hints, Self::Profile, Self::Numbers, Self::Wrap, Self::WrapWidth];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hints => "hints",
+            Self::Profile => "profile",
+            Self::Numbers => "numbers",
+            Self::Wrap => "wrap",
+            Self::WrapWidth => "wrap-width",
+        }
+    }
+
+    pub(crate) fn field(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Hints => ("hints", "enabled"),
+            Self::WrapWidth => ("editor", "wrap_width"),
+            _ => ("editor", self.name()),
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Hints => "Automatic prefix hints",
+            Self::Profile => "Interaction profile",
+            Self::Numbers => "Line numbers",
+            Self::Wrap => "Visual wrapping (auto = file type)",
+            Self::WrapWidth => "Manual wrap columns (0 = window)",
+        }
+    }
+
+    pub fn lookup(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.name().eq_ignore_ascii_case(name))
+    }
+
+    pub fn choices(self) -> &'static [&'static str] {
+        match self {
+            Self::Hints => &["on", "off"],
+            Self::Profile => &["classic", "edusel", "vim"],
+            Self::Numbers => &["relative", "absolute", "off"],
+            Self::Wrap => &["auto", "off", "word", "char"],
+            Self::WrapWidth => &["0", "79", "80", "100", "120"],
+        }
+    }
+
+    fn config_choices(self) -> String {
+        if self == Self::Hints { "true, false".into() }
+        else if self == Self::WrapWidth { "integer 0..10000 (0 = window)".into() }
+        else { self.choices().join(", ") }
+    }
+
+    pub fn current(self, snapshot: Snapshot) -> String {
+        if self == Self::WrapWidth { return snapshot.wrap_width.to_string(); }
+        match self {
+            Self::Hints => if snapshot.hints { "on" } else { "off" },
+            Self::Profile => match snapshot.profile {
+                Profile::Classic => "classic",
+                Profile::EduSel => "edusel",
+                Profile::Vim => "vim",
+            },
+            Self::Numbers => snapshot.numbers.name(),
+            Self::Wrap => match snapshot.wrap { WrapPolicy::Auto => "auto", WrapPolicy::Off => "off", WrapPolicy::Word => "word", WrapPolicy::Char => "char" },
+            Self::WrapWidth => unreachable!(),
+        }.to_owned()
+    }
+
+    pub(crate) fn toml_literal(self, snapshot: Snapshot) -> String {
+        match self {
+            Self::Hints => snapshot.hints.to_string(),
+            Self::WrapWidth => snapshot.wrap_width.to_string(),
+            _ => format!("\"{}\"", self.current(snapshot)),
+        }
+    }
+
+    pub fn parse(self, value: &str) -> Option<Change> {
+        if self == Self::WrapWidth { return value.parse::<u16>().ok().filter(|n| *n <= 10000).map(Change::WrapWidth); }
+        match (self, value.to_ascii_lowercase().as_str()) {
+            (Self::Hints, "on") => Some(Change::Hints(true)),
+            (Self::Hints, "off") => Some(Change::Hints(false)),
+            (Self::Profile, "classic") => Some(Change::Profile(Profile::Classic)),
+            (Self::Profile, "edusel") => Some(Change::Profile(Profile::EduSel)),
+            (Self::Profile, "vim") => Some(Change::Profile(Profile::Vim)),
+            (Self::Numbers, "relative") => Some(Change::Numbers(Numbers::Relative)),
+            (Self::Numbers, "absolute") => Some(Change::Numbers(Numbers::Absolute)),
+            (Self::Numbers, "off") => Some(Change::Numbers(Numbers::Off)),
+            (Self::Wrap, "auto") => Some(Change::Wrap(WrapPolicy::Auto)),
+            (Self::Wrap, "off") => Some(Change::Wrap(WrapPolicy::Off)),
+            (Self::Wrap, "word") => Some(Change::Wrap(WrapPolicy::Word)),
+            (Self::Wrap, "char") => Some(Change::Wrap(WrapPolicy::Char)),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_displayed_setting_value_is_valid_and_current_value_roundtrips() {
+        for setting in Setting::ALL {
+            assert_eq!(Setting::lookup(setting.name()), Some(setting));
+            for value in setting.choices() {
+                let change = setting.parse(value).unwrap();
+                let mut snapshot = Snapshot::default();
+                snapshot.apply(change);
+                assert_eq!(setting.current(snapshot), *value);
+            }
+            assert!(setting.parse("unknown").is_none());
+        }
+    }
+
+    #[test]
+    fn width_accepts_custom_integers_but_not_invalid_types_or_ranges() {
+        assert_eq!(Setting::WrapWidth.parse("83"), Some(Change::WrapWidth(83)));
+        assert_eq!(Setting::WrapWidth.parse("0"), Some(Change::WrapWidth(0)));
+        assert_eq!(Snapshot::parse("[editor]\nwrap_width = 83").unwrap().wrap_width, 83);
+        for invalid in ["-1", "10001", "3.5", "auto", "\"83\""] {
+            assert!(Setting::WrapWidth.parse(invalid).is_none());
+            assert!(Snapshot::parse(&format!("[editor]\nwrap_width = {invalid}")).is_err());
+        }
+    }
+
+    #[test]
+    fn generated_toml_and_overrides_use_the_same_defaults_and_validation() {
+        let template = Snapshot::template();
+        assert_eq!(Snapshot::parse(&template).unwrap(), Snapshot::default());
+        assert_eq!(Snapshot::default().wrap, WrapPolicy::Auto);
+        assert_eq!(Snapshot::parse("[editor]\nwrap = \"char\"\nwrap_width = 79").unwrap().wrap, WrapPolicy::Char);
+        let uncommented = template.replace("# profile =", "profile =")
+            .replace("# numbers =", "numbers =").replace("# wrap =", "wrap =").replace("# wrap_width =", "wrap_width =").replace("# enabled =", "enabled =");
+        assert_eq!(Snapshot::parse(&uncommented).unwrap(), Snapshot::default());
+        assert_eq!(Snapshot::parse("[editor]\nprofile = \"edusel\"\nnumbers = \"off\"\n[hints]\nenabled = false").unwrap(),
+            Snapshot { profile: Profile::EduSel, hints: false, numbers: Numbers::Off, wrap: WrapPolicy::Auto, wrap_width: 0 });
+        assert_eq!(Snapshot::parse("[editor]\nwrap = \"word\"").unwrap().wrap, WrapPolicy::Word);
+        for invalid in ["[editor]\nwrap = \"on\"", "[editor]\nnumbers = \"zero\"", "[editor]\nnumbers = 1",
+            "[hints]\nenabled = \"off\"", "[editor]\nunknown = 3",
+            "[future]\nfoo = true", "[editor]\nprofile = \"vim\"\nnumbers = \"bad\""] {
+            assert!(Snapshot::parse(invalid).is_err(), "{invalid}");
+        }
+    }
+}

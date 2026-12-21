@@ -772,3 +772,403 @@ Updated requirements and architecture for equivalent TUI/GUI and automatic
 launch selection. No Rust source or version changed. Compilation and runtime
 verification are blocked in the current environment: cargo/rustc unavailable
 and Rust distribution host DNS resolution failed. This is not a release.
+
+## Empty-window checkpoint (after the multi-file picker)
+
+- No filename at startup now means zero documents. The global command palette,
+  Help and profile selection work without a buffer; document-specific actions
+  do not create one implicitly. No start screen is implemented.
+- Help state and Help mouse activation belong to the application, not a document.
+  Existing last-file close/quit behavior is retained for Git and IPython callers.
+- Linux x86_64, Rust 1.100.1: release build, 108 automated Rust tests,
+  86 terminal-free library tests, and all 25 ordinary PTY scenarios passed
+  (including real Git and IPython and the new empty-window scenario in all three
+  profiles). The earlier Rust 1.91.1 compatibility fix produces a deprecation
+  warning for fetch_update on Rust 1.100.1; it is retained for compatibility.
+  Large-file stress workloads and native Windows/macOS have not been rerun.
+- The GUI and full common presentation boundary remain pending. The version
+  stays 0.0.21 until a complete checkpoint is released.
+
+## Shared-presentation checkpoint (pending compilation)
+
+- The empty-window patch passed all 108 Rust tests and a release build on
+  the user's Debian 13 / Rust 1.91.1.
+- Moved viewport layout, screen model, menu presentation and theme to the
+  terminal-free library. Unified popup geometry for drawing and hit testing.
+  Shared menu styling preserves existing foreground/background colors.
+- Existing layout tests move to the library; three new tests cover overlay
+  geometry and menu marking/focus/search styles. No new shortcuts or GUI toolkit.
+- At the user's request compilation and test execution are performed on their
+  Linux system. This patch is verified only for clean application to the
+  previous checkpoint; release build and all tests remain pending.
+
+
+## Shared-application checkpoint (pending compilation)
+
+- The shared-presentation checkpoint passed the user's release build and
+  all 111 Rust tests (92 library, 16 binary, 3 CLI).
+- The complete application coordinator, buffer/file lifecycle, Help, palette,
+  picker, status and keymap loading now belong to the terminal-independent
+  library. The TUI adapter translates host events, paints shared frames and
+  owns its event loop. GUI and automatic host selection are still pending.
+- Added two headless application tests and one terminal event adapter test.
+  Expected count: 109 library, 2 binary, 3 CLI (114 total).
+- No new shortcuts, start screen, appearance changes or version bump. At the
+  user's request, compilation and execution of tests are left to their Linux
+  environment. Patch application is checked against the previous checkpoint.
+
+
+## Launch-selection checkpoint (pending compilation)
+
+- The shared-application checkpoint passed the user's release build, all
+  114 Rust tests and all 109 terminal-free library tests on Rust 1.91.1.
+- The executable now separates CLI parsing, automatic frontend selection and
+  frontend initialization. Explicit overrides, ambiguity handling, filename
+  preservation, and diagnostic-only commands work through that boundary.
+  Interactive and SSH launches select TUI; detached launches select GUI.
+  The GUI renderer is not implemented; such launches report unavailability
+  rather than silently switching frontends. No new dependencies.
+- Added six platform-independent launch unit tests, one Unix native filename
+  test, and four CLI subprocess tests. Expected Linux counts: 109 library,
+  9 binary, 7 CLI (125 total), plus 109 terminal-free library tests.
+- No changes to editing, existing profiles, appearance or startup document
+  behavior. Version remains 0.0.21. Compiling and test execution are left to
+  the user's Linux environment. Native Windows/macOS, actual GUI and new SSH
+  workflows are unverified.
+
+
+## Experimental desktop checkpoint (pending compilation)
+
+- The launch-selection patch passed the user's Linux release build and all
+  125 tests (109 library, 9 binary, 7 CLI).
+- Added optional `gui` feature using pinned winit, softbuffer and cosmic-text.
+  These were selected for native logical input, cross-platform software
+  buffers, and system font shaping without importing an external editor.
+  Default `tui` builds remain supported. The combined binary selects GUI
+  automatically when detached, or explicitly via `--gui`.
+- Extracted the existing cell painter into the shared library, with terminal
+  and pixel canvas adapters. One application, normalized input dispatch,
+  palette, file picker, theme, geometry, paint sequence and quit workflow.
+  No GUI toolkit widget duplicates or new keybindings.
+- Added three library tests (shared painting and guarded native close), two
+  GUI adapter tests, and separated CLI tests that require the GUI-disabled
+  build. Expected Linux counts: 112 library, 11 binary, 7 CLI with `gui`
+  (130 total); 112 library, 9 binary, 9 CLI without `gui` (130 total).
+- At the user's request no compilation or runtime tests have been executed
+  here; patch application checked only. Cargo.lock needs to be resolved on
+  the user's machine for the new optional dependencies and retained. The
+  first native GUI is experimental: font fallback/DPI, IME composition,
+  Ctrl/AltGr combinations, pointer and scroll behavior, large-file GUI
+  performance, clipboard integration, application launchers and native
+  Windows/macOS remain incomplete or untested. Version remains 0.0.21.
+
+
+## Explicit clipboard checkpoint (user-tested)
+
+- Native GUI passed the user's Linux release build and all 130 tests with
+  the explicit u32 raster-color type fix; imported their resolved Cargo.lock.
+  Manual keyboard operations and tiled/fullscreen resizing work in i3.
+  Free mouse-driven window resizing is managed by i3; native mouse editing
+  and geometry changes on other desktops remain to be verified.
+- Added shared explicit clipboard operations (copy, cut, system/internal
+  replace and before/after paste) through the binding registry and palette.
+  A text-only arboard adapter is lazily initialized for both native hosts;
+  the terminal-free library depends only on the injected interface.
+- Four headless tests exercise cross-profile copy/paste, external changes,
+  internal use without an OS clipboard, cut/Undo, grapheme-relative paste,
+  and literal clipboard entry into the command palette.
+  User confirmed 116 library, 11 binary, 7 CLI (134 total) after correcting
+  the obsolete Ctrl+x negative assertion.
+- This increment does not yet capture deletions and changes into the
+  internal clipboard, nor implement structured paste/history UI.
+  Native clipboard calls are synchronous and not yet platform-tested.
+  No mouse/window behavior changes or version bump. Patch application
+  checked only; user compiles and resolves the additional dependency.
+
+
+## Clipboard history checkpoint (user-tested)
+
+- Checked REQUIREMENTS.md sections 5, 7 and 9.3. No named registers and
+  no invented default Classic shortcut: :history via its palette; Space h
+  in both modal profiles. Reuse shared list ordering, visible window,
+  filtering, overlay geometry and focus styles.
+- Explicit copy/cut, observed system paste and the effective original
+  ranges of successful ordinary delete/change commands enter one
+  application history. Capture also covers accepted early edits and
+  deferred commands; Undo/Redo, unchanged and rejected edits do not add
+  records. System clipboard remains untouched by ordinary deletion.
+- History is bounded to 100 entries/64 MiB of text; deduplicate consecutive
+  values, protect pinned entries, warn on refused capture, filter
+  a bounded 512-character preview and source, paste original multiline
+  payload, pin/unpin, remove, clear unpinned, keyboard/mouse focus.
+  Source labels distinguish copy, cut, deletion and system content.
+- Remaining clipboard requirements: structured multi-range distribution
+  and linewise semantics, configurable synchronization, history settings
+  and optional pinned persistence. External changes are observed only on
+  explicit paste. Native reads/writes still synchronous.
+- Five new tests and an extended early-edit test; user-confirmed count with gui:
+  121 library, 11 binary, 7 CLI (139 total). User compiles and tests;
+  no new dependency or version change.
+
+
+## Clipboard history usability correction (user-tested)
+
+- Manual GUI screenshot showed a large history of individual deleted
+  characters and gaps in vertical overlay borders; TUI also reported
+  visually odd. Requirements sections 7 and 9.3 remain authoritative.
+- Neighboring single-grapheme deletions with one caret, same direction
+  and coordinate space and <= 2 seconds between edits now extend one
+  history entry in source order. Multi-selection, explicit range/count
+  deletion, movement, other actions, focus changes and pins delimit runs.
+  Bound cumulative entry extension to 8 KiB; larger runs continue in a
+  fresh entry. Preserve the last actual deletion in the internal clipboard,
+  and preserve pinned entries and the system clipboard. No Undo grouping
+  change.
+- Shared picker displays at most 12 results at a time; it remains
+  scrollable and keyboard/mouse navigable, with visible whitespace-only
+  previews, aligned source labels, pin color and focus position. GUI
+  draws the six shared widget box-drawing glyphs with connected cell-edge
+  strokes (document text stays font-rendered).
+- Four additional library tests and one GUI raster test: expected with
+  gui 125 library, 12 binary, 7 CLI (144 total), confirmed by the user. Patch applies on a clean
+  previous checkpoint. No dependencies or version changed; compilation
+  and both visual frontends require user testing.
+
+## Shared overlay footer and open-line operations (pending user test)
+
+- Requirements 5.4, shortcut table, 7 and 14.1: restore open-line operations
+  in EduSel/Vim (o/O) and Classic (Ctrl+Enter/Ctrl+Shift+Enter).
+  Palette fallbacks: `:line-below`, `:line-above` (Classic opens the
+  palette with Ctrl+:). Stable IDs are exposed by the shared shortcut catalog.
+- One shared transaction planner for Enter, open above and open below.
+  Keeps LF/CRLF convention, existing indentation, multiple-caret
+  deduplication on the same physical line, and original selections for Undo.
+  Initial bounded Python and TOML indentation fallback, independent of LSP;
+  syntax-aware multiline parsing, full language configuration and all
+  remaining indentation keys are still pending.
+- A common presentation footer helper separates controls from results
+  with a blank row, including history, help, palette and file prompts.
+  History reserves vertical space for the separator and both control rows.
+- Five added regression tests (expected 130 library, 12 binary, 7 CLI,
+  149 total with gui). Patch application verified; compilation and visual
+  checks remain with the user as requested. No dependency/version change.
+
+### Follow-up: palette test viewport
+
+- User's release compilation succeeded; 129 of 130 library tests passed.
+  The initial-palette layout test incorrectly assumed Save must be in the
+  first 23 results even as the catalog grows. The two new line commands
+  moved it further down the existing sorted list.
+- Make the full-list layout test independent of catalog size; separately
+  test the small viewport, cycling to Save, footer spacing and exact
+  invocation. No production behavior, ordering or shortcut changes.
+- Expected: 131 library, 12 binary, 7 CLI tests (150 total with gui).
+  User compilation/testing pending.
+
+## Read-only Help (confirmed by user)
+
+- Previous checkpoint: user confirmed 131 library, 12 binary, 7 CLI
+  tests passed (150 total).
+- F1 and the former :shortcuts shared one passive search overlay. Removed the
+  help command dispatch/replay, selected Shortcut field, alternate layout,
+  direct Ctrl execution, F4 profile changes and colon palette fallback.
+  Preserve familiar quick reference at the top, then the remaining catalog
+  accessible by scrolling. Filter full effective catalog with separate
+  case-sensitive exact/prefix rows before description ranks; shared colors,
+  spacing and fixed columns. Modified keys are searchable.
+- Replaced five old executable Help tests with four informational list
+  tests and one application-isolation regression (same expected test count).
+  Updated PTY scenarios to exercise the new isolation while retaining
+  separate direct editing/palette workflows. Python syntax checked only;
+  user runs Cargo builds/tests and GUI/TUI acceptance. No dependencies
+  or version changed.
+
+## F1-only Help entry (user-tested)
+
+- User confirmed all 150 tests passed after read-only Help.
+- Removed the redundant :shortcuts entry and dispatch. F1 is the only
+  Help entry point. The executable palette still uses named commands and
+  argument syntax, not the physical binding list. Existing documented
+  command invocations, direct bindings, search and argument behavior remain
+  unchanged. No new names or bindings.
+- Added a headless regression in each profile and negative palette searches;
+  updated the terminal smoke scenario. Expected 132 library, 12 binary,
+  7 CLI tests. User confirmed 151 tests passed and :shortcuts disappeared.
+
+
+## Stable, curated read-only Help (user-tested)
+
+- F1 always retains the full list and fixed overlay geometry; search promotes
+  matching shortcuts and descriptions before unchanged default-order entries.
+  Lowercase shortcut letters accept either case, uppercase must match literally.
+  Colon-prefixed description search makes :op find :o Open file. No action
+  occurs on Enter, including in an empty editor.
+- Keep basic file/buffer commands without direct bindings and Classic history;
+  all modal paste and open-line references use their real key bindings, not
+  redundant technical command names. Leading action words group default rows.
+  One row per reference keeps the same layout during search. Palette execution,
+  available command names and path completion are unchanged.
+- Extended empty-window geometry/isolation regression, added one catalog/
+  grouping regression, revised search tests and terminal smoke scenarios.
+  Expected 133 library, 12 binary, 7 CLI tests (152 total). No dependencies
+  or version changed; compilation and runtime testing left to the user.
+
+- User confirmed all 152 tests passed, with follow-up visual feedback on Help
+  ranking and contrast.
+
+## Help search relevance and visibility (user-tested)
+
+- Preserve full-list, fixed-size, read-only Help and effective bindings.
+  Promote all matching Open descriptions for :ope; keep existing file
+  action groups. Accept goto, go to and the incremental prefix got. Rank
+  word-start matches before incidental inside-word hits, which are ordered
+  by position. Exact-case shortcuts are first, opposite-case variants
+  before description hits. Unmatched rows retain the original order.
+- Shared warm amber #F0CD83 for readable match spans in both frontends;
+  no changes to palette dispatch, filenames, editors or picker selection.
+- Two additional unit regressions cover the reported examples and highlight
+  spans, and the terminal style expectation follows the shared color.
+  Expected 135 library, 12 binary, 7 CLI tests (154 total). Compilation
+  and interactive GUI/TUI verification left to the user.
+
+- User build succeeded; 134 of 135 library tests passed. The failure
+  exposed a ranking bug: for P, PageDown preceded the complete shortcut p.
+  Full shortcut matches now precede every longer prefix regardless of case;
+  the test checks P, p and PageDown/PageUp explicitly. Test count unchanged.
+
+- User confirmed 135 library, 12 binary and 7 CLI tests passed (154 total)
+  after exact-first correction.
+
+## Help search refinement and list focus (user-tested)
+
+- Lone colon promotes the effective palette prefix in Classic, EduSel and
+  Vim, without incidental description punctuation. Keep the approved
+  EduSel order and actual Classic shortcut names. An invalid suffix retains
+  the longest matching prefix and highlights only that prefix; the full
+  typed query remains editable. Read-only focus follows keyboard navigation.
+- Shared muted yellow-green match color #D0D39D and focused-row tint
+  #3E4856; ordinary palette selection and read-only focus use the same
+  background. Independent marking and command dispatch are unchanged.
+- Empty clipboard history displays Empty; unmatched clipboard entries and
+  unmatched command names display No matches with no action footer.
+- Seven added library regressions cover exact colon groups and highlights,
+  invalid suffixes, navigation, empty history and command search, history
+  paste focus, and actual painted colors. Expected 142 library, 12 binary,
+  7 CLI tests (161 total). Compilation/runtime testing left to the user.
+
+- User confirmed all 161 tests passed (142 library, 12 binary, 7 CLI).
+
+## Unified command-list presentation (pending user test)
+
+- The executable command list now shares Help's full-catalog ranking,
+  longest matching prefix, default unmatched tail, focus/viewport model,
+  fixed columns and presentation colors. Command navigation no longer
+  overwrites the editable query or swaps columns. No new commands,
+  shortcuts, dependencies or version changes.
+- Preserve exact invocation and argument-entry fast paths; deliberate
+  selection can execute a command or enter argument input. An unmatched
+  suffix never triggers implicit command selection/execution.
+- Audit of all 31 command names (32 usage rows) in COMMAND_CATALOG.md.
+  Keep all current operations available for staged functional review.
+- Three additional library regressions (two palette tests plus one
+  application test) and updated existing tests/terminal smoke expectations.
+  Expected 145 library, 12 binary, 7 CLI tests (164 total).
+  Rust compilation and runtime testing left to the user.
+
+
+### Unified palette follow-up: ranking test and action vocabulary
+
+- User's library test run: 144 passed, one failed. Searching file also
+  matches profile as a weak inside-word substring, after all eight stronger
+  file references. Correct the test to assert both the complete match list
+  and this ranking relationship; no change to the matching algorithm.
+- Distinguish Open file from Insert line above/below in the shared command
+  and binding descriptions, while preserving all current commands, IDs,
+  editing behavior and shortcuts. Update Help and palette regressions.
+- Review requested: remove duplicate editing commands once direct operations
+  are available in all profiles; Classic relative-line jumps and Vim
+  line selection currently depend on palette fallbacks. Also review a
+  unified set entry versus the existing planned config workflow.
+- Test count unchanged (expected 145 library, 12 binary, 7 CLI).
+  Rust compilation and runtime testing left to the user.
+
+- User confirmed all 164 tests passed (145 library, 12 binary, 7 CLI).
+
+## EduSel-reference palette scope and set (pending user test)
+
+- User approved removing text-editing names immediately, even when some
+  shortcuts are still missing. Keep the underlying editing operations and
+  review EduSel first, then Classic/Vim. Initial shared catalog: 14 names,
+  15 usage rows. File/buffer lifecycle, history and keys remain; direct
+  Go to line (Ctrl+g) retains its numeric argument field.
+- Single set command replaces hints/profile and the planned config entry.
+  It uses a snapshot of actual runtime settings, the common contextual
+  argument picker and typed validated changes. Supports hints on/off and
+  profile classic/edusel/vim; persistence and further settings are pending.
+- No new physical bindings or frontend-specific implementations. F1 remains
+  read-only with actual profile bindings; shared ranking and colors unchanged.
+- Four library regression tests added, older palette/help and terminal smoke
+  expectations updated. Expected 149 library, 12 binary, 7 CLI (168 total).
+  Rust compilation and runtime testing left to the user.
+
+## Configuration, numbers and clipboard observation (pending user test)
+
+- Baseline: palette scope and set, 168 tests confirmed by user.
+- Shared config.toml loader with typed defaults, generated comments and live
+  validation; session-only set changes. Existing keymap loader generalized.
+- Relative (default), absolute and off numbering across profiles and hosts;
+  progressive opening and handoff preserve number policy.
+- Observe external clipboard on opening history, without regular OS polling
+  or reimport of the same observed value after removing entries.
+- Unit regression cases and isolated terminal smoke coverage added. Rust
+  compilation and actual GUI/TUI smoke tests remain with the user.
+- Visual wrap is the next independent checkpoint, not yet implemented.
+
+## Visual wrap foundation (pending user test)
+
+- Lazy shared wrap segmentation and consistent grapheme cell widths.
+- Five regression tests for whitespace, exact fits, Unicode, tab widths,
+  caret ownership and reconstruction of long lines.
+- No active wrap setting or changed viewport behavior in this patch.
+  Visual anchors, bounded indexing, scrolling, hit testing integration
+  and opening handoff remain the next step. No Rust execution claimed.
+
+## Visual wrap integration (pending user test)
+
+- Visual wrap foundation: five targeted tests passed on Linux.
+- Shared viewport integrates off/word/char, logical byte anchors, visual
+  scrolling, caret reveal, selection and hit coordinates. Numbering and
+  status positions stay logical; TOML and set share the typed policy.
+- Nominal 16 KiB grapheme-aligned blocks for huge physical lines. Raw opening
+  preview remains unwrapped until adoption; page motions remain logical.
+- Six new unit tests plus expanded palette and TOML regression assertions.
+  Expected 165 library, 12 binary, 7 CLI (184 total); compilation and
+  execution left to the user.
+
+## Persistent set and configured wrapping width (pending user test)
+
+- User confirmed visual wrap is functioning.
+- Built-in defaults, commented template, manual live-reload and set now
+  cooperate: set persists one assignment while preserving other values and
+  comments, with checked atomic publication and explicit session-only fallback.
+- Global wrap-width 0..10000 (0 = available width) independent of gutter/ruler.
+- Four new unit tests, expanded palette and terminal configuration assertions;
+  expected 169 library, 12 binary, 7 CLI (188 total), subject to prior full
+  visual wrap suite passing. Rust compilation left to user.
+- New dependency toml_edit for preservation of TOML formatting; Cargo will
+  update the lockfile during the user's build.
+
+## Automatic file-type wrapping (pending user test)
+
+- User confirmed persistent settings; attached full test result: 169 library,
+  12 binary, 7 CLI (188 total), all passed on Linux.
+- Auto becomes the embedded default; explicit existing TOML values are not
+  migrated or overridden. Text/Markdown word/120, source and tables off.
+  Manual width remains available and untouched in auto mode.
+- Shared filename classification reused for Python/TOML indentation.
+  Resolve each buffer independently, including after successful Save As.
+- Three new tests; expanded settings and palette assertions; existing
+  horizontal-scroll terminal fixtures explicitly select wrap off.
+  Expected 172 library, 12 binary, 7 CLI (191 total).
+- Rust compilation and runtime tests left to user. Language-specific
+  customization and ruler implementation remain pending.

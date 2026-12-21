@@ -73,7 +73,15 @@ impl Keymap {
             && !matches!(binding.op, Op::Count | Op::Cancel)
             && !matches!(
                 key,
-                "Left" | "Right" | "Up" | "Down" | "Backspace" | "Delete" | "PageUp" | "PageDown"
+                "Ctrl+x"
+                    | "Left"
+                    | "Right"
+                    | "Up"
+                    | "Down"
+                    | "Backspace"
+                    | "Delete"
+                    | "PageUp"
+                    | "PageDown"
             )
             && !(profile == Profile::Vim && matches!(key, "d d" | "w"))
     }
@@ -190,6 +198,8 @@ fn normalize(profile: Profile, raw: &str) -> Result<String, String> {
                 format!("Ctrl+{}{key}", if shift { "Shift+" } else { "" })
             } else if key == ":" && !shift {
                 "Ctrl+:".into()
+            } else if profile == Profile::Classic && tokens.len() == 1 && key == "enter" {
+                format!("Ctrl+{}Enter", if shift { "Shift+" } else { "" })
             } else if profile == Profile::Classic
                 && !shift
                 && tokens.len() == 1
@@ -208,6 +218,8 @@ fn normalize(profile: Profile, raw: &str) -> Result<String, String> {
             } else {
                 "Shift+Down".into()
             }
+        } else if lower == "space" && profile != Profile::Classic && i == 0 {
+            "Space".into()
         } else if let Some(n) = lower
             .strip_prefix('f')
             .and_then(|n| n.parse::<u8>().ok())

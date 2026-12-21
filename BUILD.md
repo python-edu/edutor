@@ -3,7 +3,7 @@
 ## Requirements
 
 Rust and Cargo. Text storage and document modules remain independent of
-third-party libraries. Four direct dependencies are locked:
+third-party libraries. The terminal build has four direct dependencies:
 
 | Crate | Version | Purpose | License |
 |---|---|---|---|
@@ -23,6 +23,32 @@ when distributing binaries; inspect `cargo tree --locked` for the target.
 Download locked build dependencies once using `cargo fetch --locked`; cached
 dependencies permit all subsequent checks and builds with `--offline`.
 
+## Experimental desktop frontend
+
+The optional `gui` feature adds three direct dependencies: winit 0.30.12
+(native windows and input), softbuffer 0.4.8 (CPU drawing to a window) and
+cosmic-text 0.14.2 (system font lookup, shaping and rasterization). All three
+are MIT or Apache-2.0 licensed; review transitive licenses for distribution.
+Both X11 and Wayland backends are enabled; direct KMS is disabled.
+The GUI does not require GPU acceleration.
+
+```bash
+cargo build --release --features gui
+cargo test --release --features gui
+cargo test --no-default-features --lib
+./target/release/edutor --gui
+```
+
+The first build resolves these new dependencies into Cargo.lock. It requires
+network access and may take substantially longer than subsequent builds.
+Retain the generated lockfile; after this first resolution use `--locked`
+in reproducible builds. The minimum Rust version is set to the user's
+verified stable compiler (1.91.1), but the new dependencies and GUI are not
+yet verified on that version. Default builds enable the TUI and optional native text clipboard.
+The experimental combined binary uses `--features gui` in addition to the
+default TUI feature. A graphical session and a usable system monospace font
+are required for GUI execution (not for automated tests).
+
 ## Development checks
 
 ```bash
@@ -34,7 +60,7 @@ cargo test --no-default-features --lib
 cargo test every_advertised_binding_reaches_its_operation_without_collisions -- --nocapture
 ```
 
-The default feature is `tui`. A terminal-independent library check is:
+Default features are `tui` and `system-clipboard`. A terminal-independent library check is:
 
 ```bash
 cargo check --locked --no-default-features --lib
@@ -69,7 +95,7 @@ and never ask for discard. Explicit q! / qa! discard changes and close/quit;
 searching for an action does not execute it.
 In Classic, Ctrl+S saves the current path and Ctrl+Shift+S opens Save As
 (when reported by the terminal). The canonical palette shortcut is Ctrl+:
-in Classic; F1's palette entry also opens it. F3 is not a default palette binding; deliberate user overrides are supported.
+in Classic. F1 is the only Help entry point; it is read-only and cannot open the palette. F3 is not a default palette binding; deliberate user overrides are supported.
 The palette supports `w filename`. The palette starts empty in every profile.
 Space or Tab after an exact command accepting arguments switches to its
 argument field; w Enter saves immediately. Tab/Shift+Tab cycle contiguous
@@ -111,14 +137,14 @@ python3 tests/terminal_smoke.py target/release/edutor 30000000
 The Python standard-library test drives an actual pseudo-terminal (PTY),
 checks visible terminal output and RGB theme codes, grouped help/filter,
 F4 switching, keyboard enhancement request/reset, Kitty-format press/release
-and alternate shifted-key bytes, legacy keys, direct Ctrl commands from F1,
+and alternate shifted-key bytes, legacy keys, inert Ctrl commands in F1,
 modifier hints and sorted continuations, numeric keypad events, cursor styles
 and color/reset, count syntax and repeated line selection/deletion, identical
 saved bytes across profiles, clean/dirty close, press/repeat safety and the
 non-mutating key diagnostic, direct line deletion, absolute/relative counts,
 Ctrl/Shift arrows and keypad, document/line navigation independent of Home/End,
 Classic counted arrows and equivalent EduSel operations, empty palette input,
-exact/prefix/substring filtering, cyclic completion, modal F1 palette access,
+exact/prefix/substring filtering, cyclic completion, independent Help and palette access,
 shared argument entry and path completion, explicit force close/quit,
 right-aligned clickable help, actual ANSI caret coordinates instead of byte status,
 repeated w/e/b and W/E/B with exact saved-byte comparisons and 10gg, real selected grapheme
@@ -233,3 +259,21 @@ Keymap tests use a private temporary XDG configuration root; never run
 integration tests against the user's active configuration. Tests include
 both the default map and explicit remapping, including replacement,
 collision rejection, live reload, count semantics and generated help.
+
+## Native text clipboard
+
+The `system-clipboard` feature adds the pinned, text-only arboard 3.6.1
+adapter shared by TUI and GUI (image support disabled). X11, Win32, AppKit
+and Wayland data-control are platform-specific paths; a compositor may
+not support the needed Wayland protocol. Clipboard initialization is lazy,
+on explicit user requests, and native OS reads/writes may block. The core
+library uses an injected interface, tested with an in-memory implementation.
+A build with `--no-default-features --features tui` omits arboard and still
+supports the internal clipboard. Retain the updated Cargo.lock after
+resolving native clipboard dependencies.
+
+```bash
+cargo build --release --features gui
+cargo test --release --features gui
+cargo test --no-default-features --lib
+```

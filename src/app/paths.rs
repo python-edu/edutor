@@ -1,6 +1,6 @@
 //! Contextual path completion, shared by open and save. Directory reads run
 //! off the UI thread; changing the directory drops/cancels the old request.
-use edutor::matching::{natural_cmp, rank};
+use crate::matching::{natural_cmp, rank};
 use std::{
     fs,
     path::{Path, PathBuf},

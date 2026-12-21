@@ -1,34 +1,48 @@
+mod clipboard;
+#[cfg(feature = "gui")]
+mod gui;
+mod launch;
 mod ui;
 
-use std::{path::PathBuf, process::ExitCode};
+use launch::{Context, Frontend, Invocation};
+use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let paths = match args.as_slice() {
-        [argument] if argument == "--version" => {
+    let (requested, paths) = match launch::parse(std::env::args_os().skip(1)) {
+        Ok(Invocation::Version) => {
             println!("Edutor {}", edutor::VERSION);
             return ExitCode::SUCCESS;
         }
-        [argument] if argument == "--help" || argument == "-h" => {
-            println!("Usage: edutor [FILE ... | --version | --help]");
+        Ok(Invocation::Help) => {
+            println!("Usage: edutor [--tui | --gui] [--] [FILE ...]");
+            println!("       edutor --version | --help");
             println!(
-                "Open one or more files, or a new document. F1 Help, F4 profile, default Palette: Ctrl+: (Classic), : (modal)."
+                "Open one or more files, or an empty window. F1 Help, F4 profile, default Palette: Ctrl+: (Classic), : (modal)."
             );
+            println!("  --tui  Use the terminal frontend (requires interactive input and output).");
+            #[cfg(feature = "gui")]
+            println!("  --gui  Use the graphical frontend.");
+            #[cfg(not(feature = "gui"))]
+            println!("  --gui  Use the graphical frontend (requires a build with --features gui).");
+            println!("  --     Treat all remaining arguments as filenames.");
             return ExitCode::SUCCESS;
         }
-        [separator, rest @ ..] if separator == "--" => rest.iter().map(PathBuf::from).collect(),
-        args if args
-            .iter()
-            .all(|arg| !arg.to_string_lossy().starts_with('-')) =>
-        {
-            args.iter().map(PathBuf::from).collect()
-        }
-        _ => {
-            eprintln!("Unknown arguments. Run edutor --help.");
+        Ok(Invocation::Open { requested, paths }) => (requested, paths),
+        Err(error) => {
+            eprintln!("{error} Run edutor --help.");
             return ExitCode::FAILURE;
         }
     };
-    match ui::run(paths) {
+    let result = match Context::detect().select(requested) {
+        Frontend::Tui => ui::run(paths),
+        #[cfg(feature = "gui")]
+        Frontend::Gui => gui::run(paths),
+        #[cfg(not(feature = "gui"))]
+        Frontend::Gui => {
+            Err("Graphical frontend is not enabled. Build with --features gui or use --tui.".into())
+        }
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Edutor: {error}");

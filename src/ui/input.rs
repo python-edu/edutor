@@ -1,11 +1,9 @@
-//! Terminal event conversion and Help catalog projection. The profile
-//! interpreter lives in the library and is shared by all future hosts.
+//! Terminal event conversion. All application interactions use logical events.
 use crossterm::event as terminal;
-use edutor::interaction::bindings::{BINDINGS, Op, by_id};
-use edutor::interaction::events::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
-pub(super) use edutor::interaction::input::{Action, Input};
-use edutor::interaction::keymap::Keymap;
-pub(super) use edutor::interaction::{Mode, Profile};
+use edutor::interaction::events::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseButton, MouseEvent,
+    MouseEventKind,
+};
 
 /// Convert once at the host boundary; never pass a terminal event into
 /// the profile interpreter. Crossterm has already decoded the protocol,
@@ -17,6 +15,7 @@ pub(super) fn normalized(key: terminal::KeyEvent) -> KeyEvent {
         Code::F(n) => KeyCode::F(n),
         Code::Esc => KeyCode::Esc,
         Code::Tab => KeyCode::Tab,
+        Code::BackTab => KeyCode::BackTab,
         Code::Enter => KeyCode::Enter,
         Code::Left => KeyCode::Left,
         Code::Right => KeyCode::Right,
@@ -40,6 +39,10 @@ pub(super) fn normalized(key: terminal::KeyEvent) -> KeyEvent {
         terminal::KeyEventKind::Repeat => KeyEventKind::Repeat,
         terminal::KeyEventKind::Release => KeyEventKind::Release,
     };
+    KeyEvent::new_with_kind(code, normalized_modifiers(key.modifiers), kind)
+}
+
+fn normalized_modifiers(raw: terminal::KeyModifiers) -> KeyModifiers {
     let mut modifiers = KeyModifiers::NONE;
     for (from, to) in [
         (terminal::KeyModifiers::SHIFT, KeyModifiers::SHIFT),
@@ -49,60 +52,64 @@ pub(super) fn normalized(key: terminal::KeyEvent) -> KeyEvent {
         (terminal::KeyModifiers::HYPER, KeyModifiers::HYPER),
         (terminal::KeyModifiers::META, KeyModifiers::META),
     ] {
-        if key.modifiers.contains(from) {
+        if raw.contains(from) {
             modifiers |= to;
         }
     }
-    KeyEvent::new_with_kind(code, modifiers, kind)
+    modifiers
 }
 
-pub(super) fn key_name(event: terminal::KeyEvent) -> Option<String> {
-    edutor::interaction::input::key_name(normalized(event))
+fn mouse_button(button: terminal::MouseButton) -> MouseButton {
+    match button {
+        terminal::MouseButton::Left => MouseButton::Left,
+        terminal::MouseButton::Right => MouseButton::Right,
+        terminal::MouseButton::Middle => MouseButton::Middle,
+    }
 }
 
-pub(super) fn palette_description(profile: Profile) -> &'static str {
-    by_id("ui.palette").unwrap().description(profile)
-}
-
-pub(super) fn help(profile: Profile, keymap: &Keymap) -> Vec<super::help::Entry> {
-    use super::help::{Entry, Run};
-    let mut rows = Vec::new();
-    for b in BINDINGS {
-        let k = keymap.key(profile, b);
-        if k.is_empty() || matches!(b.op, Op::Palette) {
-            continue;
+pub(super) fn normalized_event(event: terminal::Event) -> Event {
+    use terminal::MouseEventKind as Kind;
+    match event {
+        terminal::Event::Key(key) => Event::Key(normalized(key)),
+        terminal::Event::Mouse(mouse) => Event::Mouse(MouseEvent {
+            kind: match mouse.kind {
+                Kind::Down(button) => MouseEventKind::Down(mouse_button(button)),
+                Kind::Up(button) => MouseEventKind::Up(mouse_button(button)),
+                Kind::Drag(button) => MouseEventKind::Drag(mouse_button(button)),
+                Kind::Moved => MouseEventKind::Moved,
+                Kind::ScrollUp => MouseEventKind::ScrollUp,
+                Kind::ScrollDown => MouseEventKind::ScrollDown,
+                Kind::ScrollLeft => MouseEventKind::ScrollLeft,
+                Kind::ScrollRight => MouseEventKind::ScrollRight,
+            },
+            column: usize::from(mouse.column),
+            row: usize::from(mouse.row),
+            modifiers: normalized_modifiers(mouse.modifiers),
+        }),
+        terminal::Event::Paste(text) => Event::Paste(text),
+        terminal::Event::Resize(width, height) => {
+            Event::Resize(usize::from(width), usize::from(height))
         }
-        let desc = b.description(profile);
-        let entry = Entry::new(desc, k, Run::Binding(b.id))
-            .with_effective_description(keymap.description(profile, b))
-            .with_group(b.group)
-            .with_family(b.family());
-        let counted = b.counted(profile);
-        rows.push(if counted { entry.with_count(k) } else { entry });
+        terminal::Event::FocusGained => Event::FocusGained,
+        terminal::Event::FocusLost => Event::FocusLost,
     }
-    if profile == Profile::Vim {
-        rows.extend([
-            Entry::new("Delete word on line", "dw", Run::Keys("d w")).with_count("d w"),
-            Entry::new("Change line(s)", "cc", Run::Keys("c c")).with_count("c c"),
-            Entry::new("Delete visual selection", "d (Visual)", Run::Visual("d")),
-            Entry::new("Change visual selection", "c (Visual)", Run::Visual("c")),
-        ]);
+}
+
+/// Preserve what the terminal actually reported, including unsupported
+/// key codes. This is used only while the explicit key diagnostic is open.
+pub(super) fn key_description(event: &terminal::Event) -> Option<String> {
+    match event {
+        terminal::Event::Key(key) => Some(format!(
+            "{:?}: {:?} {:?}",
+            key.kind, key.code, key.modifiers
+        )),
+        _ => None,
     }
-    if profile == Profile::Classic {
-        rows.extend([
-            Entry::new(
-                "Select characters left (extend selection)",
-                "Shift+Left",
-                Run::Keys("Shift+Left"),
-            ),
-            Entry::new(
-                "Select characters right (extend selection)",
-                "Shift+Right",
-                Run::Keys("Shift+Right"),
-            ),
-        ]);
-    }
-    rows
+}
+
+#[cfg(test)]
+fn key_name(event: terminal::KeyEvent) -> Option<String> {
+    edutor::interaction::input::key_name(normalized(event))
 }
 
 #[cfg(test)]
@@ -158,6 +165,43 @@ mod tests {
         assert_eq!(
             normalized(Raw::new(Code::Insert, Mods::NONE)).code,
             KeyCode::Other
+        );
+    }
+
+    #[test]
+    fn terminal_adapter_translates_pointer_paste_resize_focus_and_backtab() {
+        assert_eq!(
+            normalized_event(terminal::Event::Mouse(terminal::MouseEvent {
+                kind: terminal::MouseEventKind::Drag(terminal::MouseButton::Left),
+                column: 42,
+                row: 7,
+                modifiers: Mods::SHIFT | Mods::CONTROL,
+            })),
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Drag(MouseButton::Left),
+                column: 42,
+                row: 7,
+                modifiers: KeyModifiers::SHIFT | KeyModifiers::CONTROL,
+            })
+        );
+        let paste = terminal::Event::Paste("ą".into());
+        assert!(key_description(&paste).is_none());
+        assert_eq!(normalized_event(paste), Event::Paste("ą".into()));
+        assert_eq!(
+            normalized_event(terminal::Event::Resize(80, 24)),
+            Event::Resize(80, 24)
+        );
+        assert_eq!(
+            normalized_event(terminal::Event::FocusGained),
+            Event::FocusGained
+        );
+        assert_eq!(
+            normalized_event(terminal::Event::FocusLost),
+            Event::FocusLost
+        );
+        assert_eq!(
+            normalized_event(terminal::Event::Key(Raw::new(Code::BackTab, Mods::SHIFT))),
+            Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT))
         );
     }
 }

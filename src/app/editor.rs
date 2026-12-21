@@ -1,0 +1,1810 @@
+//! Multi-buffer coordination. Buffers own their document, viewport, pending
+//! opening, save and watch lifecycles; profile and command dispatch are global.
+use super::{
+    Buffer, Prompt,
+    clipboard::Clipboard,
+    config_file::ConfigFile,
+    frame::{Screen, Tab, overlay_capacity, overlay_geometry},
+    help, history,
+    input::{Action, Input, Mode, Profile},
+    layout::{self, Size},
+    palette::{Id, Invocation, Outcome, Palette, Value},
+};
+use crate::interaction::clipboard::ClipboardOp;
+use crate::interaction::settings::{Change as SettingChange, Numbers, Snapshot, WrapPolicy};
+use crate::interaction::events::{
+    Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use crate::{
+    commands::{Command, Direction},
+    document::DocumentId,
+};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+use unicode_width::UnicodeWidthStr;
+
+enum PendingExit {
+    Close,
+    Quit {
+        remaining: VecDeque<usize>,
+        save: bool,
+    },
+}
+
+pub struct Editor {
+    buffers: Vec<Buffer>,
+    active: usize,
+    next_id: u64,
+    size: Size,
+    input: Input,
+    keymap_file: ConfigFile<crate::interaction::keymap::Keymap>,
+    config_file: ConfigFile<Snapshot>,
+    config_error: String,
+    keymap_error: String,
+    clipboard: Clipboard,
+    history_picker: Option<history::Picker>,
+    palette: Option<Palette>,
+    help: Option<help::Help>,
+    empty_message: String,
+    key_events: Option<VecDeque<String>>,
+    pending_exit: Option<PendingExit>,
+    cleanup: Vec<thread::JoinHandle<()>>,
+    running: bool,
+    prefix: String,
+    prefix_at: Instant,
+    hint_visible: bool,
+    hints: bool,
+    numbers: Numbers,
+    wrap: WrapPolicy,
+    wrap_width: u16,
+    screen_buffer: usize,
+}
+fn same_path(a: &Path, b: &Path) -> bool {
+    if a == b
+        || std::path::absolute(a)
+            .ok()
+            .zip(std::path::absolute(b).ok())
+            .is_some_and(|(a, b)| a == b)
+        || std::fs::canonicalize(a)
+            .ok()
+            .zip(std::fs::canonicalize(b).ok())
+            .is_some_and(|(a, b)| a == b)
+    {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Some((a, b)) = std::fs::metadata(a).ok().zip(std::fs::metadata(b).ok()) {
+            return a.dev() == b.dev() && a.ino() == b.ino();
+        }
+    }
+    false
+}
+impl Editor {
+    pub fn new(paths: Vec<PathBuf>, size: Size) -> layout::Result<Self> {
+        Self::with_configuration(paths, size, ConfigFile::new(), ConfigFile::new())
+    }
+
+    fn with_configuration(
+        paths: Vec<PathBuf>,
+        size: Size,
+        keymap_file: ConfigFile<crate::interaction::keymap::Keymap>,
+        config_file: ConfigFile<Snapshot>,
+    ) -> layout::Result<Self> {
+        let mut editor = Self {
+            buffers: Vec::new(),
+            active: 0,
+            next_id: 1,
+            size,
+            input: Input::default(),
+            keymap_file,
+            config_file,
+            config_error: String::new(),
+            keymap_error: String::new(),
+            clipboard: Clipboard::default(),
+            history_picker: None,
+            palette: None,
+            help: None,
+            empty_message: String::new(),
+            key_events: None,
+            pending_exit: None,
+            cleanup: Vec::new(),
+            running: true,
+            prefix: String::new(),
+            prefix_at: Instant::now(),
+            hint_visible: false,
+            hints: Snapshot::default().hints,
+            numbers: Snapshot::default().numbers,
+            wrap: Snapshot::default().wrap,
+            wrap_width: Snapshot::default().wrap_width,
+            screen_buffer: usize::MAX,
+        };
+        if let Some(result) = editor.config_file.initial() {
+            editor.apply_config(result);
+        }
+        for path in paths {
+            editor.open(Some(path))?;
+        }
+        editor.active = 0;
+        if let Some(result) = editor.keymap_file.initial() {
+            editor.apply_keymap(result);
+        }
+        Ok(editor)
+    }
+    fn open(&mut self, path: Option<PathBuf>) -> layout::Result<()> {
+        if let Some(path) = &path
+            && let Some(index) = self
+                .buffers
+                .iter()
+                .position(|b| b.path.as_ref().is_some_and(|p| same_path(p, path)))
+        {
+            self.switch(index);
+            return Ok(());
+        }
+        let id = self.next_id;
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or("document identity exhausted")?;
+        let mut buffer = Buffer::new(path, self.size, DocumentId(id))?;
+        buffer.set_numbers(self.numbers);
+        buffer.set_wrap_policy(self.wrap, self.wrap_width);
+        self.buffers.push(buffer);
+        self.switch(self.buffers.len() - 1);
+        Ok(())
+    }
+    fn buffer(&self) -> &Buffer {
+        &self.buffers[self.active]
+    }
+    fn buffer_mut(&mut self) -> &mut Buffer {
+        &mut self.buffers[self.active]
+    }
+    fn prompt(&self) -> Option<&Prompt> {
+        self.buffers
+            .get(self.active)
+            .and_then(|b| b.prompt.as_ref())
+    }
+    fn prompt_mut(&mut self) -> Option<&mut Prompt> {
+        self.buffers
+            .get_mut(self.active)
+            .and_then(|b| b.prompt.as_mut())
+    }
+    fn newline(&self) -> &'static str {
+        self.buffers.get(self.active).map_or("\n", |b| b.newline)
+    }
+    pub fn message(&mut self, message: impl Into<String>) {
+        if let Some(buffer) = self.buffers.get_mut(self.active) {
+            buffer.message = message.into();
+        } else {
+            self.empty_message = message.into();
+        }
+    }
+    fn switch(&mut self, index: usize) {
+        if index >= self.buffers.len() {
+            return;
+        }
+        self.active = index;
+        self.clipboard.break_delete_run();
+        self.input.reset_sequence();
+        if self.input.profile != Profile::Classic {
+            self.input.mode = Mode::Normal;
+        }
+        self.screen_buffer = usize::MAX;
+        self.empty_message.clear();
+    }
+    fn cycle(&mut self, direction: Direction) {
+        let n = self.buffers.len();
+        if n == 0 {
+            return;
+        }
+        self.switch(if direction == Direction::Forward {
+            (self.active + 1) % n
+        } else {
+            (self.active + n - 1) % n
+        });
+    }
+    fn target_available(&self, path: &Path) -> bool {
+        !self
+            .buffers
+            .iter()
+            .enumerate()
+            .any(|(i, b)| i != self.active && b.path.as_ref().is_some_and(|p| same_path(p, path)))
+    }
+    fn finish_buffer(&mut self, save: bool) {
+        if save {
+            let buffer = self.buffer_mut();
+            buffer.quit_after_save = true;
+            if let Err(error) = buffer.request_save(false) {
+                buffer.quit_after_save = false;
+                buffer.message = error.to_string();
+            }
+        } else {
+            self.buffer_mut().quit();
+        }
+    }
+    fn begin_exit(&mut self, close: bool, save: bool) {
+        if self.buffers.is_empty() {
+            if save && close {
+                self.message("No active document");
+            } else {
+                self.running = false;
+            }
+            return;
+        }
+        if close && self.buffers.len() > 1 {
+            if self.buffer().busy() {
+                self.buffer_mut().message =
+                    "Wait for the background operation before closing".into();
+                return;
+            }
+            self.pending_exit = Some(PendingExit::Close);
+            self.finish_buffer(save);
+            self.advance_exit();
+            return;
+        }
+        if self.buffers.iter().any(Buffer::busy) {
+            self.buffer_mut().message = "Wait for background operations before quitting".into();
+            return;
+        }
+        let mut dirty: VecDeque<_> = (0..self.buffers.len())
+            .map(|n| (self.active + n) % self.buffers.len())
+            .filter(|&i| close && save || self.buffers[i].needs_decision())
+            .collect();
+        if let Some(index) = dirty.pop_front() {
+            self.switch(index);
+            self.pending_exit = Some(PendingExit::Quit {
+                remaining: dirty,
+                save,
+            });
+            self.finish_buffer(save);
+            self.advance_exit();
+        } else {
+            self.running = false;
+        }
+    }
+    /// Force is explicit, never inferred from a search result; do not interrupt a save.
+    fn force_exit(&mut self, close: bool) {
+        if close && self.buffers.len() > 1 {
+            if self.buffer().busy() {
+                self.buffer_mut().message = "Wait for background operations before closing".into();
+                return;
+            }
+            self.pending_exit = Some(PendingExit::Close);
+            self.buffer_mut().running = false;
+            self.advance_exit();
+        } else if self.buffers.iter().any(Buffer::busy) {
+            self.buffer_mut().message = "Wait for background operations before quitting".into();
+        } else {
+            self.running = false;
+        }
+    }
+    fn advance_exit(&mut self) {
+        if self.pending_exit.is_none() {
+            return;
+        }
+        if self.buffer().running {
+            if self.buffer().prompt.is_none() && !self.buffer().quit_after_save {
+                self.pending_exit = None; // Escape or failed Save; retain all buffers
+            }
+            return;
+        }
+        match self.pending_exit.take().unwrap() {
+            PendingExit::Close => {
+                let old = self.buffers.remove(self.active);
+                self.cleanup.push(thread::spawn(move || old.shutdown()));
+                self.switch(self.active.min(self.buffers.len() - 1));
+            }
+            PendingExit::Quit {
+                mut remaining,
+                save,
+            } => {
+                self.buffer_mut().running = true;
+                self.buffer_mut().prompt = None;
+                if let Some(index) = remaining.pop_front() {
+                    self.switch(index);
+                    self.pending_exit = Some(PendingExit::Quit { remaining, save });
+                    self.finish_buffer(save);
+                } else {
+                    self.running = false;
+                }
+            }
+        }
+    }
+    fn apply_keymap(&mut self, result: Result<crate::interaction::keymap::Keymap, String>) -> bool {
+        match result {
+            Ok(keymap) => {
+                let recovered = !self.keymap_error.is_empty();
+                self.keymap_error.clear();
+                if self.input.keymap == keymap {
+                    return recovered;
+                }
+                self.input.keymap = keymap;
+                self.input.reset_sequence();
+                self.prefix.clear();
+                self.hint_visible = false;
+                if let Some(help) = &mut self.help {
+                    help.set_keymap(&self.input.keymap);
+                }
+                self.message("Keymaps updated");
+                true
+            }
+            Err(error) => {
+                self.keymap_error = error;
+                true
+            }
+        }
+    }
+    fn settings(&self) -> Snapshot {
+        Snapshot { hints: self.hints, profile: self.input.profile, numbers: self.numbers, wrap: self.wrap, wrap_width: self.wrap_width }
+    }
+
+    fn apply_settings(&mut self, settings: Snapshot) {
+        if self.input.profile != settings.profile {
+            self.input.set_profile(settings.profile);
+            self.prefix.clear();
+            self.hint_visible = false;
+        }
+        self.hints = settings.hints;
+        if !self.hints { self.hint_visible = false; }
+        if self.numbers != settings.numbers {
+            self.numbers = settings.numbers;
+            for buffer in &mut self.buffers { buffer.set_numbers(self.numbers); }
+            // Discard a frozen frame during a handoff, rather than relabel
+            // rows for which stable coordinates are not yet available.
+            self.screen_buffer = usize::MAX;
+        }
+        if self.wrap != settings.wrap || self.wrap_width != settings.wrap_width {
+            self.wrap = settings.wrap;
+            self.wrap_width = settings.wrap_width;
+            for buffer in &mut self.buffers {
+                buffer.set_wrap_policy(self.wrap, self.wrap_width);
+            }
+            self.screen_buffer = usize::MAX;
+        }
+        if let Some(palette) = &mut self.palette { palette.update_settings(settings); }
+    }
+
+    fn apply_config(&mut self, result: Result<Snapshot, String>) -> bool {
+        match result {
+            Ok(settings) => {
+                self.config_error.clear();
+                self.apply_settings(settings);
+            }
+            Err(error) => self.config_error = error,
+        }
+        true
+    }
+
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
+    pub fn running(&self) -> bool {
+        self.running
+    }
+
+    /// Native window-close requests use the same guarded quit workflow.
+    /// Do not replace a pending save, overwrite, recovery or quit decision.
+    pub fn request_quit(&mut self) {
+        if self.pending_exit.is_some() || self.prompt().is_some() {
+            return;
+        }
+        self.palette = None;
+        self.help = None;
+        self.history_picker = None;
+        self.key_events = None;
+        self.input.reset_sequence();
+        self.begin_exit(false, false);
+    }
+
+    /// The host may enable an input method only for text-entry contexts.
+    pub fn accepts_text_input(&self) -> bool {
+        self.key_events.is_none()
+            && self.pending_exit.is_none()
+            && (self.palette.is_some()
+                || self.history_picker.is_some()
+                || self.help.is_some()
+                || matches!(self.prompt(), Some(Prompt::SaveAs(_) | Prompt::Recovery(_)))
+                || (self.help.is_none()
+                    && self.prompt().is_none()
+                    && (self.input.profile == Profile::Classic || self.input.mode == Mode::Insert)))
+    }
+
+    pub fn set_system_clipboard(&mut self, system: Box<dyn super::SystemClipboard>) {
+        self.clipboard.system = Some(system);
+    }
+
+    pub fn diagnostic_active(&self) -> bool {
+        self.key_events.is_some()
+    }
+
+    /// The host can sleep this long before checking background work again.
+    pub fn poll_interval(&self) -> Duration {
+        let loading = self.palette.as_ref().is_some_and(Palette::loading)
+            || matches!(self.prompt(), Some(Prompt::SaveAs(p)) if p.loading());
+        if !loading && self.buffers.iter().all(Buffer::idle) && self.prefix.is_empty() {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_millis(5)
+        }
+    }
+
+    pub fn tick(&mut self) -> layout::Result<bool> {
+        let mut changed = false;
+        if let Some(result) = self.keymap_file.tick() {
+            changed |= self.apply_keymap(result);
+        }
+        if let Some(result) = self.config_file.tick() {
+            changed |= self.apply_config(result);
+        }
+        for buf in &mut self.buffers {
+            changed |= buf.tick(&mut self.clipboard)?;
+        }
+        let outcome = if let Some(palette) = &mut self.palette {
+            let (redraw, outcome) = palette.tick();
+            changed |= redraw;
+            outcome
+        } else if let Some(Prompt::SaveAs(palette)) = self.prompt_mut() {
+            let (redraw, outcome) = palette.tick();
+            changed |= redraw;
+            outcome
+        } else {
+            Outcome::Stay
+        };
+        if !matches!(outcome, Outcome::Stay) {
+            if let Err(error) = self.palette_outcome(outcome) {
+                self.message(error.to_string());
+            }
+            changed = true;
+        }
+        self.advance_exit();
+        let pending = self.input.pending();
+        if self.prefix != pending {
+            self.prefix = pending;
+            self.prefix_at = Instant::now();
+            self.hint_visible = false;
+            changed = true;
+        }
+        let visible = self.hints
+            && !self.input.continuations().is_empty()
+            && self.prefix_at.elapsed() >= Duration::from_millis(250);
+        if visible != self.hint_visible {
+            self.hint_visible = visible;
+            changed = true;
+        }
+        Ok(changed)
+    }
+    fn tabs(&self) -> Vec<Tab> {
+        let n = self.buffers.len();
+        let available = self.size.width.saturating_sub(1);
+        if n == 0 || available == 0 {
+            return Vec::new();
+        }
+        // Keep the active buffer visible, even when many names overflow.
+        let visible = n.min((available / 8).max(1));
+        let start = self.active.saturating_sub(visible - 1).min(n - visible);
+        let mut tabs = Vec::new();
+        let mut x = 0;
+        for (index, b) in self.buffers.iter().enumerate().skip(start).take(visible) {
+            let limit = (available - x) / (start + visible - index);
+            let mark = if b.dirty() { " *" } else { "" };
+            let name = layout::fit(&b.name(), limit.saturating_sub(3 + mark.len()));
+            let text = layout::fit(&format!(" {name}{mark}  "), limit);
+            if text.is_empty() {
+                break;
+            }
+            let width = UnicodeWidthStr::width(text.as_str());
+            tabs.push(Tab {
+                index,
+                x,
+                text,
+                active: index == self.active,
+            });
+            x += width;
+        }
+        tabs
+    }
+    pub fn screen(&mut self, screen: &mut Screen) -> layout::Result<()> {
+        if self.screen_buffer != self.active {
+            screen.rows.clear();
+            screen.gutter = 0;
+            self.screen_buffer = self.active;
+        }
+        if self.buffers.is_empty() {
+            *screen = Screen::default();
+            let notice = [&self.keymap_error, &self.config_error, &self.prefix, &self.empty_message]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("    ");
+            let status = super::status::line(&self.input, None, "", &notice, self.size.width);
+            screen.status = status.text;
+            screen.mode_span = status.mode_span;
+            screen.help_start = status.help_start;
+            screen.suppress_cursor = true;
+        } else {
+            let errors = [&self.keymap_error, &self.config_error].into_iter()
+                .filter(|s| !s.is_empty()).map(String::as_str).collect::<Vec<_>>().join("    ");
+            self.buffers[self.active].screen(
+                screen,
+                &self.input,
+                &self.prefix,
+                &errors,
+            )?;
+        }
+        screen.tabs = self.tabs();
+        screen.overlay_fixed_width = None;
+        if let Some(events) = &self.key_events {
+            let mut rows = vec!["Terminal input test | Esc closes".to_owned()];
+            rows.push("Press a shortcut; text and commands are not executed.".into());
+            let capacity = overlay_capacity(self.size).saturating_sub(3);
+            rows.extend(
+                events
+                    .iter()
+                    .skip(events.len().saturating_sub(capacity))
+                    .cloned(),
+            );
+            screen.overlay = Some(rows);
+        } else if let Some(picker) = &self.history_picker {
+            screen.overlay = Some(picker.lines(&self.clipboard.history, self.size).into_lines(&mut screen.overlay_spans));
+            screen.overlay_input = Some((0, history::Picker::LABEL.len()));
+            screen.overlay_caret = Some(picker.caret());
+        } else if let Some(query) = &self.palette {
+            screen.overlay_fixed_width = query.fixed_width(self.size);
+            screen.overlay = Some(query.lines(self.size).into_lines(&mut screen.overlay_spans));
+            screen.overlay_input = Some((0, query.label().len()));
+            screen.overlay_accent = query.accent();
+            screen.overlay_caret = Some(query.caret());
+        } else if let Some(help) = &self.help {
+            screen.overlay_fixed_width = Some(help::width(self.size));
+            screen.overlay_input = Some((0, help.label(self.input.profile).len()));
+            screen.overlay_caret = Some(help.caret());
+            screen.overlay = Some(
+                help.lines(self.input.profile, self.size)
+                    .into_lines(&mut screen.overlay_spans),
+            );
+        } else if screen.overlay.is_none() && self.hint_visible {
+            screen.overlay = Some(help::prefix(
+                &self.prefix,
+                self.input.continuations(),
+                self.size,
+            ));
+        }
+        Ok(())
+    }
+    fn clipboard_operation(&mut self, op: ClipboardOp) -> layout::Result<()> {
+        use ClipboardOp::*;
+        self.clipboard.break_delete_run();
+        if op == History {
+            self.clipboard.refresh_history();
+            self.palette = None;
+            self.help = None;
+            self.history_picker = Some(history::Picker::default());
+            self.input.reset_sequence();
+            return Ok(());
+        }
+        if self.buffers.is_empty() {
+            self.message("No active document");
+            return Ok(());
+        }
+        if matches!(op, Copy | Cut) {
+            let Some(value) = self.buffer().selected_text()? else {
+                self.message("No text selected");
+                return Ok(());
+            };
+            if op == Cut {
+                // Commit first: a rejected cut must not replace either clipboard.
+                self.buffer_mut().clipboard_replace(String::new())?;
+            }
+            let message = self.clipboard.copy(value, op == Cut);
+            self.message(message);
+            if op == Cut && self.input.mode == Mode::Visual {
+                self.input.mode = Mode::Normal;
+            }
+            return Ok(());
+        }
+        let value = match op {
+            SystemReplace | SystemAfter | SystemBefore => self.clipboard.read_system()?,
+            _ => self
+                .clipboard
+                .internal
+                .as_deref()
+                .map(str::to_owned)
+                .ok_or("Internal clipboard empty")?,
+        };
+        if value.is_empty() {
+            return Ok(());
+        }
+        match op {
+            SystemReplace | InternalReplace => self.buffer_mut().clipboard_replace(value)?,
+            SystemAfter | InternalAfter => self.buffer_mut().clipboard_relative(&value, true)?,
+            SystemBefore | InternalBefore => self.buffer_mut().clipboard_relative(&value, false)?,
+            _ => unreachable!(),
+        }
+        if self.input.mode == Mode::Visual {
+            self.input.mode = Mode::Normal;
+        }
+        Ok(())
+    }
+
+    fn dispatch(&mut self, action: Action) -> layout::Result<()> {
+        if !matches!(&action, Action::Command(Command::Delete { count: 1, .. })) {
+            self.clipboard.break_delete_run();
+        }
+        if self.buffers.is_empty()
+            && matches!(
+                &action,
+                Action::Command(_) | Action::Save | Action::SaveAs | Action::GoToLine
+            )
+        {
+            self.message("No active document");
+            return Ok(());
+        }
+        match action {
+            Action::Command(command) => {
+                let inclusive =
+                    self.input.mode != Mode::Insert && self.input.profile != Profile::Classic;
+                let buffer = &mut self.buffers[self.active];
+                buffer.set_cursor_policy(inclusive);
+                buffer.command(command, Some(&mut self.clipboard))?;
+            }
+            Action::Quit => self.begin_exit(false, false),
+            Action::Close => self.begin_exit(true, false),
+            Action::Help => {
+                self.input.reset_sequence();
+                self.prefix.clear();
+                self.hint_visible = false;
+                self.help = Some(help::Help::default().with_keymap(&self.input.keymap));
+            }
+            Action::Save => self.buffer_mut().request_save(false)?,
+            Action::SaveAs => self.buffer_mut().request_save(true)?,
+            Action::New => self.open(None)?,
+            Action::Buffer(d) => self.cycle(d),
+            Action::Palette => self.palette = Some(Palette::with_settings(self.settings())),
+            Action::GoToLine => self.palette = Some(Palette::arguments(Id::Goto)),
+            Action::Notice(msg) => self.message(msg),
+            Action::Clipboard(op) => self.clipboard_operation(op)?,
+        }
+        Ok(())
+    }
+    fn palette_outcome(&mut self, outcome: Outcome) -> layout::Result<()> {
+        if matches!(outcome, Outcome::Stay) {
+            return Ok(());
+        }
+        let save_prompt = matches!(self.prompt(), Some(Prompt::SaveAs(_)));
+        self.palette = None;
+        if save_prompt {
+            self.buffer_mut().prompt = None;
+        }
+        match outcome {
+            Outcome::Cancel => {
+                if save_prompt {
+                    self.buffer_mut().quit_after_save = false;
+                }
+            }
+            Outcome::Run(command) => {
+                if let Err(error) = self.palette_execute(command) {
+                    if save_prompt {
+                        self.buffer_mut().quit_after_save = false;
+                    }
+                    return Err(error);
+                }
+            }
+            Outcome::Stay => unreachable!(),
+        }
+        self.advance_exit();
+        Ok(())
+    }
+
+    fn palette_execute(&mut self, command: Invocation) -> layout::Result<()> {
+        use crate::commands::{Motion, SelectionBehavior};
+        match (command.id, command.value) {
+            (Id::History, Value::None) => self.dispatch(Action::Clipboard(ClipboardOp::History))?,
+            (Id::Save, Value::None) => self.dispatch(Action::Save)?,
+            (Id::Save, Value::Path(path)) => {
+                if self.buffers.is_empty() {
+                    self.message("No active document");
+                    return Ok(());
+                }
+                if !self.target_available(&path) {
+                    return Err("Target already open in another buffer".into());
+                }
+                self.buffer_mut().choose_save_path(path)?;
+            }
+            (Id::SaveClose, _) => self.begin_exit(true, true),
+            (Id::SaveQuit, _) => self.begin_exit(false, true),
+            (Id::Goto, Value::Number(line)) => self.dispatch(Action::Command(Command::Move {
+                motion: Motion::GoToLine(line - 1),
+                behavior: SelectionBehavior::Move,
+                count: 1,
+            }))?,
+            (Id::Keys, _) => {
+                self.input.reset_sequence();
+                self.key_events = Some(VecDeque::new());
+            }
+            (Id::ForceClose, _) => self.force_exit(true),
+            (Id::ForceQuit, _) => self.force_exit(false),
+            (Id::Close, _) => self.dispatch(Action::Close)?,
+            (Id::Quit, _) => self.dispatch(Action::Quit)?,
+            (Id::New, _) => self.dispatch(Action::New)?,
+            (Id::Open, Value::Path(path)) => self.open(Some(path))?,
+            (Id::Open, Value::Paths(paths)) => {
+                for path in paths {
+                    self.open(Some(path))?;
+                }
+            }
+            (Id::Next, _) => self.dispatch(Action::Buffer(Direction::Forward))?,
+            (Id::Previous, _) => self.dispatch(Action::Buffer(Direction::Backward))?,
+            (Id::Set, Value::Setting(change)) => {
+                let mut settings = self.settings();
+                settings.apply(change);
+                match self.config_file.persist(change) {
+                    Ok(merged) => {
+                        self.config_error.clear();
+                        self.apply_settings(merged.unwrap_or(settings));
+                    }
+                    Err(error) => {
+                        self.apply_settings(settings);
+                        self.config_error = format!("Config: setting applied for this session only; save failed: {error}");
+                    }
+                }
+                if matches!(change, SettingChange::WrapWidth(_)) && self.wrap == WrapPolicy::Auto {
+                    self.message("Wrap width saved for manual wrapping modes");
+                }
+                if let SettingChange::Hints(enabled) = change {
+                    self.message(format!("Hints {}", if enabled { "on" } else { "off" }));
+                }
+            }
+            _ => return Err("Invalid command argument".into()),
+        }
+        Ok(())
+    }
+    /// Handle one normalized event. A host may supply the actual reported
+    /// key description for the explicit diagnostic, but never clipboard text.
+    pub fn event(
+        &mut self,
+        event: Event,
+        screen: &Screen,
+        reported_key: Option<&str>,
+    ) -> layout::Result<()> {
+        // Observe decoded host events without dispatching shortcuts or
+        // inserting pasted content. Never expose the contents of the clipboard.
+        if self.key_events.is_some() && !matches!(event, Event::Resize(..)) {
+            if matches!(event, Event::Key(key) if key.code == KeyCode::Esc && key.kind == KeyEventKind::Press)
+            {
+                self.key_events = None;
+                self.input.reset_sequence();
+            } else {
+                let description = match event {
+                    Event::Key(key) => Some(reported_key.map_or_else(
+                        || format!("{:?}: {:?} {:?}", key.kind, key.code, key.modifiers),
+                        str::to_owned,
+                    )),
+                    Event::Paste(text) => {
+                        Some(format!("Paste: {} bytes (not inserted)", text.len()))
+                    }
+                    Event::Text(text) => {
+                        Some(format!("Text input: {} bytes (not inserted)", text.len()))
+                    }
+                    _ => None,
+                };
+                if let Some(description) = description {
+                    let events = self.key_events.as_mut().unwrap();
+                    if events.len() == 8 {
+                        events.pop_front();
+                    }
+                    events.push_back(description);
+                }
+            }
+            return Ok(());
+        }
+        // Help owns every non-resize event while it is open. In
+        // particular no clipboard access, profile change, command dispatch
+        // or mouse interaction with the document can leak through.
+        if self.help.is_some() && !matches!(&event, Event::Resize(..)) {
+            let outcome = self.help.as_mut().unwrap().event(event, self.input.profile, self.size);
+            if matches!(outcome, help::Outcome::Close) {
+                self.help = None;
+            }
+            return Ok(());
+        }
+        // A system paste into a transient text field or modal Insert mode
+        // is text input, never a sequence of shortcuts. Normal-mode and
+        // Classic document operations remain registered bindings.
+        let event = if self.accepts_text_input()
+            && (self.palette.is_some()
+                || self.history_picker.is_some()
+                || self.prompt().is_some()
+                || self.input.profile != Profile::Classic && self.input.mode == Mode::Insert)
+            && matches!(&event, Event::Key(key) if key.code == KeyCode::Char('v')
+                && key.kind == KeyEventKind::Press && key.modifiers == KeyModifiers::CONTROL)
+        {
+            let text = self.clipboard.read_system()?;
+            if (self.palette.is_some() || self.history_picker.is_some() || self.prompt().is_some())
+                && text.len() > 16 * 1024
+            {
+                return Err("Clipboard text exceeds 16 KiB text-field limit".into());
+            }
+            Event::Paste(text)
+        } else {
+            event
+        };
+        // Native/terminal paste events already contain the imported text.
+        // Observe only explicit paste input, never background OS polling.
+        if let Event::Paste(text) = &event {
+            self.clipboard.observe_system(text);
+        }
+        if matches!(event, Event::FocusLost) {
+            self.clipboard.break_delete_run();
+            self.input.reset_sequence();
+            return Ok(());
+        }
+        // Non-key editing or a new caret location cancels a pending count
+        // or chord instead of silently applying it to a later command.
+        if matches!(
+            &event,
+            Event::Paste(_) | Event::Text(_)
+                | Event::Mouse(MouseEvent {
+                    kind: MouseEventKind::Down(_),
+                    ..
+                })
+        ) {
+            self.clipboard.break_delete_run();
+            self.input.reset_sequence();
+        }
+        let logical_key = match event {
+            Event::Key(key) => Some(key),
+            _ => None,
+        };
+        if let Some(logical) = logical_key {
+            let allow_hint = self.prompt().is_none()
+                && self.palette.is_none()
+                && self.history_picker.is_none()
+                && self.pending_exit.is_none();
+            if self.input.observe_key(logical, allow_hint) {
+                return Ok(());
+            }
+        }
+        if let Event::Resize(w, h) = event {
+            self.size = Size {
+                width: w,
+                height: h,
+            };
+            for b in &mut self.buffers {
+                b.event(Event::Resize(w, h), screen, &self.input)?;
+            }
+            return Ok(());
+        }
+        if let Some(picker) = &mut self.history_picker {
+            if let Event::Mouse(mouse) = &event
+                && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                && let Some((x, y, width, height)) =
+                    overlay_geometry(screen, self.size).map(|geometry| geometry.content_bounds())
+                && (x..x + width).contains(&mouse.column)
+                && (y..y + height).contains(&mouse.row)
+            {
+                picker.click(mouse.row - y, self.size, &self.clipboard.history);
+                return Ok(());
+            }
+            match picker.event(event, &mut self.clipboard.history, self.size) {
+                history::Outcome::Stay => {}
+                history::Outcome::Close => self.history_picker = None,
+                history::Outcome::Paste(value) => {
+                    if self.buffers.is_empty() {
+                        self.message("No active document");
+                        return Ok(());
+                    }
+                    if self.input.profile == Profile::Classic || self.input.mode == Mode::Insert {
+                        self.buffer_mut().clipboard_replace(value.to_string())?;
+                    } else {
+                        self.buffer_mut().clipboard_relative(&value, true)?;
+                    }
+                    if self.input.mode == Mode::Visual { self.input.mode = Mode::Normal; }
+                    self.history_picker = None;
+                }
+            }
+            return Ok(());
+        }
+        if let Some(palette) = &mut self.palette {
+            if let Event::Mouse(mouse) = &event
+                && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                && let Some((x, y, width, height)) =
+                    overlay_geometry(screen, self.size).map(|geometry| geometry.content_bounds())
+                && (x..x + width).contains(&mouse.column)
+                && (y..y + height).contains(&mouse.row)
+            {
+                palette.click(mouse.row - y, self.size, mouse.modifiers);
+                return Ok(());
+            }
+            let outcome = palette.event(event, self.size);
+            self.palette_outcome(outcome)?;
+            return Ok(());
+        }
+        let size = self.size;
+        if let Some(Prompt::SaveAs(palette)) = self.prompt_mut() {
+            let outcome = palette.event(event, size);
+            self.palette_outcome(outcome)?;
+            return Ok(());
+        }
+        if let Event::Key(key) = event
+            && key.kind == KeyEventKind::Press
+            && key.code == KeyCode::F(4)
+            && self.prompt().is_none()
+            && self.pending_exit.is_none()
+        {
+            self.clipboard.break_delete_run();
+            self.input.cycle();
+            return Ok(());
+        }
+        if self.prompt().is_some() {
+            let active = self.active;
+            self.buffers[active].event(event, screen, &self.input)?;
+            self.advance_exit();
+            return Ok(());
+        }
+        if self.pending_exit.is_some() {
+            return Ok(());
+        }
+        if let Event::Mouse(mouse) = event
+            && mouse.row == 0
+            && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+        {
+            if let Some(tab) = screen
+                .tabs
+                .iter()
+                .find(|t| mouse.column >= t.x && mouse.column < t.x + t.width())
+            {
+                self.switch(tab.index);
+            }
+            return Ok(());
+        }
+        if let Event::Mouse(mouse) = &event
+            && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && mouse.row == self.size.height.saturating_sub(1)
+            && (screen.help_start..screen.help_start + "F1 Help".len()).contains(&mouse.column)
+        {
+            self.dispatch(Action::Help)?;
+            return Ok(());
+        }
+        match event {
+            Event::Key(_) => {
+                let newline = self.newline();
+                if let Some(action) =
+                    self.input
+                        .key(logical_key.expect("key event"), self.size.rows(), newline)
+                {
+                    self.dispatch(action)?;
+                }
+                // A document-specific mode cannot survive in an empty window.
+                if self.buffers.is_empty() && self.input.profile != Profile::Classic {
+                    self.input.mode = Mode::Normal;
+                }
+            }
+            Event::Text(text) => {
+                if self.input.profile == Profile::Classic || self.input.mode == Mode::Insert {
+                    self.dispatch(Action::Command(Command::InsertText { text, group: None }))?;
+                }
+            }
+            other => {
+                if let Some(buffer) = self.buffers.get_mut(self.active) {
+                    buffer.event(other, screen, &self.input)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn shutdown(self) {
+        // The host releases its own resources before waiting on background cleanup.
+        for b in self.buffers {
+            b.shutdown();
+        }
+        for handle in self.cleanup {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interaction::events::KeyEvent;
+
+    fn empty_editor() -> Editor {
+        Editor::with_configuration(
+            Vec::new(),
+            Size {
+                width: 80,
+                height: 24,
+            },
+            ConfigFile::disabled(),
+            ConfigFile::disabled(),
+        )
+        .unwrap()
+    }
+
+    fn send(editor: &mut Editor, screen: &mut Screen, event: Event) {
+        editor.event(event, screen, None).unwrap();
+        editor.screen(screen).unwrap();
+    }
+
+    fn key(editor: &mut Editor, screen: &mut Screen, code: KeyCode, modifiers: KeyModifiers) {
+        send(editor, screen, Event::Key(KeyEvent::new(code, modifiers)));
+    }
+
+    #[test]
+    fn headless_application_uses_shared_help_palette_and_editing_in_each_profile() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            let mut screen = Screen::default();
+            editor.screen(&mut screen).unwrap();
+            assert!(screen.tabs.is_empty());
+            assert!(screen.rows.is_empty());
+            key(&mut editor, &mut screen, KeyCode::F(1), KeyModifiers::NONE);
+            assert!(screen.overlay.is_some());
+            let initial = overlay_geometry(&screen, editor.size()).unwrap();
+            for ch in [':', 'o', 'p'] {
+                key(&mut editor, &mut screen, KeyCode::Char(ch), KeyModifiers::NONE);
+                assert!(editor.help.is_some() && editor.palette.is_none());
+                assert_eq!(overlay_geometry(&screen, editor.size()).unwrap(), initial);
+            }
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert!(editor.help.is_some() && editor.palette.is_none());
+            assert!(editor.buffers.is_empty());
+            assert_eq!(overlay_geometry(&screen, editor.size()).unwrap(), initial);
+            key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            assert!(screen.overlay.is_none());
+            assert!(screen.tabs.is_empty());
+
+            let mods = if profile == Profile::Classic {
+                KeyModifiers::CONTROL
+            } else {
+                KeyModifiers::NONE
+            };
+            key(&mut editor, &mut screen, KeyCode::Char(':'), mods);
+            assert!(screen.overlay.is_some());
+            for ch in "new".chars() {
+                key(
+                    &mut editor,
+                    &mut screen,
+                    KeyCode::Char(ch),
+                    KeyModifiers::NONE,
+                );
+            }
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert_eq!(screen.tabs.len(), 1);
+            assert!(screen.overlay.is_none());
+            if profile != Profile::Classic {
+                key(
+                    &mut editor,
+                    &mut screen,
+                    KeyCode::Char('i'),
+                    KeyModifiers::NONE,
+                );
+                assert_eq!(editor.input.mode, Mode::Insert);
+            }
+            send(&mut editor, &mut screen, Event::Paste("Zażółć".into()));
+            assert_eq!(
+                screen.rows[0]
+                    .glyphs
+                    .iter()
+                    .map(|g| g.text.as_str())
+                    .collect::<String>(),
+                "Zażółć"
+            );
+            send(&mut editor, &mut screen, Event::Resize(64, 18));
+            assert_eq!(editor.size().width, 64);
+            assert_eq!(editor.size().height, 18);
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn command_list_geometry_and_focus_are_stable_in_each_profile() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            let mut screen = Screen::default();
+            editor.screen(&mut screen).unwrap();
+            let modifiers = if profile == Profile::Classic {
+                KeyModifiers::CONTROL
+            } else {
+                KeyModifiers::NONE
+            };
+            key(&mut editor, &mut screen, KeyCode::Char(':'), modifiers);
+            let initial = overlay_geometry(&screen, editor.size()).unwrap();
+            for code in [KeyCode::Char('s'), KeyCode::Char('a'), KeyCode::Tab,
+                KeyCode::Down, KeyCode::Char('🧪'), KeyCode::Backspace] {
+                key(&mut editor, &mut screen, code, KeyModifiers::NONE);
+                assert!(editor.palette.is_some() && editor.help.is_none());
+                assert_eq!(overlay_geometry(&screen, editor.size()).unwrap(), initial);
+                assert!(editor.buffers.is_empty());
+            }
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert!(editor.palette.is_some());
+            assert!(editor.buffers.is_empty());
+            key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            assert!(screen.overlay.is_none());
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn settings_palette_uses_live_editor_values_in_all_profiles() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            let mut screen = Screen::default();
+            editor.screen(&mut screen).unwrap();
+            let modifiers = if profile == Profile::Classic {
+                KeyModifiers::CONTROL
+            } else {
+                KeyModifiers::NONE
+            };
+            key(&mut editor, &mut screen, KeyCode::Char(':'), modifiers);
+            send(&mut editor, &mut screen, Event::Text("set hints off".into()));
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert!(!editor.hints);
+            assert!(editor.palette.is_none());
+            assert_eq!(editor.input.profile, profile);
+            key(&mut editor, &mut screen, KeyCode::Char(':'), modifiers);
+            send(&mut editor, &mut screen, Event::Text("set".into()));
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            let rows = screen.overlay.as_ref().unwrap();
+            assert!(rows.iter().any(|r| r.starts_with("hints") && r.contains("off")));
+            assert!(rows.iter().any(|r| r.starts_with("profile")
+                && r.contains(profile.name().to_ascii_lowercase().as_str())));
+            key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            key(&mut editor, &mut screen, KeyCode::Char(':'), modifiers);
+            send(&mut editor, &mut screen, Event::Text("set profile edusel".into()));
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert_eq!(editor.input.profile, Profile::EduSel);
+            assert!(editor.palette.is_none());
+            assert!(editor.buffers.is_empty());
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn help_has_no_palette_entry_point() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            let mut screen = Screen::default();
+            editor.screen(&mut screen).unwrap();
+            let modifiers = if profile == Profile::Classic {
+                KeyModifiers::CONTROL
+            } else {
+                KeyModifiers::NONE
+            };
+            key(&mut editor, &mut screen, KeyCode::Char(':'), modifiers);
+            send(&mut editor, &mut screen, Event::Text("shortcuts".into()));
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert!(editor.help.is_none() && editor.palette.is_some());
+            assert!(screen.overlay.as_ref().unwrap().iter().any(|row|
+                row.contains("Unknown or not yet implemented command")));
+            key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            key(&mut editor, &mut screen, KeyCode::F(1), KeyModifiers::NONE);
+            assert!(editor.help.is_some() && editor.palette.is_none());
+            send(&mut editor, &mut screen, Event::Text("shortcuts".into()));
+            assert!(!screen.overlay.as_ref().unwrap().iter().any(|row|
+                row.contains("Show all shortcuts")));
+            key(&mut editor, &mut screen, KeyCode::F(1), KeyModifiers::NONE);
+            assert!(editor.help.is_none());
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn headless_key_diagnostic_accepts_host_description_without_inserting_paste() {
+        let mut editor = empty_editor();
+        let mut screen = Screen::default();
+        editor.key_events = Some(VecDeque::new());
+        editor.screen(&mut screen).unwrap();
+        editor
+            .event(
+                Event::Key(KeyEvent::new(KeyCode::Other, KeyModifiers::NONE)),
+                &screen,
+                Some("Press: Insert KeyModifiers(0x0)"),
+            )
+            .unwrap();
+        send(&mut editor, &mut screen, Event::Paste("secret".into()));
+        let rows = screen.overlay.as_ref().unwrap();
+        assert!(
+            rows.iter()
+                .any(|line| line == "Press: Insert KeyModifiers(0x0)")
+        );
+        assert!(
+            rows.iter()
+                .any(|line| line == "Paste: 6 bytes (not inserted)")
+        );
+        assert!(!rows.iter().any(|line| line.contains("secret")));
+        assert!(screen.tabs.is_empty());
+        key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(screen.overlay.is_none());
+        assert!(!editor.diagnostic_active());
+        editor.shutdown();
+    }
+
+    #[test]
+    fn native_close_requests_keep_dirty_documents_until_confirmation() {
+        let mut editor = empty_editor();
+        let mut screen = Screen::default();
+        editor.dispatch(Action::New).unwrap();
+        editor.screen(&mut screen).unwrap();
+        send(&mut editor, &mut screen, Event::Paste("unsaved".into()));
+        editor.request_quit();
+        assert!(editor.running());
+        assert!(matches!(editor.prompt(), Some(Prompt::Quit)));
+        editor.request_quit();
+        assert!(matches!(editor.prompt(), Some(Prompt::Quit)));
+        key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(editor.running());
+        assert!(editor.prompt().is_none());
+        assert!(editor.buffer().dirty());
+        editor.request_quit();
+        key(
+            &mut editor,
+            &mut screen,
+            KeyCode::Char('d'),
+            KeyModifiers::NONE,
+        );
+        assert!(!editor.running());
+        editor.shutdown();
+    }
+
+    #[derive(Clone, Default)]
+    struct FakeClipboard(std::rc::Rc<std::cell::RefCell<String>>);
+    impl crate::app::SystemClipboard for FakeClipboard {
+        fn get_text(&mut self) -> Result<String, String> {
+            Ok(self.0.borrow().clone())
+        }
+        fn set_text(&mut self, text: &str) -> Result<(), String> {
+            self.0.replace(text.to_owned());
+            Ok(())
+        }
+    }
+
+    fn document_text(editor: &Editor) -> String {
+        let crate::app::State::Ready(ready) = editor.buffer().state() else {
+            panic!("ready document");
+        };
+        let text = ready.document.text();
+        text.read(crate::text::ByteRange::from_bytes(0, text.byte_len()).unwrap())
+            .unwrap()
+    }
+
+    fn insert_and_select(editor: &mut Editor, value: &str, screen: &mut Screen) {
+        editor.dispatch(Action::New).unwrap();
+        editor
+            .dispatch(Action::Command(Command::InsertText {
+                text: value.into(),
+                group: None,
+            }))
+            .unwrap();
+        editor
+            .dispatch(Action::Command(Command::SelectAll))
+            .unwrap();
+        editor.screen(screen).unwrap();
+    }
+
+    #[test]
+    fn help_cannot_execute_commands_or_open_another_overlay() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            let mut screen = Screen::default();
+            insert_and_select(&mut editor, "unsaved text", &mut screen);
+            let crate::app::State::Ready(ready) = editor.buffer().state() else { panic!("ready document"); };
+            let before = ready.view.cursors.selections().clone();
+            let version = ready.document.version();
+            let mode = editor.input.mode;
+            key(&mut editor, &mut screen, KeyCode::F(1), KeyModifiers::NONE);
+            for query in [":", ":q!", ":qa!", "d", "u", "Space h", "F4", "Ctrl+s"] {
+                key(&mut editor, &mut screen, KeyCode::Delete, KeyModifiers::NONE);
+                send(&mut editor, &mut screen, Event::Text(query.into()));
+                for code in [KeyCode::Tab, KeyCode::Enter, KeyCode::Enter] {
+                    key(&mut editor, &mut screen, code, KeyModifiers::NONE);
+                }
+                assert!(editor.help.is_some());
+                assert!(editor.palette.is_none() && editor.history_picker.is_none());
+            }
+            for (code, mods) in [
+                (KeyCode::Char(':'), KeyModifiers::CONTROL),
+                (KeyCode::Char('v'), KeyModifiers::CONTROL),
+                (KeyCode::Char('s'), KeyModifiers::CONTROL),
+                (KeyCode::Char('q'), KeyModifiers::CONTROL),
+                (KeyCode::F(4), KeyModifiers::NONE),
+            ] {
+                key(&mut editor, &mut screen, code, mods);
+                assert!(editor.help.is_some());
+                assert_eq!(editor.input.profile, profile);
+                assert_eq!(editor.input.mode, mode);
+            }
+            key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            assert!(screen.overlay.is_none());
+            assert_eq!(editor.buffers.len(), 1);
+            assert!(editor.running());
+            assert_eq!(document_text(&editor), "unsaved text");
+            let crate::app::State::Ready(ready) = editor.buffer().state() else { panic!("ready document"); };
+            assert_eq!(ready.document.version(), version);
+            assert_eq!(ready.view.cursors.selections(), &before);
+            assert!(editor.buffer().dirty());
+        }
+    }
+
+    #[test]
+    fn open_line_keys_and_enter_work_in_all_profiles() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            let mut screen = Screen::default();
+            insert_and_select(&mut editor, "  alpha", &mut screen);
+            editor.dispatch(Action::Command(Command::BeforeSelection)).unwrap();
+            let classic = profile == Profile::Classic;
+            let (below, mods) = if classic {
+                (KeyCode::Enter, KeyModifiers::CONTROL)
+            } else {
+                (KeyCode::Char('o'), KeyModifiers::NONE)
+            };
+            key(&mut editor, &mut screen, below, mods);
+            assert_eq!(document_text(&editor), "  alpha\n  ");
+            assert!(classic || editor.input.mode == Mode::Insert);
+            key(&mut editor, &mut screen, KeyCode::Char('x'), KeyModifiers::NONE);
+            if !classic {
+                key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            }
+            let (above, mods) = if classic {
+                (KeyCode::Enter, KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+            } else {
+                (KeyCode::Char('O'), KeyModifiers::SHIFT)
+            };
+            key(&mut editor, &mut screen, above, mods);
+            assert_eq!(document_text(&editor), "  alpha\n  \n  x");
+            assert!(classic || editor.input.mode == Mode::Insert);
+            key(&mut editor, &mut screen, KeyCode::Char('y'), KeyModifiers::NONE);
+            assert_eq!(document_text(&editor), "  alpha\n  y\n  x");
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert_eq!(document_text(&editor), "  alpha\n  y\n  \n  x");
+        }
+    }
+
+    #[test]
+    fn both_clipboards_and_system_paste_use_shared_profile_bindings() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let fake = FakeClipboard::default();
+            let mut editor = empty_editor();
+            editor.set_system_clipboard(Box::new(fake.clone()));
+            editor.input.set_profile(profile);
+            let mut screen = Screen::default();
+            insert_and_select(&mut editor, "ąβ", &mut screen);
+            let (code, mods) = if profile == Profile::Classic {
+                (KeyCode::Char('c'), KeyModifiers::CONTROL)
+            } else {
+                (KeyCode::Char('y'), KeyModifiers::NONE)
+            };
+            key(&mut editor, &mut screen, code, mods);
+            assert_eq!(fake.0.borrow().as_str(), "ąβ");
+            assert_eq!(editor.clipboard.internal.as_deref(), Some("ąβ"));
+            fake.0.replace("外".into()); // an external application copied new text
+            if profile == Profile::Classic {
+                key(
+                    &mut editor,
+                    &mut screen,
+                    KeyCode::Char('v'),
+                    KeyModifiers::CONTROL,
+                );
+                assert_eq!(document_text(&editor), "外");
+            } else {
+                key(
+                    &mut editor,
+                    &mut screen,
+                    KeyCode::Char(' '),
+                    KeyModifiers::NONE,
+                );
+                key(
+                    &mut editor,
+                    &mut screen,
+                    KeyCode::Char('p'),
+                    KeyModifiers::NONE,
+                );
+                assert_eq!(document_text(&editor), "ąβ外");
+            }
+            assert_eq!(editor.clipboard.internal.as_deref(), Some("ąβ"));
+            editor
+                .dispatch(Action::Command(Command::Undo { count: 1 }))
+                .unwrap();
+            assert_eq!(document_text(&editor), "ąβ");
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn cut_and_internal_paste_work_without_a_native_clipboard() {
+        let mut editor = empty_editor();
+        let mut screen = Screen::default();
+        insert_and_select(&mut editor, "selected", &mut screen);
+        key(
+            &mut editor,
+            &mut screen,
+            KeyCode::Char('x'),
+            KeyModifiers::CONTROL,
+        );
+        assert_eq!(document_text(&editor), "");
+        assert_eq!(editor.clipboard.internal.as_deref(), Some("selected"));
+        editor
+            .dispatch(Action::Clipboard(ClipboardOp::InternalReplace))
+            .unwrap();
+        assert_eq!(document_text(&editor), "selected");
+        assert!(
+            editor
+                .dispatch(Action::Clipboard(ClipboardOp::SystemReplace))
+                .is_err()
+        );
+        assert_eq!(document_text(&editor), "selected");
+        editor
+            .dispatch(Action::Command(Command::Undo { count: 1 }))
+            .unwrap();
+        assert_eq!(document_text(&editor), "");
+        editor
+            .dispatch(Action::Command(Command::Undo { count: 1 }))
+            .unwrap();
+        assert_eq!(document_text(&editor), "selected");
+        assert_eq!(editor.clipboard.internal.as_deref(), Some("selected"));
+        editor.shutdown();
+    }
+
+    #[test]
+    fn relative_paste_keeps_graphemes_and_is_one_undo_step() {
+        let mut editor = empty_editor();
+        let mut screen = Screen::default();
+        insert_and_select(&mut editor, "a\u{301}b", &mut screen);
+        editor
+            .dispatch(Action::Command(Command::BeforeSelection))
+            .unwrap();
+        editor.clipboard.internal = Some("X".into());
+        editor
+            .dispatch(Action::Clipboard(ClipboardOp::InternalAfter))
+            .unwrap();
+        assert_eq!(document_text(&editor), "a\u{301}Xb");
+        editor
+            .dispatch(Action::Command(Command::Undo { count: 1 }))
+            .unwrap();
+        assert_eq!(document_text(&editor), "a\u{301}b");
+        editor
+            .dispatch(Action::Clipboard(ClipboardOp::InternalBefore))
+            .unwrap();
+        assert_eq!(document_text(&editor), "Xa\u{301}b");
+        editor.shutdown();
+    }
+
+    #[test]
+    fn opening_history_imports_external_content_once_without_paste_or_internal_change() {
+        let fake = FakeClipboard::default();
+        let mut editor = empty_editor();
+        editor.set_system_clipboard(Box::new(fake.clone()));
+        let mut screen = Screen::default();
+        insert_and_select(&mut editor, "internal", &mut screen);
+        editor.dispatch(Action::Clipboard(ClipboardOp::Copy)).unwrap();
+        fake.0.replace("from browser".into());
+        assert_eq!(editor.clipboard.history.texts(), ["internal"]);
+        editor.dispatch(Action::Clipboard(ClipboardOp::History)).unwrap();
+        editor.screen(&mut screen).unwrap();
+        assert!(screen.overlay.as_ref().unwrap().iter().any(|r| r.contains("from browser")));
+        assert_eq!(editor.clipboard.history.texts(), ["from browser", "internal"]);
+        assert_eq!(document_text(&editor), "internal");
+        assert_eq!(editor.clipboard.internal.as_deref(), Some("internal"));
+        assert_eq!(fake.0.borrow().as_str(), "from browser");
+        key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+        editor.dispatch(Action::Clipboard(ClipboardOp::History)).unwrap();
+        editor.screen(&mut screen).unwrap();
+        assert_eq!(editor.clipboard.history.texts(), ["from browser", "internal"]);
+        // Clearing/removing an entry does not immediately re-import it.
+        key(&mut editor, &mut screen, KeyCode::Char('k'), KeyModifiers::CONTROL);
+        assert!(editor.clipboard.history.texts().is_empty());
+        key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+        editor.dispatch(Action::Clipboard(ClipboardOp::History)).unwrap();
+        assert!(editor.clipboard.history.texts().is_empty());
+        fake.0.replace("next external".into());
+        editor.dispatch(Action::Clipboard(ClipboardOp::History)).unwrap();
+        assert_eq!(editor.clipboard.history.texts(), ["next external"]);
+        assert_eq!(document_text(&editor), "internal");
+        editor.shutdown();
+    }
+
+    #[test]
+    fn auto_wrap_resolves_each_buffer_and_manual_override_is_reversible() {
+        use crate::interaction::settings::WrapMode;
+        let mut editor = empty_editor();
+        let root = std::env::temp_dir().join(format!("edutor-auto-{}-{:?}",
+            std::process::id(), std::thread::current().id()));
+        editor.apply_config(Ok(Snapshot { wrap: WrapPolicy::Auto, wrap_width: 79, ..Snapshot::default() }));
+        editor.open(Some(root.join("script.py"))).unwrap();
+        editor.open(Some(root.join("guide.md"))).unwrap();
+        editor.open(Some(root.join("data.csv"))).unwrap();
+        let resolved = |editor: &Editor| {
+            editor.buffers.iter().map(|buffer| {
+                let crate::app::State::Ready(ready) = buffer.state() else { panic!("expected ready new buffer"); };
+                (ready.view.wrap, ready.view.wrap_width)
+            }).collect::<Vec<_>>()
+        };
+        let automatic = [(WrapMode::Off, 0), (WrapMode::Word, 120), (WrapMode::Off, 0)];
+        assert_eq!(resolved(&editor), automatic);
+        let mut screen = Screen::default();
+        editor.dispatch(Action::Palette).unwrap();
+        send(&mut editor, &mut screen, Event::Text("set wrap char".into()));
+        key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(resolved(&editor), [(WrapMode::Char, 79); 3]);
+        editor.dispatch(Action::Palette).unwrap();
+        send(&mut editor, &mut screen, Event::Text("set wrap auto".into()));
+        key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(resolved(&editor), automatic);
+        // The same reclassification used after a successful Save As.
+        editor.buffers[0].path = Some(root.join("script.txt"));
+        editor.buffers[0].refresh_wrap();
+        assert_eq!(resolved(&editor)[0], (WrapMode::Word, 120));
+        editor.shutdown();
+    }
+
+    #[test]
+    fn wrap_setting_uses_shared_screen_in_every_profile_and_new_buffer() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.apply_config(Ok(Snapshot { profile, ..Snapshot::default() }));
+            let mut screen = Screen::default();
+            let source = "alpha beta gamma\nend";
+            insert_and_select(&mut editor, source, &mut screen);
+            editor.dispatch(Action::Command(Command::Move {
+                motion: crate::commands::Motion::GoToLine(0),
+                behavior: crate::commands::SelectionBehavior::Move,
+                count: 1,
+            })).unwrap();
+            send(&mut editor, &mut screen, Event::Resize(11, 8));
+            assert_eq!(screen.rows.len(), 2);
+            editor.dispatch(Action::Palette).unwrap();
+            send(&mut editor, &mut screen, Event::Text("set wrap word".into()));
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert_eq!(editor.wrap, WrapPolicy::Word);
+            assert_eq!(screen.rows.len(), 4);
+            assert_eq!(screen.rows.iter().map(|r| r.number).collect::<Vec<_>>(),
+                [Some(1), None, None, Some(1)]);
+            assert_eq!(document_text(&editor), source);
+            insert_and_select(&mut editor, source, &mut screen);
+            assert_eq!(screen.rows.len(), 4);
+            editor.dispatch(Action::Palette).unwrap();
+            send(&mut editor, &mut screen, Event::Text("set wrap off".into()));
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert_eq!(editor.wrap, WrapPolicy::Off);
+            assert_eq!(screen.rows.len(), 2);
+            assert_eq!(document_text(&editor), source);
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn configuration_and_set_share_number_policy_across_buffers_and_profiles() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.apply_config(Ok(Snapshot { profile, ..Snapshot::default() }));
+            let mut screen = Screen::default();
+            insert_and_select(&mut editor, "a\nb\nc\nd", &mut screen);
+            let goto = Action::Command(Command::Move {
+                motion: crate::commands::Motion::GoToLine(2),
+                behavior: crate::commands::SelectionBehavior::Move,
+                count: 1,
+            });
+            editor.dispatch(goto).unwrap();
+            editor.screen(&mut screen).unwrap();
+            assert_eq!(screen.rows.iter().map(|r| r.number).collect::<Vec<_>>(),
+                [Some(2), Some(1), Some(3), Some(1)]);
+            editor.dispatch(Action::Palette).unwrap();
+            send(&mut editor, &mut screen, Event::Text("set numbers off".into()));
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert_eq!(editor.numbers, Numbers::Off);
+            assert_eq!(screen.gutter, 0);
+            assert!(screen.rows.iter().all(|r| r.number.is_none()));
+            assert_eq!(document_text(&editor), "a\nb\nc\nd");
+            assert!(screen.rows[2].cursor_x.is_some());
+            editor.dispatch(Action::New).unwrap();
+            editor.screen(&mut screen).unwrap();
+            assert_eq!(screen.gutter, 0);
+            assert_eq!(screen.rows[0].number, None);
+            editor.apply_config(Err("invalid config".into()));
+            assert_eq!(editor.numbers, Numbers::Off);
+            assert_eq!(editor.settings().profile, profile);
+            editor.apply_config(Ok(Snapshot { profile, numbers: Numbers::Absolute, ..Snapshot::default() }));
+            editor.switch(0);
+            editor.screen(&mut screen).unwrap();
+            assert_eq!(screen.rows.iter().map(|r| r.number).collect::<Vec<_>>(),
+                [Some(1), Some(2), Some(3), Some(4)]);
+            assert_eq!(document_text(&editor), "a\nb\nc\nd");
+            assert!(editor.config_error.is_empty());
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn deleted_ranges_and_external_reads_share_history_without_touching_system_or_undo() {
+        let fake = FakeClipboard::default();
+        let mut editor = empty_editor();
+        editor.set_system_clipboard(Box::new(fake.clone()));
+        let mut screen = Screen::default();
+        insert_and_select(&mut editor, "A", &mut screen);
+        editor.dispatch(Action::Clipboard(ClipboardOp::Copy)).unwrap();
+        fake.0.replace("B".into());
+        insert_and_select(&mut editor, "C", &mut screen);
+        editor.dispatch(Action::Command(Command::Delete {
+            direction: Direction::Forward, count: 1, group: None,
+        })).unwrap();
+        assert_eq!(document_text(&editor), "");
+        assert_eq!(editor.clipboard.internal.as_deref(), Some("C"));
+        assert_eq!(fake.0.borrow().as_str(), "B");
+        assert_eq!(editor.clipboard.history.texts(), vec!["C", "A"]);
+        editor.dispatch(Action::Command(Command::Undo { count: 1 })).unwrap();
+        assert_eq!(document_text(&editor), "C");
+        assert_eq!(editor.clipboard.history.texts(), vec!["C", "A"]);
+        editor.dispatch(Action::Clipboard(ClipboardOp::SystemReplace)).unwrap();
+        assert_eq!(document_text(&editor), "B");
+        assert_eq!(editor.clipboard.internal.as_deref(), Some("C"));
+        assert_eq!(editor.clipboard.history.texts(), vec!["B", "C", "A"]);
+        editor.shutdown();
+    }
+
+    #[test]
+    fn consecutive_single_caret_deletions_join_history_in_source_order_only() {
+        for (direction, go_to, expected, last) in [
+            (Direction::Backward, Command::AfterSelection, "aβ🙂", "a"),
+            (Direction::Forward, Command::BeforeSelection, "aβ🙂", "🙂"),
+        ] {
+            let fake = FakeClipboard::default();
+            fake.0.replace("external".into());
+            let mut editor = empty_editor();
+            editor.set_system_clipboard(Box::new(fake.clone()));
+            let mut screen = Screen::default();
+            insert_and_select(&mut editor, "aβ🙂", &mut screen);
+            editor.dispatch(Action::Command(go_to)).unwrap();
+            for _ in 0..3 {
+                editor.dispatch(Action::Command(Command::Delete {
+                    direction, count: 1, group: None,
+                })).unwrap();
+            }
+            assert_eq!(document_text(&editor), "");
+            assert_eq!(editor.clipboard.history.texts(), vec![expected]);
+            assert_eq!(editor.clipboard.internal.as_deref(), Some(last));
+            assert_eq!(fake.0.borrow().as_str(), "external");
+            // Undo is not coalesced with clipboard history, nor does it
+            // allow a later delete to extend the former run.
+            editor.dispatch(Action::Command(Command::Undo { count: 1 })).unwrap();
+            editor.dispatch(Action::Command(Command::Delete {
+                direction, count: 1, group: None,
+            })).unwrap();
+            assert_eq!(editor.clipboard.history.texts(), vec![last, expected]);
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn navigation_and_explicit_selection_break_the_deletion_run() {
+        let mut editor = empty_editor();
+        let mut screen = Screen::default();
+        insert_and_select(&mut editor, "abcd", &mut screen);
+        editor.dispatch(Action::Command(Command::BeforeSelection)).unwrap();
+        let delete = || Action::Command(Command::Delete {
+            direction: Direction::Forward, count: 1, group: None,
+        });
+        editor.dispatch(delete()).unwrap();
+        editor.dispatch(Action::Command(Command::CancelSelection)).unwrap();
+        editor.dispatch(delete()).unwrap();
+        assert_eq!(editor.clipboard.history.texts(), vec!["b", "a"]);
+        editor.dispatch(Action::Command(Command::SelectAll)).unwrap();
+        editor.dispatch(delete()).unwrap();
+        assert_eq!(editor.clipboard.history.texts(), vec!["cd", "b", "a"]);
+        editor.shutdown();
+    }
+
+    #[test]
+    fn history_picker_uses_same_keyboard_and_retrieves_exact_text_in_all_profiles() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            let mut screen = Screen::default();
+            insert_and_select(&mut editor, "old\n界", &mut screen);
+            editor.dispatch(Action::Clipboard(ClipboardOp::Copy)).unwrap();
+            insert_and_select(&mut editor, "new", &mut screen);
+            editor.dispatch(Action::Clipboard(ClipboardOp::Copy)).unwrap();
+            editor.dispatch(Action::Clipboard(ClipboardOp::Cut)).unwrap();
+            assert_eq!(document_text(&editor), "");
+            if profile == Profile::Classic {
+                editor.dispatch(Action::Palette).unwrap();
+                for c in "history".chars() {
+                    key(&mut editor, &mut screen, KeyCode::Char(c), KeyModifiers::NONE);
+                }
+                key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            } else {
+                key(&mut editor, &mut screen, KeyCode::Char(' '), KeyModifiers::NONE);
+                key(&mut editor, &mut screen, KeyCode::Char('h'), KeyModifiers::NONE);
+            }
+            assert!(editor.history_picker.is_some());
+            for c in "old".chars() {
+                key(&mut editor, &mut screen, KeyCode::Char(c), KeyModifiers::NONE);
+            }
+            key(&mut editor, &mut screen, KeyCode::Char('p'), KeyModifiers::CONTROL);
+            key(&mut editor, &mut screen, KeyCode::Char('k'), KeyModifiers::CONTROL);
+            assert_eq!(editor.clipboard.history.texts(), vec!["old\n界"]);
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert!(editor.history_picker.is_none());
+            assert_eq!(document_text(&editor), "old\n界");
+            editor.dispatch(Action::Command(Command::Undo { count: 1 })).unwrap();
+            assert_eq!(document_text(&editor), "");
+            assert_eq!(editor.clipboard.history.texts(), vec!["old\n界"]);
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn history_captures_counted_delete_and_replacement_but_not_unchanged_or_rejected_edits() {
+        let mut editor = empty_editor();
+        let mut screen = Screen::default();
+        insert_and_select(&mut editor, "aβ🙂z", &mut screen);
+        editor.dispatch(Action::Command(Command::BeforeSelection)).unwrap();
+        editor.dispatch(Action::Command(Command::Delete {
+            direction: Direction::Forward, count: 3, group: None,
+        })).unwrap();
+        assert_eq!(document_text(&editor), "z");
+        assert_eq!(editor.clipboard.internal.as_deref(), Some("aβ🙂"));
+        editor.dispatch(Action::Command(Command::SelectAll)).unwrap();
+        editor.dispatch(Action::Command(Command::InsertText { text: "z".into(), group: None })).unwrap();
+        assert_eq!(editor.clipboard.history.texts(), vec!["aβ🙂"]);
+        editor.dispatch(Action::Command(Command::SelectAll)).unwrap();
+        editor.dispatch(Action::Command(Command::InsertText { text: "x".into(), group: None })).unwrap();
+        assert_eq!(editor.clipboard.history.texts(), vec!["z", "aβ🙂"]);
+        let crate::app::State::Ready(ready) = editor.buffer_mut().state.as_mut().unwrap() else { panic!("ready") };
+        ready.document.set_read_only(true);
+        assert!(editor.dispatch(Action::Command(Command::Delete {
+            direction: Direction::Backward, count: 1, group: None,
+        })).is_err());
+        assert_eq!(editor.clipboard.history.texts(), vec!["z", "aβ🙂"]);
+        editor.shutdown();
+    }
+
+    #[test]
+    fn native_committed_text_is_not_mistaken_for_external_clipboard_content() {
+        let mut editor = empty_editor();
+        let mut screen = Screen::default();
+        insert_and_select(&mut editor, "old", &mut screen);
+        send(&mut editor, &mut screen, Event::Text("界🙂".into()));
+        assert_eq!(document_text(&editor), "界🙂");
+        assert_eq!(editor.clipboard.history.texts(), vec!["old"]);
+        send(&mut editor, &mut screen, Event::Text("abc".into()));
+        assert_eq!(document_text(&editor), "界🙂abc");
+        assert_eq!(editor.clipboard.history.texts(), vec!["old"]);
+        editor.shutdown();
+    }
+
+    #[test]
+    fn system_paste_into_palette_is_text_not_an_editor_command() {
+        let fake = FakeClipboard::default();
+        fake.0.replace("new".into());
+        let mut editor = empty_editor();
+        editor.set_system_clipboard(Box::new(fake));
+        let mut screen = Screen::default();
+        editor.dispatch(Action::Palette).unwrap();
+        editor.screen(&mut screen).unwrap();
+        key(
+            &mut editor,
+            &mut screen,
+            KeyCode::Char('v'),
+            KeyModifiers::CONTROL,
+        );
+        assert!(screen.tabs.is_empty());
+        key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(screen.tabs.len(), 1);
+        editor.shutdown();
+    }
+}

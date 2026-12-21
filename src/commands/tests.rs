@@ -916,3 +916,60 @@ fn repeated_till_advances_past_previous_target_in_both_directions() {
         );
     }
 }
+
+fn newline(placement: LinePlacement, newline: &str, language: IndentLanguage) -> Command {
+    Command::NewLine { placement, newline: newline.into(), language }
+}
+
+#[test]
+fn open_lines_preserve_crlf_indentation_and_undo() {
+    let source = "  alpha\r\n  beta";
+    let (mut doc, mut cursors) = setup(source, vec![caret(3)], 0);
+    run(&mut doc, &mut cursors, newline(LinePlacement::Below, "\r\n", IndentLanguage::Plain));
+    assert_eq!(contents(&doc), "  alpha\r\n  \r\n  beta");
+    assert_eq!(cursors.selections().primary(), caret(11));
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    assert_eq!(contents(&doc), source);
+    assert_eq!(cursors.selections().primary(), caret(3));
+    run(&mut doc, &mut cursors, newline(LinePlacement::Above, "\r\n", IndentLanguage::Plain));
+    assert_eq!(contents(&doc), "  \r\n  alpha\r\n  beta");
+    assert_eq!(cursors.selections().primary(), caret(2));
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    assert_eq!(contents(&doc), source);
+    assert_eq!(cursors.selections().primary(), caret(3));
+}
+
+#[test]
+fn newline_language_fallback_and_selection_replacement() {
+    for (source, language, expected) in [
+        ("if ready: # note", IndentLanguage::Python, "\n    "),
+        ("print(':')", IndentLanguage::Python, "\n"),
+        ("    value = 'a#b'", IndentLanguage::Python, "\n    "),
+        ("[settings]", IndentLanguage::Toml, "\n"),
+        ("values = [", IndentLanguage::Toml, "\n    "),
+        ("\ttext", IndentLanguage::Plain, "\n\t"),
+        ("if x:\n  if y:", IndentLanguage::Python, "\n    "),
+    ] {
+        let (mut doc, mut cursors) = setup(source, vec![caret(source.len() as u64)], 0);
+        run(&mut doc, &mut cursors, newline(LinePlacement::AtSelection, "\n", language));
+        assert_eq!(contents(&doc), format!("{source}{expected}"));
+        assert_eq!(cursors.selections().primary(), caret((source.len() + expected.len()) as u64));
+    }
+    let (mut doc, mut cursors) = setup("  alpha", vec![sel(2, 7)], 0);
+    run(&mut doc, &mut cursors, newline(LinePlacement::AtSelection, "\n", IndentLanguage::Plain));
+    assert_eq!(contents(&doc), "  \n  ");
+    assert_eq!(cursors.selections().primary(), caret(5));
+}
+
+#[test]
+fn open_lines_deduplicate_same_row_and_restore_original_carets() {
+    let (mut doc, mut cursors) = setup("a b\n  c", vec![caret(0), caret(2), caret(6)], 1);
+    let initial = cursors.selections().clone();
+    run(&mut doc, &mut cursors, newline(LinePlacement::Above, "\n", IndentLanguage::Plain));
+    assert_eq!(contents(&doc), "\na b\n  \n  c");
+    assert_eq!(cursors.selections().as_slice(), &[caret(0), caret(7)]);
+    assert_eq!(cursors.selections().primary(), caret(0));
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    assert_eq!(contents(&doc), "a b\n  c");
+    assert_eq!(cursors.selections(), &initial);
+}

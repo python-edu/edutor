@@ -1,13 +1,14 @@
 //! Coordinate verified provisional frames, early edit regions and stable
 //! document handoff. No terminal event handling or rendering.
 use super::layout::{self, Row, Size, View};
-use edutor::{
+use crate::{
     commands::{Command, CursorState, Direction, Motion, SelectionBehavior},
     document::{Document, DocumentId, HistoryLimits, Selection, SelectionSet, ViewId},
     files::{EarlyEdits, EarlyError, Frame, Motion as FileMotion, Opening, Prepared},
     text::{ByteOffset, LineIndex, SourceStamp, TextBuffer, TextError},
 };
 use std::{io, path::PathBuf, sync::Arc};
+use crate::interaction::settings::Numbers;
 
 /// Snapshots can be several gigabytes: prefer persistent user-local storage
 /// to the system temporary directory (which may be a small RAM filesystem).
@@ -81,6 +82,7 @@ pub(crate) struct OpeningView {
     viewport_error: Option<String>,
     last_percent: u64,
     inclusive_cursor: bool,
+    numbers: Numbers,
 }
 
 impl OpeningView {
@@ -100,6 +102,7 @@ impl OpeningView {
             viewport_error: None,
             last_percent: u64::MAX,
             inclusive_cursor: false,
+            numbers: Numbers::default(),
         })
     }
 
@@ -108,6 +111,15 @@ impl OpeningView {
         if let Some(region) = &mut self.active {
             region.view.inclusive_cursor = inclusive;
         }
+    }
+
+    pub fn set_numbers(&mut self, numbers: Numbers, size: Size) -> layout::Result<()> {
+        self.numbers = numbers;
+        if let Some(region) = &mut self.active {
+            region.view.numbers = numbers;
+            region.view.reveal(self.journal.text(region.anchor)?, size)?;
+        }
+        Ok(())
     }
 
     pub fn dirty(&self) -> bool {
@@ -160,13 +172,13 @@ impl OpeningView {
     /// The caller must not relabel an old frame as the newly requested one.
     pub fn rows(&self, size: Size) -> layout::Result<(Vec<Row>, usize)> {
         if (self.waiting || self.viewport_error.is_some()) && self.failure.is_none() {
-            return Ok((Vec::new(), 3.min(size.width.saturating_sub(1))));
+            return Ok((Vec::new(), if self.numbers == Numbers::Off { 0 } else { 3.min(size.width.saturating_sub(1)) }));
         }
         if let Some(region) = &self.active {
             let text = self.journal.text(region.anchor)?;
             return Ok((
                 region.view.rows(text, size, None)?,
-                size.gutter(text.line_count()),
+                region.view.gutter(size, text.line_count()),
             ));
         }
         let Some(frame) = &self.frame else {
@@ -177,11 +189,12 @@ impl OpeningView {
         let known = (!self.has_early_history())
             .then_some(frame.known_line())
             .flatten();
-        let gutter = size.gutter(known.unwrap_or(0) + frame.rows().len() as u64);
+        let gutter = if self.numbers == Numbers::Off { 0 } else { size.gutter(known.unwrap_or(0) + frame.rows().len() as u64) };
         let width = size.width.saturating_sub(gutter);
         let mut rows = Vec::new();
         for (i, row) in frame.rows().iter().take(size.rows()).enumerate() {
-            let number = known.map(|n| n + i as u64 + 1);
+            // No stable cursor in the raw preview; use known absolute source rows.
+            let number = if self.numbers == Numbers::Off { None } else { known.map(|n| n + i as u64 + 1) };
             if self.journal.captured_position(row.start())?.is_some() {
                 // Don't present original bytes as current text after a region
                 // has been edited. Clicking this row opens its frozen version.
@@ -204,6 +217,7 @@ impl OpeningView {
         let text = self.journal.text(anchor)?;
         let mut view = View {
             inclusive_cursor: self.inclusive_cursor,
+            numbers: self.numbers,
             ..View::default()
         };
         view.set_caret(text, position, false)?;
@@ -279,13 +293,16 @@ impl OpeningView {
 
     /// Return false if the command requires stable document coordinates.
     /// The owner retains it and all subsequent commands in FIFO order.
-    pub fn command(&mut self, command: &Command, size: Size) -> layout::Result<bool> {
+    pub fn command(&mut self, command: &Command, size: Size, mut clipboard: Option<&mut super::clipboard::Clipboard>) -> layout::Result<(bool, Option<String>)> {
+        if !matches!(command, Command::Delete { count: 1, .. }) {
+            if let Some(clipboard) = clipboard.as_deref_mut() { clipboard.break_delete_run(); }
+        }
         if self.failure.is_some() {
-            return Ok(false);
+            return Ok((false, None));
         }
         if let Command::Undo { .. } | Command::Redo { .. } = command {
             if self.waiting {
-                return Ok(false);
+                return Ok((false, None));
             }
             let result = if matches!(command, Command::Undo { .. }) {
                 self.journal.undo()
@@ -296,6 +313,7 @@ impl OpeningView {
                 let text = self.journal.text(outcome.anchor)?;
                 let mut view = View {
                     inclusive_cursor: self.inclusive_cursor,
+                    numbers: self.numbers,
                     ..View::default()
                 };
                 view.cursors.set_selections(outcome.selections);
@@ -305,7 +323,7 @@ impl OpeningView {
                     view,
                 });
             }
-            return Ok(true);
+            return Ok((true, None));
         }
         // Raw preview movement uses the original file worker; no full index.
         if self.active.is_none()
@@ -330,32 +348,43 @@ impl OpeningView {
             };
             if let Some(motion) = motion {
                 match self.request(motion) {
-                    Ok(()) => return Ok(true),
-                    Err(error) if error.downcast_ref::<TextError>().is_some_and(|e| matches!(e, TextError::Io(io) if io.kind() == std::io::ErrorKind::WouldBlock)) => return Ok(false),
+                    Ok(()) => return Ok((true, None)),
+                    Err(error) if error.downcast_ref::<TextError>().is_some_and(|e| matches!(e, TextError::Io(io) if io.kind() == std::io::ErrorKind::WouldBlock)) => return Ok((false, None)),
                     Err(error) => return Err(error),
                 }
             }
         }
         if self.waiting || self.viewport_error.is_some() {
-            return Ok(false);
+            return Ok((false, None));
         }
         if self.active.is_none() && self.activate(0, 0, size).is_err() {
-            return Ok(false);
+            return Ok((false, None));
         }
         let region = self.active.as_mut().expect("activated region");
+        let context = super::clipboard::DeleteContext::from_command(
+            command, region.view.cursors.selections(), self.id, Some(region.anchor),
+        );
+        if context.is_none() {
+            if let Some(clipboard) = clipboard.as_deref_mut() { clipboard.break_delete_run(); }
+        }
+        let before = if clipboard.is_some() && super::clipboard::records_deletion(command) {
+            Some(self.journal.text(region.anchor)?.clone())
+        } else { None };
         match self.journal.execute(
             region.anchor,
             ViewId(self.id.0),
             &mut region.view.cursors,
             command.clone(),
         ) {
-            Ok(_) => {
-                region
-                    .view
-                    .reveal(self.journal.text(region.anchor)?, size)?;
-                Ok(true)
+            Ok(outcome) => {
+                let message = clipboard.zip(before.as_ref()).and_then(|(clipboard, before)| {
+                    clipboard.deleted(before, &outcome.changes, context)
+                });
+                let reveal = region.view.reveal(self.journal.text(region.anchor)?, size)
+                    .err().map(|error| format!("Edit applied; cursor reveal failed: {error}"));
+                Ok((true, message.or(reveal)))
             }
-            Err(EarlyError::Invalid(_) | EarlyError::Limit) => Ok(false),
+            Err(EarlyError::Invalid(_) | EarlyError::Limit) => Ok((false, None)),
             Err(error) => Err(error.into()),
         }
     }
@@ -419,6 +448,7 @@ impl OpeningView {
         let text = document.text();
         let mut view = View {
             inclusive_cursor: self.inclusive_cursor,
+            numbers: self.numbers,
             ..View::default()
         };
         if let Some(region) = &self.active {

@@ -2,11 +2,14 @@
 name = "edutor"
 version = "0.0.21"
 edition = "2024"
+rust-version = "1.91.1"
 description = "An independent terminal text editor"
 
 [features]
-default = ["tui"]
+default = ["tui", "system-clipboard"]
+system-clipboard = ["dep:arboard"]
 tui = ["dep:crossterm"]
+gui = ["dep:winit", "dep:softbuffer", "dep:cosmic-text"]
 
 [[bin]]
 name = "edutor"
@@ -14,8 +17,13 @@ path = "src/main.rs"
 required-features = ["tui"]
 
 [dependencies]
+arboard = { version = "=3.6.1", optional = true, default-features = false, features = ["wayland-data-control"] }
+winit = { version = "=0.30.12", optional = true }
+softbuffer = { version = "=0.4.8", optional = true, default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+cosmic-text = { version = "=0.14.2", optional = true }
 crossterm = { version = "0.29", optional = true, default-features = false, features = ["events", "windows", "bracketed-paste"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+toml_edit = "0.23"
 unicode-segmentation = "1.14"
 unicode-width = { version = "0.2", default-features = false }
 

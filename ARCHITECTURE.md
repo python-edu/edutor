@@ -619,7 +619,7 @@ changes at defined boundaries: appearance/layout immediately, keymap after
 validation, service settings may trigger a controlled restart.
 
 A settings change may be session/view-local or persistent. Commands such as
-:wrap update current-view presentation; global language defaults live in TOML.
+:set wrap updates current-view presentation; global language defaults live in TOML.
 Theme/profile/hints choices persist as specified. Keep effective-setting merge
 order clear (embedded base -> user -> language -> applicable view/document
 override), respecting the setting's scope.
@@ -1452,4 +1452,382 @@ Extract existing menu state and editor coordination incrementally before
 adding a graphical renderer. Keep host-specific drawing, event conversion,
 clipboard integration and lifecycle outside shared state. Do not select a
 GUI dependency until its cross-platform input, rendering and packaging
-properties have been evaluated. The proposed launch flags are not implemented.
+properties have been evaluated. See the latest launch-selection checkpoint for
+the implemented launch flags.
+
+## Empty application state
+
+The application may have zero open buffers. Starting with no filenames leaves
+the document collection empty; only an explicit New or Open action creates a
+buffer. The editor coordinates global Help and command palette independently
+of buffer-owned save/quit/recovery prompts. Frontends can present an empty
+document area while retaining the shared global commands and profile selection.
+Document-specific operations must not implicitly create a buffer. The existing
+close-last-file exit behavior is preserved for terminal callers such as Git
+and IPython. No start-screen content is introduced by this checkpoint.
+
+## Shared cell-grid presentation
+
+The library module `presentation` owns the cell-grid model, viewport layout,
+Unicode-aware text fitting, menu spans and RGB theme. Screen data and popup
+geometry are shared between the renderer and mouse hit testing. The existing
+terminal adapter converts the shared RGB values to Crossterm colors and performs
+terminal I/O. Menu highlighting rules (including independent picker focus and
+marking) are common, not encoded as terminal escape sequences.
+
+The first graphical renderer can consume these same screen cells with its
+font metrics and pixel-to-cell mapping. Neither a GUI toolkit nor a second
+editing engine has been introduced.
+
+## Shared application boundary
+
+The library module `app` now owns the editor coordinator, buffer lifecycle,
+file opening, save/reload workers, keymap lifecycle, Help, command palette,
+path picker and status. Both hosts use the same normalized events from
+`interaction::events`, including keyboard, mouse, paste, resize and focus.
+
+The frontend creates `app::Editor`, calls `tick` for background work, obtains
+the common `Screen`, and dispatches events with the displayed frame for hit
+testing. The host chooses how to wait and draw; the application exposes
+`poll_interval` for background polling. Raw key descriptions are optional
+diagnostic information and never participate in shortcut matching.
+The TUI adapter in `src/ui` only converts Crossterm events, paints the
+frame and owns terminal resources and the event loop.
+
+The common application library builds without the optional TUI dependency.
+This checkpoint does not introduce a GUI window, automatic frontend
+selection, or new shortcut bindings.
+
+
+## Frontend launch selection
+
+The executable parses native OS arguments before it initializes a frontend.
+The `launch` module separates argument validation and frontend selection
+from TUI/GUI host startup. `--tui` and `--gui` explicitly override automatic
+selection; they conflict with one another. The `--` separator preserves
+literal filenames beginning with a hyphen, including the frontend flags.
+Help and version bypass context detection and all host initialization.
+
+Any attached standard terminal stream, or a nonempty SSH session indicator,
+selects TUI by default. This is a conservative indication of terminal intent,
+not proof that both input and output are usable. The TUI host still checks
+stdin and stdout before changing terminal state. With no terminal or SSH
+indication, select GUI. A desktop session or DISPLAY does not override
+terminal intent. Future application-menu, file-manager and desktop entry
+launchers should explicitly use `--gui` when their context might be ambiguous.
+
+No fallback between frontends: if the chosen host cannot start, explain why
+and return failure. At the launch-selection checkpoint only the terminal renderer existed; GUI
+selection returned a clear error. See the experimental desktop checkpoint
+for the optional graphical adapter.
+
+
+## Experimental desktop host and common cell painter
+
+A native window toolkit is needed for events, not a second editor widget
+set. Higher-level frameworks such as egui/eframe provide their own layout
+and interaction model, and minifb offers a simpler but more limited native
+key/window abstraction. Choose winit 0.30.12 (logical Unicode key, location,
+modifier, press/repeat/release, mouse, resize and IME events), softbuffer
+0.4.8 (desktop X11/Wayland/Win32/AppKit software buffers without requiring
+a GPU), and cosmic-text 0.14.2 (system font lookup, shaping and rasterization).
+These are candidate pinned versions for the first native GUI; runtime and
+packaging compatibility must still be verified. No editing or text-widget
+implementation from cosmic-text is used.
+
+```text
+app::Editor -> Screen -> presentation::paint::draw(Canvas)
+                              |                       |
+                     Crossterm canvas          CPU pixel canvas
+                     terminal operations       font rasterization
+```
+
+The painter executes the same positioned text, background, style and cursor
+operations in both hosts. Status alignment, overlay borders, input viewports,
+selection, picker marking/focus, row gutters and tab styling no longer have
+terminal-specific drawing rules. The two host canvases only translate those
+primitives. The graphical canvas keeps a bounded glyph cache and converts
+native pixel coordinates to the same grid cells used for mouse hit testing.
+Font metrics derive from a system monospace font; actual terminal font metrics
+and native DPI differ. The initial GUI font size is 15 logical pixels, with
+20-pixel line height, and follows window scale changes.
+
+The native window host calls the same application event dispatcher and
+background tick with the same poll interval. Its close request invokes
+the common guarded quit flow, not unconditional window destruction. Committed
+IME strings use the existing paste event in text-entry contexts; IME preedit
+display, native clipboard integration, advanced text shaping across cell
+boundaries, window/desktop packaging, font settings and performance tuning
+remain pending. There is no separate GUI keymap or document implementation.
+
+References checked during selection:
+- https://docs.rs/winit/0.30.12/winit/
+- https://docs.rs/softbuffer/0.4.8/softbuffer/
+- https://docs.rs/cosmic-text/0.14.2/cosmic_text/
+
+
+## Explicit clipboard checkpoint
+
+The common application owns one internal text value across documents and
+profiles. ClipboardOp supplies stable command IDs and descriptions to the
+registry and palette; hosts do not implement shortcuts. One optional
+SystemClipboard interface is injected by both hosts, with lazy native
+arboard 3.6.1 text access. Desktop selection ownership is retained while
+the adapter lives. The native service is never queried in the background,
+and a failed system read never substitutes stale internal content.
+
+Explicit copy extracts real normalized selection bytes. Multiple selected
+ranges are joined with LF in document order, omitting empty carets; this
+first version uses plain text, not structured or linewise payloads.
+A cut commits one selection-replacement transaction before publishing the
+payload. Internal copy/cut remain usable after native publication failure.
+System paste uses the independent OS value; the internal copy is unchanged.
+Relative characterwise paste builds insertions at selection boundaries,
+or the next occupied grapheme boundary for After with a bare caret,
+and preserves original selections for Undo in one transaction. Replacing
+a selection reuses the ordinary InsertText transaction. The 64 MiB materialized
+text limit also bounds replicated insertions; oversized operations are
+rejected rather than truncated. Clipboard access requires a prepared
+document; temporary text fields receive literal pasted text, not shortcuts.
+
+This is not yet the complete clipboard specification: deletion/change
+capture, undo-independent history, multi-range distribution, linewise
+paste, pinned entries, async native I/O and settings remain pending.
+Native clipboard access is synchronous on explicit operations only.
+
+
+## Clipboard history checkpoint
+
+History uses shared immutable string payloads; the internal clipboard and
+history can share a value without duplicating its storage. The bounded
+history evicts oldest unpinned entries and never truncates payloads or
+evicts pinned entries automatically. The 64 MiB budget applies to history
+payloads, independently of the current internal clipboard and transient
+edit buffers. Pins are session-local; no clipboard text is written to disk.
+
+The application retains a shallow pre-edit text snapshot for forward
+commands that may remove text, then materializes only the effective old
+ranges returned by accepted transactions. Early edits expose local change
+maps after acceptance; deferred commands preserve whether a removal should
+be captured. Undo/Redo, rejected and unchanged edits never record a removal.
+Capture failure does not invalidate an accepted edit. Clipboard paste and
+explicit cut use their own operation path, so they cannot accidentally
+overwrite the internal clipboard when replacing text.
+
+The common history picker uses shared matching, visible-window/focus
+helpers, Rows styles, geometry and normalized events. It searches a bounded
+512-character sanitized preview and source label, but pastes the original
+payload in one transaction. Empty query is newest first; filtered results
+use match rank then recency. No background OS polling or new native code.
+The next clipboard work is structured linewise and multi-range payload
+distribution and general configuration/persistence.
+
+
+### History deletion runs and compact picker
+
+A deletion run is an application-level history policy, independent of
+document Undo groups. Compare actual accepted old/new ranges, document
+identity, early-coordinate region, direction and elapsed monotonic time.
+Only consecutive single-grapheme deletions with one collapsed selection
+can extend an unpinned history entry. The latest individual deletion
+remains the internal clipboard value. Limit coalescing to 8 KiB per entry,
+leave other deletion payloads and pinned records intact, and reset the run
+on intervening operations. The shared picker limits visible results to
+12, fits previews to its default width and uses existing list/mark styles.
+GUI box-drawing strokes for widget borders are rasterized from the same
+shared cell glyphs to cell edges instead of using font glyph metrics.
+
+### Shared newlines and overlay controls
+
+Enter and open-line actions route through the same command layer, independent
+of profile or frontend. The newline planner uses bounded physical-line
+prefixes and a local indentation-style sample. Buffer metadata chooses
+the initial language fallback. Transactions can specify a per-edit UTF-8
+caret offset in sorted replacement order, allowing an above-line insertion
+to place the caret before its line separator while retaining the original
+selection for Undo. Full language configuration and syntax-aware indentation
+will build on this path.
+
+Intentional menus and file prompts use the shared presentation footer helper
+to put a blank row between results/content and the control block. Pickers
+reserve room for the entire footer when computing their visible result count.
+
+### Read-only Help boundary (2026-12-21)
+
+This replaces the earlier executable Help/replay architecture. Help projects
+the effective binding and typed palette catalogs into informational entries.
+Identity metadata is used only to order/deduplicate the initial quick
+reference; it cannot be dispatched. F1 alone opens the search state
+(query, viewport, effective keymap). The application routes all
+non-resize events to Help before clipboard import, profile switching, command
+dispatch or document mouse handling; the outcome is Stay or Close only.
+There is no actionable selection/execution state; the optional navigation
+focus and viewport belong only to the read-only overlay. Keyboard replay helpers are confined
+to binding-registry tests. Search keeps key/description columns fixed and
+sorts exact/prefix shortcut matches before description ranks using existing
+matching and family metadata. The palette and other actionable pickers keep
+their existing execution workflows. The old Classic F1 palette fallback
+was removed by request; a deliberate effective keymap override or GUI can
+be used in terminals unable to report Ctrl+:.
+
+
+### Stable Help and command-list presentation
+
+The application projects the effective binding registry and only basic
+file/buffer command references (plus Classic clipboard history) for Help.
+Command references sharing a directly bound operation ID are omitted.
+The executable palette instead projects every canonical named command and
+distinct usage from the same typed operation catalog.
+
+Both projections now use `app/search_list.rs`: generic row identities,
+shared full-list stable partition and default action ordering, per-character
+case priorities, description ranking (full, leading, word-leading,
+inside-word by position), secondary action descriptions, and actual display
+ranges. All nonmatching rows retain their default order. Effective palette
+key normalization applies to Help only; goto/go to normalization and
+longest matching typed prefix apply to both. The input itself is never
+replaced by an effective prefix or a highlighted result.
+
+The shared Browse model handles focus and viewport navigation; the shared
+row formatter keeps syntax on the left and descriptions on the right.
+The common Screen/overlay geometry fixes width and preserves row-count
+height through search edits. Both frontends reuse the same row background
+and muted yellow-green match spans. No alternate column order or selection
+marker is required.
+
+Help remains non-dispatchable. The palette owns execution: a valid exact
+name (including existing aliases) can invoke immediately, a deliberate row
+choice can invoke or enter an argument field, and a complete nonexact
+search first focuses a row. A carried-forward matching prefix is strictly
+visual; it cannot cause implicit dispatch on Enter. Exact argument-entry
+shortcuts (including w Tab and o Tab) remain intact. Argument/path/choice
+completion, validation, and file multi-selection retain their separate
+contextual semantics in the same palette controller.
+
+Empty clipboard history still uses its compact empty state. A command-name
+search never collapses the catalog, even when no prefix matches. All
+intentional overlay footers keep a blank line above their controls.
+The preceding historical revisions describing command-only filtering or
+column switching are superseded by this shared-list model.
+
+
+### EduSel reference scope and shared settings arguments
+
+The typed palette catalog is now intentionally smaller than the complete
+operation/binding registry. It excludes text editing, selection, movement and
+direct clipboard mutations, even for operations whose direct bindings are
+still pending. EduSel defines the initial scope shared by all profiles. Future
+Classic/Vim differences should be a projection of stable operation metadata,
+not separate commands or duplicated implementations. The direct Classic
+Go to line invocation retains the existing numeric argument controller without
+a public named command. File commands retain their existing operation IDs and
+aliases, independently of profile-specific physical shortcuts.
+
+The common palette argument controller interprets set as a typed setting name
+and value. interaction/settings.rs defines the available runtime choices and
+typed changes. The editor supplies a snapshot of live settings when opening
+the palette, and applies a validated Change on explicit execution only. The
+setting and value lists use the existing contextual picker, focus styles and
+completion. Hints and profile are the only implemented settings now; the
+previous hints/profile commands are removed, and configuration persistence
+and expanded setting definitions remain planned. F1 does not dispatch set.
+
+## Shared configuration and line-number policy
+
+The typed settings snapshot in interaction/settings.rs defines defaults,
+validation, TOML fields, descriptions and palette choices. app/config_file.rs
+generalizes the previous keymap loader to settings and keymaps: bounded
+reads, initial commented template and background change detection. A valid
+settings reload replaces the complete runtime snapshot; invalid input leaves
+the previous effective values intact. Session commands never write the file.
+
+The editor propagates the global number policy to ready buffers and progressive
+opening views. presentation/layout.rs owns gutter sizing and relative labels,
+so both frontends consume the same rows and hit coordinates. The policy
+survives opening handoff. Unknown physical coordinates are never invented.
+
+Opening clipboard history requests the current system value through the same
+host service as explicit paste. A length/hash fingerprint of the last observed
+or successfully published value prevents repeated import of unchanged content,
+including after clearing history. This does not poll the OS or change either
+clipboard, and history remains usable on failed native reads.
+
+The next layout change, visual wrapping, must keep logical line IDs and byte
+ranges distinct from visual rows. It must share the mapping for rendering,
+caret reveal, mouse hit testing and scrolling, preserve grapheme clusters,
+avoid repeated line labels, and bound work on huge physical lines.
+
+### Visual wrap segmentation (foundation)
+
+presentation/wrap.rs introduces lazy byte-range segmentation with off,
+word (prefer whitespace, fallback to grapheme) and char (grapheme) modes.
+It uses the same cell-width function as the existing renderer, preserves
+all whitespace and consumes an oversized grapheme atomically. Segment
+coordinates remain local to a bounded logical-line window. Adjacent rows
+share a byte boundary but only the later row owns the caret there, except
+at the actual logical line end. This is a pure layout primitive; it is not
+yet wired into the viewport or a user-visible setting.
+
+The next integration must maintain a visual anchor within a logical line
+and a bounded cache of segment checkpoints for reverse scrolling and
+distant caret reveal. The opening preview must not pretend to know visual
+coordinates outside its available data; handoff must preserve source byte
+coordinates. Resize/number-policy changes invalidate width-dependent
+breaks. Keep vertical editing commands defined on logical lines unless
+explicit visual navigation is introduced.
+
+### Visual wrap viewport
+
+The common View has a top logical line plus a relative byte anchor. A
+short-lived visual walker maps the anchor to a segment, renders screen
+rows, steps forward/backward and reveals the logical caret. The same row
+glyph ranges drive mouse hit testing; selection and edit positions remain
+document bytes. No frontend-specific wrapping or document edits occur.
+Only the first segment receives a line number. Mouse scrolling moves by
+visual rows; existing keyboard editing and page motions remain logical.
+
+The walker caches one grapheme-aligned block (nominally 16 KiB) per
+operation. For unusually long lines, fixed byte-grid checkpoints aligned
+to grapheme boundaries may introduce an additional soft break, avoiding
+a full-line scan for a distant cursor or reverse scroll. An oversized
+grapheme that exceeds the block/viewport budget uses a coordinate-preserving
+marker. An exact-width final caret is drawn on the last cell, without adding
+a spurious logical row. Width or policy changes re-locate by byte anchor.
+
+Global wrap settings are typed with the other settings, applied through
+the palette, and inherited by new documents. The raw opening preview and
+early edit region remain unwrapped until stable document handoff. No
+provisional visual coordinates are used for capturing source rows.
+
+### Persistent settings and wrap width
+
+Embedded Snapshot defaults remain independent of files; initial templates
+have only commented assignments. Set edits one assignment using a validated
+in-place template activation or a comment-preserving TOML editor. The result
+is parsed again and compared against the desired typed snapshot before a
+same-directory checked publication (no truncation or invalid-file replacement).
+The watcher acknowledges only the exact written bytes and discards stale
+outstanding reads. External edits encountered before a set are merged; other
+temporary runtime state is not persisted. Failed writes leave the requested
+runtime setting active and expose a warning. Conflict checks are optimistic,
+not a cross-process file lock.
+
+Wrap width is an independent typed setting in screen cells: zero means the
+available window, otherwise min(configured width, available content width).
+It is propagated through the same buffer policy as wrap and numbers; changing
+the width re-locates the visual anchor without editing the document.
+
+### Automatic file-type wrapping
+
+Persisted WrapPolicy is distinct from the resolved WrapMode used by
+presentation: auto never reaches the segmentation engine. A shared
+filename/extension classifier supplies indentation and file-type wrap
+defaults. Prose and Markdown resolve to word/120, code, tables, structured
+data and unknown/unnamed files to off. Manual off/word/char resolve to
+the saved manual width. Auto ignores it without modifying it.
+
+Buffer resolves the policy using its own path when opened, after stable
+handoff, on successful Save As and on settings changes. Mixed file types
+in the same session keep independent effective views. No extension checks
+or settings persistence are duplicated in GUI/TUI. Detection is deliberately
+filename-based at this checkpoint, not a syntax/content classifier.

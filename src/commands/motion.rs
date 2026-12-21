@@ -409,7 +409,7 @@ pub(super) fn target(
 
 /// Inclusive physical line indices represented by a selection. An end exactly
 /// at the next line start belongs to the previous covered line.
-fn covered_lines(text: &TextBuffer, selection: Selection) -> Result<(u64, u64)> {
+pub(super) fn covered_lines(text: &TextBuffer, selection: Selection) -> Result<(u64, u64)> {
     let range = selection.range();
     let first = text.line_of(range.start())?.get();
     let mut last = text.line_of(range.end())?.get();

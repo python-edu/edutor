@@ -108,6 +108,9 @@ pub enum SelectionAfter {
     /// initiating view's original selection state for Undo. The primary
     /// index is in sorted edit order, not original view-selection order.
     EditEnds { primary: usize },
+    /// One caret inside each sorted replacement, at a UTF-8 byte boundary
+    /// relative to its inserted text. Retain the original selections for Undo.
+    EditCarets { primary: usize, offsets: Vec<usize> },
     /// A command may intentionally produce selected text in post-edit coordinates.
     Explicit(SelectionSet),
 }
@@ -360,6 +363,28 @@ impl Document {
             _ => None,
         };
 
+        let edit_carets = if let SelectionAfter::EditCarets { primary, offsets } = &transaction.after {
+            if *primary >= transaction.edits.len() || offsets.len() != transaction.edits.len() {
+                return Err(DocumentError::InvalidSelectionOutcome);
+            }
+            let mut old_end = 0u64;
+            let mut new_end = 0u64;
+            let mut carets = Vec::with_capacity(offsets.len());
+            for (edit, &offset) in transaction.edits.iter().zip(offsets) {
+                if !edit.text.is_char_boundary(offset) {
+                    return Err(DocumentError::InvalidSelectionOutcome);
+                }
+                let start = new_end.checked_add(edit.range.start().get() - old_end)
+                    .ok_or(TextError::TooLarge)?;
+                new_end = start.checked_add(edit.text.len() as u64).ok_or(TextError::TooLarge)?;
+                old_end = edit.range.end().get();
+                carets.push(Selection::caret(crate::text::ByteOffset::new(start + offset as u64)));
+            }
+            Some((carets, *primary))
+        } else {
+            None
+        };
+
         // Omit unchanged replacements without changing the original selection
         // plan. This prevents phantom dirty state, maps or undo entries.
         let mut effective = Vec::new();
@@ -380,6 +405,10 @@ impl Document {
             SelectionAfter::Explicit(next) => {
                 next.validate(&updated)?;
                 next
+            }
+            SelectionAfter::EditCarets { .. } => {
+                let (carets, primary) = edit_carets.expect("validated edit carets");
+                SelectionSet::new(&updated, carets, primary)?
             }
             SelectionAfter::ReplacementEnds | SelectionAfter::EditEnds { .. } => {
                 let (ranges, primary) = edit_ends.expect("validated edit-end plan");

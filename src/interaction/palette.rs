@@ -1,12 +1,11 @@
 //! Typed command names, arguments, descriptions and aliases. No UI or file access.
-use super::Family;
+use super::{Family, clipboard::ClipboardOp};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Id {
     Save,
     SaveClose,
     SaveQuit,
     Goto,
-    FirstNonblank,
     New,
     Open,
     Close,
@@ -15,14 +14,9 @@ pub enum Id {
     ForceQuit,
     Next,
     Previous,
-    Profile,
-    SelectLines,
-    DeleteLines,
-    Up,
-    Down,
+    Set,
     Keys,
-    Hints,
-    Shortcuts,
+    History,
 }
 impl Id {
     /// Stable operation ID shared with the binding catalog where applicable.
@@ -34,7 +28,6 @@ impl Id {
             Self::SaveClose => "file.save_close",
             Self::SaveQuit => "file.save_quit",
             Self::Goto => "navigate.line.goto",
-            Self::FirstNonblank => "navigate.line.first_non_whitespace",
             Self::New => "file.new",
             Self::Open => "file.open",
             Self::Close => "file.close",
@@ -43,14 +36,9 @@ impl Id {
             Self::ForceQuit => "file.force_quit",
             Self::Next => "file.buffer.next",
             Self::Previous => "file.buffer.previous",
-            Self::Profile => "config.profile",
-            Self::SelectLines => "navigate.selection.line_forward",
-            Self::DeleteLines => "edit.lines.delete",
-            Self::Up => "navigate.line.relative_up",
-            Self::Down => "navigate.line.relative_down",
             Self::Keys => "ui.key_events",
-            Self::Hints => "config.hints",
-            Self::Shortcuts => "ui.shortcuts",
+            Self::Set => "config.set",
+            Self::History => ClipboardOp::History.id(),
         }
     }
 }
@@ -61,17 +49,13 @@ pub enum Arg {
         required: bool,
     },
     Line,
-    Count,
-    Choice {
-        values: &'static [&'static str],
-        required: bool,
-    },
+    Settings,
 }
 impl Arg {
     pub fn required(self) -> bool {
         match self {
-            Self::Line => true,
-            Self::Path { required } | Self::Choice { required, .. } => required,
+            Self::Line | Self::Settings => true,
+            Self::Path { required } => required,
             _ => false,
         }
     }
@@ -115,13 +99,15 @@ impl Entry {
         self
     }
 }
+// The named command projection is intentionally independent of the
+// physical bindings. EduSel is the current reference scope for all profiles.
 #[rustfmt::skip]
 pub const ENTRIES: &[Entry] = &[
+    command(History, "history", "history", Arg::None, ClipboardOp::History.description(), &["clipboard-history"]),
+
     command(Save, "w", "w", Arg::Path { required: false }, "Save file", &[]).with_argument_usage("w <path>", "Save As (type new filename)"),
     command(SaveClose, "wq", "wq", Arg::None, "Save and close file", &[]),
     command(SaveQuit, "wqa", "wqa", Arg::None, "Save all files and quit editor", &[]),
-    command(Goto, "goto", "goto <N>", Arg::Line, "Go to line number", &[]),
-    command(FirstNonblank, "first-nonblank", "first-nonblank", Arg::None, "Go to first nonblank character", &[]),
     command(New, "new", "new", Arg::None, "Open new file", &["enew"]),
     command(Open, "o", "o <path>", Arg::Path { required: true }, "Open file", &["e"]),
     command(Close, "q", "q", Arg::None, "Close file", &["bd"]),
@@ -130,17 +116,18 @@ pub const ENTRIES: &[Entry] = &[
     command(ForceQuit, "qa!", "qa!", Arg::None, "Quit editor (discard all changes)", &[]),
     command(Next, "bn", "bn", Arg::None, "Switch to next buffer", &["bnext"]),
     command(Previous, "bp", "bp", Arg::None, "Switch to previous buffer", &["bprevious"]),
-    command(Profile, "profile", "profile <name>", Arg::Choice { values: &["classic", "edusel", "vim"], required: true }, "Switch profile: Classic, EduSel, Vim", &[]),
-    command(SelectLines, "select-lines", "select-lines [N]", Arg::Count, "Select N whole lines", &[]),
-    command(DeleteLines, "delete-lines", "delete-lines [N]", Arg::Count, "Delete N whole lines", &[]),
-    command(Up, "move-up", "move-up <N>", Arg::Count, "Move up by N lines to line start (e.g. 5)", &[]),
-    command(Down, "move-down", "move-down <N>", Arg::Count, "Move down by N lines to line start (e.g. 5)", &[]),
     command(Keys, "keys", "keys", Arg::None, "Inspect terminal key events", &[]),
-    command(Shortcuts, "shortcuts", "shortcuts", Arg::None, "Show all shortcuts", &[]),
-    command(Hints, "hints", "hints [on/off]", Arg::Choice { values: &["on", "off"], required: false }, "Toggle prefix hints", &[]),
+    command(Set, "set", "set", Arg::Settings, "Set configuration: hints, numbers, profile, wrap, wrap-width", &[]),
 ];
+
+// The Classic Ctrl+g shortcut uses the same argument-field controller.
+// This is a private-to-the-command-list argument invocation, not a named
+// palette command: lookup and presentation intentionally exclude it.
+const GOTO_ARGUMENT: Entry = command(Goto, "goto", "goto <N>", Arg::Line, "Go to line number", &[]);
+
 pub fn entry(id: Id) -> &'static Entry {
-    ENTRIES.iter().find(|e| e.id == id).unwrap()
+    if id == Goto { &GOTO_ARGUMENT }
+    else { ENTRIES.iter().find(|e| e.id == id).unwrap() }
 }
 pub fn lookup(name: &str) -> Option<&'static Entry> {
     ENTRIES

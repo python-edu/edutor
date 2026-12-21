@@ -147,7 +147,10 @@ fn early_shared_commands_and_chronological_history_survive_handoff() {
             .unwrap()
             .changed
     );
-    early.execute(b, ViewId(8), &mut cb, insert("三")).unwrap();
+    let replacement = early.execute(b, ViewId(8), &mut cb, insert("三")).unwrap();
+    let changes = replacement.changes.maps()[0].changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].old, ByteRange::from_bytes(0, 5).unwrap());
     early.execute(a, VIEW, &mut ca, insert("!")).unwrap();
     assert_eq!(content(early.text(a).unwrap()), "aλ!bc\n");
     assert_eq!(content(early.text(b).unwrap()), "三\n");

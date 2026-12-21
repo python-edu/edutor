@@ -87,6 +87,8 @@ struct Action {
 pub struct EarlyCommandOutcome {
     pub changed: bool,
     pub unmatched: usize,
+    /// Local effective edit ranges (never adopted document coordinates).
+    pub changes: ChangeSequence,
 }
 
 /// Undo/Redo returns the actual region and directional selections. A caller
@@ -245,7 +247,7 @@ impl EarlyEdits {
         // belongs to the next physical line, except for a genuine EOF.
         let uses_head = matches!(
             command,
-            Command::Move { .. } | Command::DeleteToLineEnd | Command::SelectLines { .. }
+            Command::Move { .. } | Command::DeleteToLineEnd | Command::SelectLines { .. } | Command::NewLine { .. }
         );
         if right_edge
             && cursors
@@ -322,6 +324,7 @@ impl EarlyEdits {
             return Ok(EarlyCommandOutcome {
                 changed: false,
                 unmatched: result.unmatched,
+                changes: ChangeSequence::default(),
             });
         }
         // A non-final region must keep its outer LF. Removing it would
@@ -387,6 +390,7 @@ impl EarlyEdits {
         Ok(EarlyCommandOutcome {
             changed: true,
             unmatched: result.unmatched,
+            changes: result.document_change.unwrap().changes,
         })
     }
 

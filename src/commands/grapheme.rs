@@ -18,14 +18,14 @@ impl Chunk {
     }
 }
 
-pub(super) struct Graphemes<'a> {
+pub(crate) struct Graphemes<'a> {
     text: &'a TextBuffer,
     len: usize,
     chunk: Chunk,
 }
 
 impl<'a> Graphemes<'a> {
-    pub(super) fn new(text: &'a TextBuffer) -> Result<Self> {
+    pub(crate) fn new(text: &'a TextBuffer) -> Result<Self> {
         Ok(Self {
             text,
             len: usize::try_from(text.byte_len()).map_err(|_| TextError::TooLarge)?,
@@ -117,15 +117,15 @@ impl<'a> Graphemes<'a> {
         Ok(ByteOffset::new(pos as u64))
     }
 
-    pub(super) fn next(&mut self, offset: ByteOffset) -> Result<ByteOffset> {
+    pub(crate) fn next(&mut self, offset: ByteOffset) -> Result<ByteOffset> {
         self.advance(offset, Direction::Forward, 1)
     }
 
-    pub(super) fn prev(&mut self, offset: ByteOffset) -> Result<ByteOffset> {
+    pub(crate) fn prev(&mut self, offset: ByteOffset) -> Result<ByteOffset> {
         self.advance(offset, Direction::Backward, 1)
     }
 
-    pub(super) fn is_boundary(&mut self, offset: ByteOffset) -> Result<bool> {
+    pub(crate) fn is_boundary(&mut self, offset: ByteOffset) -> Result<bool> {
         let pos = usize::try_from(offset.get()).map_err(|_| TextError::TooLarge)?;
         if pos == 0 || pos == self.len {
             return Ok(true);

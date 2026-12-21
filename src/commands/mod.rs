@@ -1,7 +1,9 @@
 //! Shared logical operations used by all future keymaps and command menus.
 //! No terminal, modal profile, key codes, clipboard or rendering dependencies.
-mod grapheme;
+pub(crate) mod grapheme;
 mod motion;
+mod newline;
+pub use newline::{IndentLanguage, LinePlacement};
 
 use crate::{
     document::{
@@ -94,6 +96,11 @@ pub enum Command {
     InsertText {
         text: String,
         group: Option<UndoGroup>,
+    },
+    NewLine {
+        placement: LinePlacement,
+        newline: String,
+        language: IndentLanguage,
     },
     Delete {
         direction: Direction,
@@ -202,6 +209,7 @@ impl Command {
             Self::BeforeSelection => "navigate.selection.before",
             Self::AfterSelection => "navigate.selection.after",
             Self::InsertText { .. } => "edit.text.insert",
+            Self::NewLine { placement, .. } => placement.id(),
             Self::Delete {
                 direction: Direction::Forward,
                 ..
@@ -239,6 +247,7 @@ pub enum CommandError {
     Document(DocumentError),
     ZeroCount,
     GraphemeContext,
+    InvalidNewline,
 }
 pub type Result<T> = std::result::Result<T, CommandError>;
 
@@ -248,6 +257,7 @@ impl fmt::Display for CommandError {
             Self::Document(error) => write!(out, "{error}"),
             Self::ZeroCount => write!(out, "command count must be positive"),
             Self::GraphemeContext => write!(out, "unable to resolve Unicode grapheme context"),
+            Self::InvalidNewline => write!(out, "newline must be LF or CRLF"),
         }
     }
 }
@@ -353,6 +363,12 @@ pub fn execute(
                 &text,
                 group,
             ))?)
+        }
+        Command::NewLine { placement, newline, language } => {
+            let transaction = newline::plan(
+                doc.text(), expected, view, &cursors.selections, placement, &newline, language,
+            )?;
+            Some(doc.commit(transaction)?)
         }
         Command::Undo { count } | Command::Redo { count } => {
             let undo = matches!(command, Command::Undo { .. });
@@ -677,5 +693,52 @@ pub fn execute(
         unmatched: 0,
     })
 }
+/// Insert at the start/end of each original selection. A bare caret in
+/// characterwise After mode advances over its occupied grapheme, not a
+/// newline. The single transaction retains the original ranges for Undo.
+pub fn insert_at_selection_edges(
+    doc: &mut Document,
+    view: ViewId,
+    cursors: &mut CursorState,
+    value: &str,
+    after: bool,
+) -> Result<()> {
+    let text = doc.text();
+    let mut graphemes = Graphemes::new(text)?;
+    let positions = cursors
+        .selections
+        .as_slice()
+        .iter()
+        .map(|selection| {
+            let range = selection.range();
+            let mut at = if after { range.end() } else { range.start() };
+            if after && range.is_empty() {
+                let end = motion::line_content_end(text, text.line_of(at)?)?;
+                if at < end {
+                    at = graphemes.next(at)?.min(end);
+                }
+            }
+            Ok(Selection::caret(at))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let positions = SelectionSet::new(text, positions, cursors.selections.primary_index())?;
+    let change = doc.commit(Transaction {
+        expected: doc.version(),
+        view,
+        selections: cursors.selections.clone(),
+        edits: positions
+            .as_slice()
+            .iter()
+            .map(|selection| Edit::new(selection.range(), value))
+            .collect(),
+        after: SelectionAfter::EditEnds {
+            primary: positions.primary_index(),
+        },
+        group: None,
+    })?;
+    cursors.set_selections(change.selections);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

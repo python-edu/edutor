@@ -98,7 +98,7 @@ pub(super) fn line(
         } else {
             3 + width(notice).min(24)
         };
-    let right = if help_start >= width(position) + min_left + 4 {
+    let right = if !position.is_empty() && help_start >= width(position) + min_left + 4 {
         format!("{position}    ")
     } else {
         String::new()
@@ -123,7 +123,7 @@ pub(super) fn line(
         width(&notice) + 3
     };
     let path_budget = remaining.saturating_sub(reserved + 3);
-    if path_budget >= 5 {
+    if !position.is_empty() && path_budget >= 5 {
         let name = short_path(path, path_budget);
         if !name.is_empty() {
             text.push_str("   ");

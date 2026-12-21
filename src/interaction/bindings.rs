@@ -1,6 +1,6 @@
 //! Default bindings and profile-specific semantics; no terminal dependencies.
-use super::Profile;
-use crate::commands::{Direction, Motion, WordKind};
+use super::{Profile, clipboard::ClipboardOp};
+use crate::commands::{Direction, LinePlacement, Motion, WordKind};
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
     Move(Motion),
@@ -15,6 +15,7 @@ pub enum Op {
     Delete(Direction),
     DeleteEnd,
     DeleteLines,
+    OpenLine(LinePlacement),
     Change,
     ChangeEnd,
     Undo,
@@ -29,6 +30,7 @@ pub enum Op {
     Palette,
     GoToLine,
     Count,
+    Clipboard(ClipboardOp),
 }
 pub struct Binding {
     /// Stable interaction operation identifier, independent of the key.
@@ -42,6 +44,7 @@ use Direction::{Backward as B, Forward as Fw};
 impl Binding {
     pub fn description(&self, profile: Profile) -> &'static str {
         match self.op {
+            Op::Clipboard(op) => op.description(),
             Op::Count => "Set count N: Ctrl+digits or Ctrl+u then digits",
             Op::Save => super::palette::description(super::palette::Id::Save, false),
             Op::SaveAs => super::palette::description(super::palette::Id::Save, true),
@@ -124,7 +127,7 @@ use Motion::{
 };
 use WordKind::{Broad as WW, Word as W};
 macro_rules! bind {
-    ($id:literal,$g:literal,$d:literal,$c:literal,$h:literal,$v:literal,$op:expr) => {
+    ($id:literal,$g:literal,$d:expr,$c:literal,$h:literal,$v:literal,$op:expr) => {
         Binding {
             id: $id,
             group: $g,
@@ -135,6 +138,78 @@ macro_rules! bind {
     };
 }
 pub static BINDINGS: &[Binding] = &[
+    bind!(
+        "edit.clipboard.copy",
+        "Edit / Clipboard",
+        ClipboardOp::Copy.description(),
+        "Ctrl+c",
+        "y",
+        "y",
+        Op::Clipboard(ClipboardOp::Copy)
+    ),
+    bind!(
+        "edit.clipboard.cut",
+        "Edit / Clipboard",
+        ClipboardOp::Cut.description(),
+        "Ctrl+x",
+        "",
+        "",
+        Op::Clipboard(ClipboardOp::Cut)
+    ),
+    bind!(
+        "edit.clipboard.system_replace",
+        "Edit / Clipboard",
+        ClipboardOp::SystemReplace.description(),
+        "Ctrl+v",
+        "",
+        "",
+        Op::Clipboard(ClipboardOp::SystemReplace)
+    ),
+    bind!(
+        "edit.clipboard.system_after",
+        "Edit / Clipboard",
+        ClipboardOp::SystemAfter.description(),
+        "",
+        "Space p",
+        "Space p",
+        Op::Clipboard(ClipboardOp::SystemAfter)
+    ),
+    bind!(
+        "edit.clipboard.system_before",
+        "Edit / Clipboard",
+        ClipboardOp::SystemBefore.description(),
+        "",
+        "Space P",
+        "Space P",
+        Op::Clipboard(ClipboardOp::SystemBefore)
+    ),
+    bind!(
+        "edit.clipboard.internal_after",
+        "Edit / Clipboard",
+        ClipboardOp::InternalAfter.description(),
+        "",
+        "p",
+        "p",
+        Op::Clipboard(ClipboardOp::InternalAfter)
+    ),
+    bind!(
+        "edit.clipboard.internal_before",
+        "Edit / Clipboard",
+        ClipboardOp::InternalBefore.description(),
+        "",
+        "P",
+        "P",
+        Op::Clipboard(ClipboardOp::InternalBefore)
+    ),
+    bind!(
+        "edit.clipboard.history",
+        "Edit / Clipboard",
+        ClipboardOp::History.description(),
+        "",
+        "Space h",
+        "Space h",
+        Op::Clipboard(ClipboardOp::History)
+    ),
     bind!(
         "input.count",
         "Navigate / Movement",
@@ -542,6 +617,24 @@ pub static BINDINGS: &[Binding] = &[
         "",
         "C",
         Op::ChangeEnd
+    ),
+    bind!(
+        "edit.lines.open_below",
+        "Edit / Lines",
+        "Insert line below",
+        "Ctrl+Enter",
+        "o",
+        "o",
+        Op::OpenLine(LinePlacement::Below)
+    ),
+    bind!(
+        "edit.lines.open_above",
+        "Edit / Lines",
+        "Insert line above",
+        "Ctrl+Shift+Enter",
+        "O",
+        "O",
+        Op::OpenLine(LinePlacement::Above)
     ),
     bind!(
         "edit.lines.delete",

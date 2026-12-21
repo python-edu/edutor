@@ -519,8 +519,9 @@ bottom bar and clickable.
 - Support extended terminal keyboard protocols (notably Kitty keyboard
   protocol) if negotiated/available, with safe fallback in legacy terminals.
   The editor cannot distinguish key combinations intercepted by the OS or
-  represented identically by a terminal. Provide the same operations through
-  menus/palette when a key is unavailable.
+  represented identically by a terminal. Prefer supported or remappable
+  bindings. Do not automatically add editing commands to the palette when
+  a direct binding is missing; review profile-specific access separately.
 - Provide a key-event diagnostic tool (`:keys`) to show received key and modifier
   events, including press/repeat/release and paste lengths. Do not execute
   commands, modify the document, or display pasted clipboard contents in this tool.
@@ -544,7 +545,7 @@ bottom bar and clickable.
   words (e.g. Ctrl+5 then Right). This applies whether Ctrl remains held or
   is released, as supported by the terminal. Ctrl+n/p remains buffer cycling;
   N in a count means numeric digits, not the letter n. The pure relative
-  line jump is available through the move-up/move-down palette commands.
+  line jump needs a dedicated binding; its former palette fallback is removed.
   Ctrl+g then
   the number and Enter jumps to absolute 1-based line N (a count followed
   by Ctrl+g is immediate). Show both count forms and the exact operation
@@ -584,17 +585,17 @@ An operation may have secondary searchable action-group descriptions, stored
 with its canonical metadata. For example wq and wqa belong to Save and must
 also be found in Close, with Close-leading equivalent wording when that
 matches better. Return each operation/usage only once per result list.
-Compose paired quick-help rows from the same operation metadata; exact
-shortcut searches for a paired action show the same pair, prioritizing the
-actual case-sensitive action the user typed. A pair still has independently
-executable operations. Each function is implemented
+In F1, each supported shortcut or basic command reference has one stable
+row. Group related actions by the leading action word of their descriptions.
+Each function is implemented
 once independently of the interaction profile; shortcut sequences resolve to
 stable operation IDs and explicit parameters (count, direction, selection
 policy). User-defined bindings must change only the mapping, never duplicate
-or modify operation semantics. All profiles must expose the same operations
-through the palette or a direct binding; profile/mode state determines input
-interpretation only. For example, `:select-lines [count]` and
-`:delete-lines [count]` invoke the same shared commands in each profile.
+or modify operation semantics. All profiles target the same editing capabilities. EduSel is the reference
+for reviewing scope and bindings first; Classic and Vim are adapted afterwards.
+Temporary gaps in direct bindings are accepted during this review. A future
+profile-specific palette projection may expose additional operations when
+justified, without duplicating implementations or operation IDs.
 
 Five main groups:
 
@@ -610,134 +611,118 @@ This taxonomy is identical in each profile. Assign each specific operation to
 only one subgroup; an operation that involves several concerns still has one
 canonical entry.
 
-- F1 opens a compact, curated quick help, not the full catalog by default.
-  In EduSel use this order: palette, F4, i, Esc, :o, :w, :w filename, :q,
-  :q!, h/Nh, l/Nl, j/Nj, k/Nk, gg, ge, x/X, d, u/U, and shortcuts.
-  Show paired inverse or related keys on one row (including Undo/Redo).
-  N denotes a numeric count, not a literal key. Use equivalent implemented
-  operations and their actual bindings in Classic and Vim; omit modal-only
-  actions in Classic and respect Vim's actual x/X and dd semantics.
-- The final quick-help entry, Show all shortcuts, invokes the common
-  :shortcuts command. The full list has short, searchable descriptions on
-  the left and effective shortcuts on the right, with no duplicates or
-  unreleased actions. The initial quick list has shortcuts on the left.
-  Typing a description in either help window immediately filters the full
-  catalog. The main F1 window remains shortcut-first while typing/filtering;
-  only after explicitly entering the filtered group with Enter, Tab/Shift+Tab
-  or a selection arrow does the layout switch to description-first.
-  Returning to Search restores the main window arrangement. The explicitly
-  opened full :shortcuts list retains its description-first arrangement. Use clear English operation and
-  object words (Open file, Open new file, Save file, Save As, Delete line,
-  etc.). In command/shortcut lists, first match actual displayed shortcut
-  text case-sensitively: exact, then prefix. Append ordinary description
-  matches using shared case-insensitive exact/prefix/substring natural
-  matching (§10.2), excluding duplicate operations. Thus F1 g first shows
-  actual g-prefixed shortcuts, and u and U prioritize different actions.
-  F1 colon still opens the empty palette, not a search. Apply this priority
-  to future searchable shortcut/command menus (not file or text search).
-  When a command family has a meaningful order, use explicit shared catalog
-  metadata to order its matching variants within the same match rank. Sort
-  groups naturally by the first action word of the description (Save,
-  Select, Move, Open, Close, Delete, Insert, Switch, etc.), then by the
-  defined family order or the natural description order. Use consistent
-  leading action words for related operations; standalone verbs are fine.
-  For example, a query s shows the contiguous Save, Select and other
-  S-leading groups above descriptions containing s elsewhere. Never move
-  a weaker match above an exact or prefix match to keep a group together.
-  For Save, order w, w filename, wq, wqa
-  (equivalent actual Classic bindings); for Insert, order a, A, i, I where
-  available. Preserve normal description ordering for unrelated operations,
-  including Quit. Do not rank by raw key length, because that would mix
-  unrelated operations. Keep searchable phrases such as Save As.
-- In both help layouts, the selected row (both columns and its > marker)
-  uses a more contrasting light grey-magenta theme foreground without a new
-  background. In all searchable selector windows highlight the actual
-  contiguous matching text with its own theme foreground during Search
-  focus. On explicit choice (Tab or Enter), retain the original search
-  internally but hide all match highlights; only the full selected row has
-  the selection foreground. Restore match highlights when returning to
-  Search. Highlight the actual matched column: case-sensitive shortcut or
-  command prefixes in the key column, or matching description text in the
-  description column. Path argument search highlights the matching filename
-  component. No fuzzy highlighting. Match and selection presentation must
-  not change strings or break Unicode graphemes.
-- Use concise beginner-oriented quick-help descriptions: explain that the
-  palette opens typed commands, list Classic/EduSel/Vim in F4, explain that
-  Insert mode is for typing text, and tell the user to type a new filename
-  for Save As. Describe counts using concrete key sequences (e.g. 5h,
-  5j); explain direction, unit and destination accurately for each profile.
-  Use first/last line instead of abstract document start/end.
-- Search input and shortcut selection are separate. Tab/Shift+Tab or
-  Up/Down explicitly selects/cycles candidates, including wrap, and
-  presents the selected shortcut in a Shortcut field. Enter executes
-  the selected actual operation; typing its exact shortcut in that field
-  instead selects that operation (e.g. F1, word, Tab, b, Enter). The
-  original search remains intact; Backspace returns to search from a
-  selected suggestion. For countable registered shortcuts, typing only a
-  positive number applies that count to the chosen operation; typing a
-  complete counted shortcut (e.g. 5l or 5h in EduSel/Vim) selects its actual
-  catalog operation, even if different from the search result. Display the
-  matching row, not the previously selected direction. Enter dispatches the
-  existing operation and count exactly as direct editing does; invalid or
-  unsupported shortcut text does not execute. Classic counted selections use
-  the existing count semantics, not invented counted movement shortcuts.
-  Enter from search without a selection first selects
-  an item and never implicitly executes a destructive search result.
-  Esc closes the overlay without changing the document. Use this same
-  explicit selection/execution principle in applicable future lists.
-  Recognized Classic Ctrl shortcuts in Search focus still execute directly;
-  colon in Search focus opens the same empty palette in all profiles
-  (Classic Ctrl+: or the scoped bare-colon fallback). Context-dependent
-  normal/visual/insert actions must never accidentally type shortcut
-  letters into the document. Diagnostic keys and redundant palette-only
-  select-lines/delete-lines entries are not advertised as shortcuts.
+- F1 opens one read-only, searchable help overlay for the effective current
+  profile. F1 is the only keyboard entry point; there is no :shortcuts command
+  or separate full-help window. The same overlay stays open and keeps its
+  width, height and columns while typing, including when there are no matches.
+  Help never executes any operation, changes profile, or opens another window.
+  There is no actionable selection context and Enter does nothing. Esc/F1 closes.
+  Up/Down, PageUp/PageDown, Tab/Shift+Tab, Home/End and mouse wheel navigate;
+  show one focused row after navigation and scroll it into view. Search edits
+  reset focus. Backspace edits the query, Delete clears it.
+- List effective physical shortcuts and a small set of basic named file and
+  buffer commands without a direct binding, plus access to clipboard history
+  in Classic. Do not list redundant editing command names or technical
+  commands such as set and keys in F1. The modal paste references are
+  p, P, Space p, Space P. Preserve a documented count variant such as Ngg
+  where it invokes a distinct navigation operation.
+- Search the entire displayed catalog live, including shortcut text and
+  descriptions. Keep the shortcuts on the left and descriptions on the right.
+  Promote shortcut matches first: literal exact, case-flexible exact,
+  opposite-case exact, then case-respecting prefix and opposite-case prefix.
+  Thus X precedes x, and both precede longer shortcut prefixes and
+  description-only matches (P, p, PageDown, PageUp). Lowercase typed
+  letters accept either case; uppercase gives the literal case priority,
+  not exclusion of the opposite case. Search descriptions case-insensitively
+  by full match, description prefix, word prefix, then inside-word substring.
+  Preserve leading action groups for strong matches (e.g. file); order
+  weaker inside-word matches by position nearest the start of the description.
+  A lone colon searches the effective palette prefix, including Ctrl+: in
+  Classic, never unrelated punctuation in descriptions. A colon-prefixed
+  word searches every description, with named command
+  references first among equally strong matches (e.g. :ope promotes all
+  Open actions (file/new file and the palette reference), not Insert line
+  actions. Treat goto and go to as equivalent
+  search phrases for the same entries, including the incremental prefix got.
+  If the full query has no matches, use the longest matching typed prefix
+  (filr retains fil), keep the actual input editable and indicate the active
+  prefix in the footer. If no nonempty prefix matches, retain the default
+  list without match highlights. This rule also applies to the command-name list, not to argument, path
+  or clipboard searches. It is not fuzzy matching or permission to execute
+  a partial command. Help never executes the query.
+  Every remaining row stays below in its default order, even when nothing
+  matches; promote each matching row only once. The default order starts
+  with the palette and profile references, then Open, Save, Close and Quit
+  groups, then remaining leading action words. Preserve semantic order within
+  families. No fuzzy matching or stale match highlights. Search uses the
+  effective keymap and displayed descriptions.
+- Highlight matches in their actual column using the shared presentation
+  colors (muted yellow-green #D0D39D for matching text). Keep a blank line
+  before the control footer. Read-only navigation focus uses the shared
+  row background #3E4856, independently of match spans. No result chooser,
+  execution state, or automatic transition to a different layout in Help.
+  Explicit actionable selection and execution remain
+  available only in the command palette and other actionable pickers.
+- Keep existing canonical bindings and known operation descriptions,
+  including meaningful counts and mode restrictions. A count typed in help
+  searches documented text; it cannot change the editing state or execute.
+  All keyboard, mouse, and pasted text events while Help is open belong to
+  it, except resize and application-window lifecycle events.
 - Command palette opens with `:` in EduSel and Vim, and Ctrl+:
   in Classic. Ctrl+: is the only direct Classic palette binding; do not
-  add F3 or another fallback key. If the terminal consumes Ctrl+:, use the
-  existing F1 palette entry (including the scoped colon behavior) or replace
-  the binding through the planned keymap configuration. Opening the palette
+  add F3 or another fallback key. If the terminal consumes Ctrl+:, use a
+  supported terminal encoding, GUI, or replace the binding through the
+  keymap configuration. F1 is no longer an executable fallback. Opening the palette
   starts with an empty input; the invocation key is never part of its input.
-  Initially show actual available command syntax in the left column and
-  short descriptions in the right column, just as in quick F1. Keep this
-  arrangement during live filtering. Only when the user explicitly enters
-  a filtered group (Enter, Tab/Shift+Tab or selection arrows) present
-  descriptions on the left and commands on the right, retaining the group
-  layout while cycling. Returning to Search restores the original column
-  order. Controls belong to a separate footer. Reuse these two window types
-  for future intentional command menus (e.g. Space-leader menus). Exact
-  command entry and argument fields retain their existing fast paths.
-  Leave an empty line between results/content and the last control line in
-  every overlay that has such a footer.
-  Apply the same shortcut-first then description match ordering as Help.
-  Exception: an exact command token shows only its command family (w shows
-  only save commands), preserving literal command entry. This exception is
-  necessary for the agreed fast w Enter, w Tab/Space, wq and wqa workflows.
-  No match yields no rows. Intentional windows update immediately on typing,
-  deletion and completion: no artificial debounce/idle delay. Only automatic
-  prefix hints keep their configurable 250 ms delay. Older results are
-  invalidated immediately when the query/context changes.
-  Tab and Shift+Tab select/fill actual commands or arguments, cycle the
-  original matching results in both directions and wrap. A command with
-  multiple usage rows is one canonical operation when cycling command names.
-  Do not insert literal argument placeholders. Enter on a non-exact
-  descriptive query selects a result without executing, like F1; a further
-  Enter on the explicit selected command executes (or opens its required
-  argument field). A valid exact typed command executes directly, preserving
-  the fast path. Typing in command-selection focus chooses an explicit
-  command instead of appending to the suggested command name; Backspace
-  restores the original query. Destructive commands require an explicit
-  invocation, including q! / qa!; a descriptive search Enter alone never
-  executes or discards edits.
+  Show actual available command syntax in the left column and descriptions
+  in the right column; never exchange columns or replace the query when
+  navigating. The palette lists only executable named commands and their
+  argument forms, not physical shortcuts or read-only Help entries.
+  The initial EduSel-reference scope is file/buffer lifecycle, document
+  pickers/history, configuration and diagnostics, with window/split commands
+  added when implemented. Text motions, selections, insert/delete/copy/cut
+  and direct paste belong to editor bindings, not the named command list.
+  Remove obsolete editing names rather than keeping hidden aliases. The
+  reduced scope is initially shared by all profiles; review missing bindings
+  afterwards. For example, w is the Save command in the palette, while F1
+  shows :w in EduSel or Ctrl+s in Classic. Both invoke the same operation.
+  Use the same full-list search, leading action groups, ranking, stable
+  unmatched tail, longest matching prefix, column layout, match colors,
+  focused-row background and fixed geometry as F1. The default order starts
+  with Open, Save, Close and Quit, followed by remaining action words.
+  Even an exact command or no match retains the entire catalog in the list
+  (subject to scrolling). Show the active prefix or No matches in the footer
+  when appropriate. Keep the blank line before controls.
+  Intentional windows update immediately on typing and deletion; no
+  artificial debounce/idle delay. Only automatic prefix hints retain
+  their configurable delay. Search edits reset focus and viewport.
+  Tab/Shift+Tab and Up/Down navigate the complete ordered command list
+  cyclically, except that an exact typed command accepting arguments may
+  enter its argument field directly with Tab. PageUp/PageDown and mouse
+  navigation keep focus visible. The actual query remains editable; typing
+  and Backspace edit it rather than a completed command name. Select Save As
+  as a distinct argument usage of Save, not a second command name.
+  Enter on an explicitly focused command executes it or enters its required
+  argument field. Enter on a valid exact typed command retains the direct
+  fast path. For a full descriptive or prefix query, the first Enter
+  focuses the first result and a further deliberate Enter executes it.
+  A partial-retained or entirely unmatched query must never be treated
+  as an exact invocation or automatically focus an action on Enter.
+  Destructive commands require an explicit invocation, including q!/qa!.
+  Read-only Help and executable palette share search/navigation/rendering,
+  but never the dispatch policy. Context-specific argument completion
+  stays separate and is not changed to a full-list search.
 - Use a single command catalog describing supported command names, arguments
   (paths, counts, line numbers, enumerated choices, etc.), their validation,
   requirements/defaults and descriptions. A common palette/input mechanism
   interprets all arguments. Direct shortcuts that require input use the same
-  mechanism as the palette. Do not write separate special-case windows for
+  mechanism as the palette (e.g. Classic Ctrl+g opens Go to line without
+  exposing goto as a general named command). Do not write separate special-case windows for
   commands with arguments.
 - The palette begins with an empty dark field after the label `Command:`.
   When a complete command token supports arguments, pressing Space or Tab
   moves the command name into the label, e.g. `Command w:` or
-  `Command profile:`, with the command name in a distinct theme foreground.
+  `Command set:`, with the command name in a distinct theme foreground.
   Clear the editable field; only argument text and Tab-selected argument
   values appear in that field. Keep the same palette window and input style.
   A command accepting no argument, or an optional argument, executes
@@ -745,9 +730,10 @@ canonical entry.
   wq saves/closes, wqa saves all/quits; no intermediate confirmation for a
   normal save). Enter on a command requiring an argument opens its argument
   field. Space is the explicit command/argument boundary; without it,
-  wq/wqa remain ordinary command names, not filenames. A Tab-completed
-  command in an existing command-name cycle remains part of that cycle until
-  the user explicitly enters its argument phase (e.g. Space).
+  wq/wqa remain ordinary command names, not filenames. Browsing the
+  command-name list does not insert a command or argument placeholder into
+  the field. A focused required-argument row or the Save As usage enters
+  argument input on Enter.
 - Argument completion is contextual: paths use filesystem entries, enum
   settings use valid values, numeric fields validate their type/range.
   Tab/Shift+Tab cycle matching values, including wrap; typing or editing
@@ -764,8 +750,8 @@ canonical entry.
 - Show contextual hints after a prefix automatically; default delay 250 ms.
   Accept the next key immediately even before the hints render. Nested
   prefixes update the list, Esc dismisses or goes back appropriately.
-- `:hints on`, `:hints off`, and `:hints` (toggle) control automatic
-  hints. Persist the setting, also accessible via `:config`. Turning hints off
+- `:set hints on` and `:set hints off` control automatic hints.
+  Persistence is planned. Turning hints off
   does not disable sequences, intentional menus, help, palette or completion.
 - Generate help, menus and keymap documentation from the actual command
   catalog and configuration. Implement once.
@@ -778,7 +764,7 @@ document, not copied from another editor. It is an essential teaching feature,
 not supplementary external documentation.
 
 - Open with `:tutorial` (via the command palette in every profile) or a
-  Tutorial entry in F1 Help. No network connection, external program or
+  informational Tutorial reference in F1 Help. No network connection, external program or
   manually downloaded file is required.
 - Provide the same carefully structured learning objectives for Classic,
   EduSel and Vim. Instructions and shown shortcuts must match the selected
@@ -854,7 +840,7 @@ range extension.
 | Backspace | Delete preceding character or selected range |
 | r + character | Replace character (proposed inherited behavior) |
 | I / A | Enter INSERT at first non-whitespace position / end of line |
-| o / O | Insert a correctly indented line below/above, enter INSERT |
+| o / O | Insert a correctly indented line below/above, enter INSERT; descriptions start with Insert, not Open |
 | y | Copy to internal and system clipboards |
 | p / P | Paste from internal clipboard after/before selection or cursor |
 | Space p / Space P | Paste from system clipboard after/before selection or cursor |
@@ -910,7 +896,9 @@ selections, and line-boundary inclusivity are part of command acceptance tests.
 ## 5.5 Classic and Vim mapping
 
 The table records the current intended mappings, not all finalized bindings.
-"Menu" means accessible through the catalog, without a dedicated shortcut.
+"Menu" is a historical access proposal; for ordinary editing this now
+means direct binding pending. The table is a target, not a claim that every
+listed binding currently works.
 A dagger (*) marks an unresolved/terminal-sensitive proposal. Where earlier
 proposals conflicted, keep the operation available and defer the binding rather
 than duplicate a shortcut. Formalize the final context-sensitive keymap in
@@ -924,13 +912,13 @@ TOML before implementation and generate the complete table from it.
 | Beginning/end document | Ctrl+Up/Down | gg/ge | gg/G |
 | Move page up/down | PageUp/PageDown * | PageUp/PageDown * | Ctrl+b/Ctrl+f |
 | Go to line | Ctrl+g then N + Enter, or count then Ctrl+g | N gg | N G |
-| Relative line jump | :move-up N / :move-down N | N j/k | N j/k |
+| Relative line jump | Direct binding pending | N j/k | N j/k |
 | Word forward/back (with selection in Classic/EduSel) | Ctrl+Right/Left; count then Right/Left | w/b (select word and intervening spaces) | w/b |
 | Word end | Menu | e (no following space) | e |
 | WORD forward/back/end | Menu | W/B/E | W/B/E |
 | Extend character selection | Shift+Left/Right | v/count+v; Shift+Left/Right in supported contexts | v then movement |
-| Select whole line | Shift+Down/Up | x/X | V |
-| Select multiple lines | Repeat Shift+Down/Up; count then Down/Up | xx / count+x (or X) | V then j/k |
+| Select whole line | Shift+Down/Up | x/X | V (pending) |
+| Select multiple lines | Repeat Shift+Down/Up; count then Down/Up | xx / count+x (or X) | V then j/k (pending) |
 | Select all | Ctrl+a | % | ggVG |
 | Cancel selection | Esc | Esc | Esc |
 | Delete selection/character | Delete | d | d (operator or visual); x character |
@@ -950,11 +938,11 @@ TOML before implementation and generate the complete table from it.
 | Cut to both clipboards | Ctrl+x | Menu * | Menu * |
 | System paste | Ctrl+v | Space p | Space p |
 | Internal paste | Menu * | p / P | p / P |
-| Clipboard history | Menu * | Space h | Space h |
+| Clipboard history | Ctrl+:, history, Enter | Space h | Space h |
 | Undo / Redo | Ctrl+z / Ctrl+y | u/U | u/Ctrl+r |
 | Lowercase / uppercase | Menu * | Space l/u | gu/gU (operator/visual) |
 | Toggle case | Menu * | ~ | ~ |
-| Align | Menu * | & | :align |
+| Align | Menu * | & | Direct binding pending |
 | Select object inside/around | Menu * | mi/ma + object | vi/va + object |
 | Matching bracket | Menu * | mm | % |
 | Add cursor below/above | Menu * | Space v, j/k * | Space v, j/k * |
@@ -982,7 +970,7 @@ TOML before implementation and generate the complete table from it.
 | Help | F1 * | F1 * | F1 * |
 | Profile cycle | F4 * | F4 * | F4 * |
 | Command palette | Ctrl+: * | : | : |
-| Configuration | Ctrl+:, config, Enter | :config | :config |
+| Configuration | Ctrl+:, set, Enter | :set | :set |
 
 Notes:
 - A colon command is a palette command invocation, not an additional keyboard
@@ -1146,8 +1134,10 @@ system clipboard permits observation/import.
   text as keyboard commands.
 - History shared across documents, views and profiles. Record copied, cut and
   deleted fragments; incorporate external clipboard content where supported,
-  including when read on paste. Do not promise to capture all external changes
-  on restricted OSs.
+  including on system paste and when opening history, without changing either
+  clipboard. Do not reimport an unchanged external value after removal.
+  Do not promise to capture every external change; this is on-demand, not
+  background monitoring. Native read failure must not block history.
 - Show preview and source, filter history, select by keyboard/mouse, pin
   important entries, remove entries and clear history, deduplicate consecutive
   identical payloads.
@@ -1204,13 +1194,24 @@ override embedded values.
 [editor]
 
 # Editor profile
-# Values: classic, helix2, vim
+# Values: classic, edusel, vim
 # Default: classic
 # profile = "classic"
 
-# Automatic scrolling margin in lines
-# Default: 2
-# scroll_margin = 2
+# Line numbers
+# Values: relative, absolute, off
+# Default: relative
+# numbers = "relative"
+
+# Visual line wrapping
+# Values: auto, off, word, char
+# Default: auto
+# wrap = "auto"
+
+# Manual wrap columns
+# Values: integer 0..10000 (0 = window)
+# Default: 0
+# wrap_width = 0
 
 [hints]
 
@@ -1219,9 +1220,6 @@ override embedded values.
 # Default: true
 # enabled = true
 
-# Hint delay in milliseconds
-# Default: 250
-# delay_ms = 250
 ```
 
 Active assignments remain next to their explanatory comments, not gathered at
@@ -1235,10 +1233,21 @@ comments or duplicate active keys. Do not overwrite concurrent external edits.
 
 ## 8.3 Configuration behavior
 
-- `:config` opens interactive configuration, with settings grouped logically,
-  current values, explanations, valid choices and reset-to-default.
-- Also support direct palette commands such as `:hints`, `:wrap`, `:theme`,
-  `:spell`; they use the same setting definitions and storage.
+- `:set` is the single configuration command. It opens the contextual
+  settings list within the existing palette, with current values,
+  explanations and valid choices. Support `:set <setting> <value>` directly.
+  Select a setting and then a value with keyboard navigation and Enter.
+  Initially only implemented runtime settings (hints on/off, profile
+  classic/edusel/vim, numbers relative/absolute/off, wrap auto/off/word/char, wrap-width 0..10000) are listed. Do not show unavailable settings.
+  Logical subgroups and reset-to-default are planned as settings expand.
+  Set persists only the selected setting in config.toml; built-in defaults
+  remain authoritative for omitted assignments. Manual edits also persist;
+  valid reloads apply a full snapshot, invalid reloads keep current values.
+  If saving fails, keep the session setting and report the failure without
+  overwriting invalid or concurrently changed data. Template migration
+  remains pending. F4 profile cycling is session-only.
+  Future theme, spell and keymap settings belong beneath set; do
+  not add standalone setting commands or a second config dialog.
 - Apply validated settings immediately where possible; notify if a restart or
   a service restart is needed. Save persistent changes safely.
 - Configuration monitoring reuses the filesystem monitor. Avoid feedback loops
@@ -1252,7 +1261,7 @@ comments or duplicate active keys. Do not overwrite concurrent external edits.
   duplication. Settings may be global, language-specific, document-level or
   view-level according to their effect.
 - Keymap edits validate collisions. Provide an easy interactive shortcut
-  editor from :config: find the operation, choose its profile/context and
+  editor from :set: find the operation, choose its profile/context and
   press the desired shortcut; show conflicts before applying. Replace the
   existing binding, do not add a second shortcut. Allow reset to default.
   Persist validated changes to keymaps.toml and immediately generate help
@@ -1290,7 +1299,11 @@ Minimal default layout:
 - transient overlays, no permanent sidebar or oversized menu by default.
 
 Show only existing lines, including one line in an empty document. Default line
-numbers are relative (absolute or hidden configurable). Filename treatment in
+numbers are relative in all profiles (absolute or hidden configurable). The
+primary cursor row shows its actual one-based number; off removes the gutter.
+The status line always reports absolute positions. Progressive previews may
+show known absolute coordinates when a cursor reference is unavailable.
+Filename treatment in
 Edu Dark is muted grey-magenta (#95839B), no bold or extra background. Display
 language, profile/mode, position, dictionary and useful diagnostic information
 when space permits. Do not show Git branch, Git counts, Git file state, change
@@ -1309,10 +1322,21 @@ Python 79, Markdown/TXT 120, CSV/TSV none. Proposed other defaults: Rust 100,
 C/C++ 80, Java 100, JS/TS 80, HTML/CSS 80, TOML/YAML/JSON 120; review by language.
 Each language can configure limit, and zero disables it.
 
-Soft wrap is configurable per language, with interactive `:wrap on`,
-`:wrap off`, or toggle `:wrap`. It changes active view display only and never
-source text or ruler value. Markdown default wrap off (changeable). Default
-scroll margin 2; scrollbars auto/only when content needs them.
+Soft wrap is available through `:set wrap auto` (default), `:set wrap off`,
+`:set wrap word` (prefer whitespace boundaries) and `:set wrap char`
+(grapheme boundaries). Auto resolves both mode and width for each file
+independently: Markdown and plain prose use word wrapping at 120 display
+cells; source code (including Python), config files, structured data and
+unknown/unnamed files do not wrap. Detection uses names/extensions and is
+re-evaluated after successful Save As. A manual policy overrides automatic
+recognition globally for the current checkpoint. `:set wrap-width N` limits
+manual wrapping to N display cells (excluding gutter, maximum current
+window width); zero means window width. In auto mode the stored manual
+width is retained but not applied. Per-language customization and per-view
+overrides remain planned. Word wrapping falls back to grapheme boundaries
+for long words; continuation rows have no additional line number. Display
+only, never source text or ruler value. Default scroll margin 2; scrollbars
+auto/only when content needs them.
 
 ## 9.3 Common overlays and lists
 
@@ -1336,7 +1360,12 @@ providers do not duplicate list UI.
 - Esc dismisses or returns one level; Enter selects/executes; arrow keys and
   mouse work; lists cycle where relevant. Scroll selected item into visible
   viewport; handle long lists and resized/small terminals.
-- Do not show option lists or stale results when there is no match.
+- Actionable lists do not display stale results. Empty clipboard history
+  shows Empty, and a query with no matching entries shows No matches,
+  without action controls or a 0/0 counter. A focused actionable row has
+  the same shared background as read-only Help navigation; file marks
+  remain independent. Help and the command-name list retain the longest
+  matching query prefix; clipboard history and argument pickers do not.
 - Menus display the full binding in the current profile, automatically generated.
 - Allow resize and responsive arrangement; all display state independent from
   document text. Normal editing remains accessible without overlays.
@@ -1490,7 +1519,10 @@ split closing must leave a usable editor or follow explicit quit semantics.
 - Keyboard and mouse create/select/resize/close views. Auto-balance split
   dimensions on creation by default.
 - No restoration of previous editor sessions on application start. Open
-  explicitly supplied filenames or a new empty document. Persistent
+  explicitly supplied filenames; without filenames start with no documents,
+  no file tab, line numbers or document caret. New documents require an
+  explicit command. Global commands and menus work without a document.
+  Persistent
   configuration is independent of session state.
 
 ---
@@ -1812,7 +1844,7 @@ separate built-in Markdown browser view.
 
 - Highlight headings by level, lists, links, blockquotes, tables and code.
   Fenced code blocks receive language-aware syntax coloring when available.
-- Ruler 120 columns, visual wrap configurable (`:wrap`); default off.
+- Ruler 120 columns, visual wrap configurable (`:set wrap`); auto uses word wrap at 120 columns.
 - Spellcheck prose, skip code, URL/link destinations and file paths.
 - Enter continues list; numbered lists increment number; Enter on empty item
   ends list (when appropriate and configurable).
@@ -1854,7 +1886,7 @@ Independent offline dictionary module shared by completion and spellchecking.
 - On-demand correction menu offers replacement candidates, add to user
   dictionary, ignore in current document. Select by keyboard, mouse or numeric
   menu choices. Apply replacement through edit transaction.
-- `:spell on/off`, `:spell` toggles; `:dictionary` opens active dictionary
+- planned `:set spell on/off`; `:dictionary` opens active dictionary
   selection. Settings in TOML, local user words persisted.
 - Spellcheck independent of dictionary-based completion. Disabling spelling
   checking doesn't remove the provider. Completion uses common contiguous
@@ -1946,7 +1978,7 @@ not fixed here. Do not copy theme definitions from another proprietary editor.
 Custom themes are individual TOML files in themes/; filename stem is the theme
 name. Detect new/modified custom themes without restart. Allow inheriting a
 built-in base and overriding selected semantic roles; validate and handle
-missing/invalid definitions safely. `:theme` opens common theme picker,
+missing/invalid definitions safely. planned `:set theme` opens common theme picker,
 live previews on selection, Enter commits and persists, Esc restores previous
 theme. Default and custom themes work in all three profiles.
 
@@ -2090,7 +2122,7 @@ commits/pushes. Release checked packages via GitHub when appropriate.
   and mode changes, and saved file bytes). Check supported shortcuts against
   the actual binding catalog; merely testing a function is not sufficient.
 - Q03a. Test complete UI workflows, not only whether a shortcut resolves
-  to a command. In F1, the palette, :shortcuts and future comparable menus,
+  to a command. In F1, the palette and future comparable menus,
   verify opening, source of entry, live filtering and no-match behavior,
   ranking/grouping, column arrangement, selected row and matching highlights,
   forward/reverse cycling, scrolling, focus, typed shortcuts/counts and
@@ -2347,7 +2379,8 @@ implemented through the shared mechanisms whenever possible.
 - The status bar uses spacing instead of vertical separators; only the modal
   mode text is colored, with slightly increased contrast.
 - Command palette opens empty, uses common contiguous exact/prefix/substring
-  matching, readable command/description columns and cyclic Tab completion.
+  matching with an unchanged full catalog, fixed command/description columns
+  and cyclic Tab navigation; argument values retain contextual completion.
   Save As uses an explicit separating space or direct w Tab; the common
   argument-state rules of §5.3 and §10.3 supersede the separate Save As dialog. Force-close
   commands q! and qa! deliberately discard; never execute them based only
@@ -2456,3 +2489,73 @@ a file in result-navigation mode; Shift+arrows extend a range. Enter opens marke
 files, or the focused file if none are marked. Mouse behavior is unchanged.
 Focus and marking are separate visual roles; marked filenames use a muted warm
 foreground from the theme, without checkbox prefixes.
+
+---
+
+## Clarification: read-only Help (2026-12-21)
+
+The user's request supersedes every earlier Help-specific rule permitting
+selection, replay of shortcuts/counts, Ctrl commands, F4 profile switching,
+colon/palette fallback, tutorial opening, or transition to :shortcuts from
+within F1, including the historical checkpoint notes above. Those entries
+are now informational references only. F1 is the sole Help entry point;
+it is shortcut-first at all times. The initial familiar quick reference
+is followed by the remaining catalog in one scrollable list. Filtering
+separates all exact and prefix shortcut matches before the existing
+description ranks; no paired unrelated rows in filtered results. No actions
+or other windows may be triggered from Help. All command-palette,
+argument-entry, keymap and picker execution rules remain unchanged.
+If a terminal does not report Classic Ctrl+:, use a supported terminal,
+GUI or an explicit keymap override; the former F1 fallback has intentionally
+been removed, with no new default shortcut.
+
+### Clarification: Help entry and command names
+
+Remove :shortcuts entirely, including catalog, dispatch, completion, and Help.
+F1 alone opens Help; the command palette is an executable command list, not
+another shortcut browser. A command name like w is not a physical shortcut:
+the invocation :w Enter consists of opening the palette, entering the name,
+and executing it. Help may document these established efficient invocations,
+especially in a profile with no direct key binding for the operation; this
+documentation does not offer a second execution route. Preserve the existing
+canonical direct bindings and cross-profile command names for now. Shared
+operations and argument handling remain single implementations; do not add
+redundant names or additional direct bindings for the same purpose.
+
+
+### Clarification: stable searchable Help list
+
+This supersedes earlier F1-only rules that hid nonmatching rows, paired
+quick-reference rows with different filtered row counts, or documented
+every technical fallback. The F1 window is one fixed-size passive list:
+search promotes shortcut/description matches, with all other rows in their
+original order. Uppercase shortcut query letters prioritize literal case,
+then the other case before description matches; lowercase accepts either case.
+Word beginnings are stronger than inside-word hits, and the latter rank by
+match position. Colon searches the effective palette key; colon-prefixed
+description searches cover the whole catalog; goto and go to find the same
+references. An invalid suffix retains the longest matching prefix, indicated
+in the footer. The complete input remains editable. Read-only focus follows
+navigation and never dispatches anything. The command-name list now
+shares this full-list presentation, ranking and focus model with Help.
+Only the executable palette accepts exact command invocation or deliberate
+focused-row execution. Argument completion remains contextual and filtered.
+See COMMAND_CATALOG.md for the initial executable command scope and review
+groups. Do not make Help a second executable command menu.
+
+
+### Palette scope and settings checkpoint (2026-12-21)
+
+Review EduSel first, then adapt Classic and Vim using the same operation
+catalog. The named palette initially has 14 names (15 usage rows); F1
+remains a read-only reference of effective shortcuts and selected basic
+commands. No new keybindings are introduced in this checkpoint. The removal
+of text editing names is deliberate even when a direct binding is not yet
+available in another profile. Do not delete the underlying shared operations.
+Go to line via Classic Ctrl+g retains the common argument field.
+
+The settings entry replaces standalone hints and profile commands and the
+earlier proposed config command. It shows live values and applies validated
+changes for this run; persistence and additional settings are not implemented
+yet. F4 still cycles the profile. See COMMAND_CATALOG.md for the present
+command list and the remaining binding gaps.

@@ -1,10 +1,11 @@
 //! Profile-specific key sequences resolve to shared commands. The same
 //! catalog supplies the aligned, grouped help and prefix continuations.
 use super::bindings::{BINDINGS, Op};
+use super::clipboard::ClipboardOp;
 use super::events::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
 use super::keymap::Keymap;
 use super::{Mode, Profile};
-use crate::commands::{Command, Direction, Motion, SelectionBehavior, WordKind};
+use crate::commands::{Command, Direction, IndentLanguage, LinePlacement, Motion, SelectionBehavior, WordKind};
 use Direction::{Backward as B, Forward as Fw};
 use Motion::{
     Character, DocumentEnd, DocumentStart, FirstNonWhitespace, Line, LineEnd, LineStart, Word,
@@ -25,6 +26,7 @@ pub enum Action {
     Palette,
     GoToLine,
     Notice(&'static str),
+    Clipboard(ClipboardOp),
 }
 #[derive(Default)]
 pub struct Input {
@@ -89,19 +91,6 @@ impl Input {
             self.ctrl_hint = false;
         }
         false
-    }
-    pub fn recognizes_control(&self, event: KeyEvent) -> bool {
-        event.kind != KeyEventKind::Release
-            && key_name(event).is_some_and(|token| {
-                (self.profile == Profile::Classic && token.starts_with("Ctrl+")
-                    || matches!(event.code, KeyCode::F(_)))
-                    && BINDINGS.iter().any(|b| {
-                        let k = self.keymap.key(self.profile, b);
-                        k == token
-                            || k.strip_prefix(&token)
-                                .is_some_and(|rest| rest.starts_with(' '))
-                    })
-            })
     }
     pub fn pending(&self) -> String {
         if self.ctrl_hint && self.prefix.is_empty() {
@@ -238,7 +227,7 @@ impl Input {
             count,
         })
     }
-    fn perform(&mut self, op: Op, count: u32, page: usize, shifted: bool) -> Option<Action> {
+    fn perform(&mut self, op: Op, count: u32, page: usize, shifted: bool, newline: &str) -> Option<Action> {
         if self.operator.is_some() && !matches!(op, Op::Move(_) | Op::Find(..) | Op::DeleteLines) {
             self.operator = None;
             return Some(Action::Notice("Unsupported Vim operator"));
@@ -261,6 +250,7 @@ impl Input {
                     | Op::Delete(Fw)
                     | Op::Change
                     | Op::Palette
+                    | Op::Clipboard(_)
             )
         {
             return None;
@@ -352,6 +342,16 @@ impl Input {
                 self.mode = Mode::Normal;
                 cmds(Command::DeleteToLineEnd)
             }
+            Op::OpenLine(placement) => {
+                if self.profile != Profile::Classic {
+                    self.mode = Mode::Insert;
+                }
+                cmds(Command::NewLine {
+                    placement,
+                    newline: newline.into(),
+                    language: IndentLanguage::Plain,
+                })
+            }
             Op::DeleteLines => {
                 let (change, n) = self.operator.take().unwrap_or((false, 1));
                 if change {
@@ -410,6 +410,7 @@ impl Input {
             Op::New => Action::New,
             Op::Palette => Action::Palette,
             Op::GoToLine => Action::GoToLine,
+            Op::Clipboard(op) => Action::Clipboard(op),
             Op::Count => {
                 self.count_entry = true;
                 return None;
@@ -529,13 +530,13 @@ impl Input {
                         }),
                         _ => unreachable!(),
                     };
-                    return self.perform(op, n, page, false);
+                    return self.perform(op, n, page, false, newline);
                 }
                 if let Some(token) = key_name(event)
                     && let Some(binding) = self.keymap.binding(Profile::Classic, &token)
                 {
                     let n = self.take_count();
-                    return self.perform(binding.op, n, page, false);
+                    return self.perform(binding.op, n, page, false, newline);
                 }
                 if ctrl || shift && matches!(event.code, Up | Down) {
                     self.reset_sequence();
@@ -613,7 +614,11 @@ impl Input {
                             group: None,
                         }));
                     }
-                    Enter if typing => return Some(insert(newline.into())),
+                    Enter if typing => return Some(cmds(Command::NewLine {
+                        placement: LinePlacement::AtSelection,
+                        newline: newline.into(),
+                        language: IndentLanguage::Plain,
+                    })),
                     Tab if typing && !shift => return Some(insert("\t".into())),
                     Char(c) if typing && !c.is_control() => return Some(insert(c.to_string())),
                     _ => {}
@@ -649,7 +654,7 @@ impl Input {
                 if let Some((change, _)) = self.operator {
                     if change == (c == 'c') {
                         let n = self.take_count();
-                        return self.perform(Op::DeleteLines, n, page, false);
+                        return self.perform(Op::DeleteLines, n, page, false, newline);
                     }
                     self.reset_sequence();
                     return None;
@@ -680,6 +685,10 @@ impl Input {
         };
         let exact = self.keymap.binding(self.profile, &sequence);
         if let Some(binding) = exact {
+            if event.kind == KeyEventKind::Repeat && matches!(binding.op, Op::Clipboard(_)) {
+                self.reset_sequence();
+                return None;
+            }
             self.prefix.clear();
             let counted = self.count > 0;
             let count = self.take_count();
@@ -691,7 +700,7 @@ impl Input {
             {
                 return Some(self.motion(Motion::GoToLine(u64::from(count - 1)), 1, false));
             }
-            return self.perform(binding.op, count, page, false);
+            return self.perform(binding.op, count, page, false, newline);
         }
         if self.keymap.has_prefix(self.profile, &sequence) {
             self.prefix = sequence;
@@ -718,6 +727,7 @@ pub fn key_name(event: KeyEvent) -> Option<String> {
         return None;
     }
     let name = match event.code {
+        Char(' ') if !ctrl => "Space".into(),
         Char(';') if ctrl && shift => ":".into(),
         Char(c) => {
             if ctrl {
@@ -736,6 +746,7 @@ pub fn key_name(event: KeyEvent) -> Option<String> {
         PageDown => "PageDown".into(),
         F(n) if (2..=12).contains(&n) && n != 4 && event.modifiers.is_empty() => format!("F{n}"),
         Esc => "Esc".into(),
+        Enter => "Enter".into(),
         Backspace => "Backspace".into(),
         Delete => "Delete".into(),
         _ => return None,
@@ -751,10 +762,11 @@ pub fn key_name(event: KeyEvent) -> Option<String> {
         name
     })
 }
-/// Execute only a registered key sequence, through the ordinary dispatcher.
-/// The help list never parses arbitrary query text into key events.
+// Replay registered sequences only in binding-registry tests. The
+// runtime help is informational and has no path to this dispatcher.
+#[cfg(test)]
 impl Input {
-    pub fn run_help(
+    fn replay_binding(
         &mut self,
         sequence: &str,
         count: Option<u32>,
@@ -777,6 +789,7 @@ impl Input {
     }
 }
 
+#[cfg(test)]
 fn event_from_token(token: &str) -> KeyEvent {
     let (token, mut mods) = token
         .strip_prefix("Ctrl+")
@@ -786,6 +799,7 @@ fn event_from_token(token: &str) -> KeyEvent {
         t
     });
     let code = match token {
+        "Space" => KeyCode::Char(' '),
         "Left" => KeyCode::Left,
         "Right" => KeyCode::Right,
         "Up" => KeyCode::Up,
@@ -794,6 +808,7 @@ fn event_from_token(token: &str) -> KeyEvent {
         "End" => KeyCode::End,
         "PageUp" => KeyCode::PageUp,
         "PageDown" => KeyCode::PageDown,
+        "Enter" => KeyCode::Enter,
         "Backspace" => KeyCode::Backspace,
         "Delete" => KeyCode::Delete,
         "Esc" => KeyCode::Esc,
@@ -928,6 +943,7 @@ mod tests {
                     | (Op::Palette, Some(Action::Palette))
                     | (Op::GoToLine, Some(Action::GoToLine)) => true,
                     (Op::Buffer(a), Some(Action::Buffer(b))) => *a == b,
+                    (Op::Clipboard(a), Some(Action::Clipboard(b))) => *a == b,
                     (
                         Op::Move(_) | Op::Page(_) | Op::Find(..) | Op::SelectChar | Op::Visual,
                         Some(Action::Command(Command::Move { .. })),
@@ -936,6 +952,7 @@ mod tests {
                         Op::SelectLines(a),
                         Some(Action::Command(Command::SelectLines { direction: b, .. })),
                     ) => *a == b,
+                    (Op::OpenLine(a), Some(Action::Command(Command::NewLine { placement: b, .. }))) => *a == b,
                     (Op::SelectAll, Some(Action::Command(Command::SelectAll)))
                     | (
                         Op::Cancel,
@@ -990,8 +1007,8 @@ mod tests {
                     }
                     original.reset_sequence();
                     custom.reset_sequence();
-                    let expected = original.run_help(binding.key(profile), count, 20, "\n");
-                    let actual = custom.run_help("F2", count, 20, "\n");
+                    let expected = original.replay_binding(binding.key(profile), count, 20, "\n");
+                    let actual = custom.replay_binding("F2", count, 20, "\n");
                     assert_eq!(
                         format!("{actual:?}"),
                         format!("{expected:?}"),
@@ -1117,7 +1134,22 @@ mod tests {
             )
             .is_none()
         );
-        assert!(i.key(event('x'), 20, "\n").is_none());
+        assert!(matches!(
+            i.key(event('x'), 20, "\n"),
+            Some(Action::Clipboard(ClipboardOp::Cut))
+        ));
+        assert!(
+            i.key(
+                KeyEvent::new_with_kind(
+                    KeyCode::Char('x'),
+                    KeyModifiers::CONTROL,
+                    KeyEventKind::Repeat
+                ),
+                20,
+                "\n"
+            )
+            .is_none()
+        );
     }
 
     #[test]

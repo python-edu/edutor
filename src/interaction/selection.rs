@@ -1,4 +1,19 @@
 //! Frontend-independent selection of ordered list entries.
+/// Wrap focus over an ordered result list. No focus exists for an empty list.
+pub fn cycle_index(current: Option<usize>, len: usize, backwards: bool) -> Option<usize> {
+    if len == 0 { return None; }
+    Some(match current {
+        Some(i) if backwards => (i.min(len - 1) + len - 1) % len,
+        Some(i) => (i.min(len - 1) + 1) % len,
+        None if backwards => len - 1,
+        None => 0,
+    })
+}
+/// Shared window calculation for result lists (focus must remain visible).
+pub fn visible_start(focus: usize, len: usize, capacity: usize) -> usize {
+    focus.saturating_sub(capacity.saturating_sub(1)).min(len.saturating_sub(capacity))
+}
+
 #[derive(Default)]
 pub struct ListSelection {
     selected: std::collections::BTreeSet<usize>,

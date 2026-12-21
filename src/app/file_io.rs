@@ -1,6 +1,6 @@
 //! File lifecycle workers. No terminal or key bindings; immutable document
 //! revisions, checked source identity and same-directory atomic publication.
-use edutor::{
+use crate::{
     document::DocumentSnapshot,
     text::{SourceStamp, TextBuffer, TextError},
 };
@@ -28,7 +28,7 @@ impl Target {
 
     /// The observed target is a precondition, not permission to overwrite
     /// a subsequent revision of the same path.
-    fn verify(&self) -> Result<Option<fs::Permissions>, String> {
+    pub(super) fn verify(&self) -> Result<Option<fs::Permissions>, String> {
         let path = self.path();
         match self {
             Self::New(_) => match fs::symlink_metadata(path) {
@@ -66,9 +66,9 @@ impl Target {
     }
 }
 
-struct Temp(PathBuf);
+pub(super) struct Temp(PathBuf);
 impl Temp {
-    fn new(parent: &Path) -> io::Result<Self> {
+    pub(super) fn new(parent: &Path) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let mut builder = DirBuilder::new();
         #[cfg(unix)]
@@ -86,7 +86,7 @@ impl Temp {
             }
         }
     }
-    fn data(&self) -> PathBuf {
+    pub(super) fn data(&self) -> PathBuf {
         self.0.join("data")
     }
 }
@@ -197,7 +197,7 @@ pub(super) fn watch(source: Arc<SourceStamp>, clean: bool) -> Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use edutor::document::{Document, DocumentId, HistoryLimits};
+    use crate::document::{Document, DocumentId, HistoryLimits};
 
     #[test]
     fn checked_publication_and_conflict() {

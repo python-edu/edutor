@@ -1,6 +1,8 @@
 # Edutor
 
-Independent keyboard- and mouse-friendly terminal editor, written in Rust.
+Independent keyboard- and mouse-friendly text editor, written in Rust.
+The terminal frontend is stable at the current checkpoint; the desktop
+frontend is experimental.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
 
@@ -19,26 +21,86 @@ cargo build --release --locked
 ./target/release/edutor examples/editor-test.md examples/editor-test.py
 ```
 
+### Launching Edutor
+
+- An interactive terminal, including SSH, selects TUI automatically. The
+  presence of a graphical desktop does not change this.
+- `edutor --tui FILE` explicitly selects the terminal frontend.
+- `edutor --gui FILE` explicitly selects the experimental graphical frontend.
+  Build with `cargo build --release --features gui` to enable it.
+  A build without that feature reports a clear error for GUI launches.
+- `edutor -- --gui` opens a file literally named `--gui`.
+- Help (`--help`) and version (`--version`) work without either frontend.
+
+The command opens an empty window when no filenames are provided. Both
+frontends use the same application, commands and cell painter. The first
+GUI checkpoint does not yet include IME preedit display,
+installation/desktop entries or verified platform parity.
+
+### Editing
+
+- Explicit clipboard commands work in both hosts. Classic: Ctrl+c, Ctrl+x,
+  Ctrl+v; EduSel/Vim: y copies the current selection, p/P insert the
+  internal clipboard after/before, Space+p/Space+P insert the system
+  clipboard after/before. Ordinary editing uses direct bindings, not the
+  command palette.
+- Copy/cut update the internal clipboard and attempt system clipboard
+  publication; internal paste remains available without a display server
+  or native clipboard service. A system paste never silently falls back
+  to internal content. Ordinary deletion and replacement update only the
+  internal clipboard. Undo/Redo does not modify clipboard history.
+- Clipboard history: Space h in EduSel/Vim; Classic Ctrl+: then history,
+  Enter (also :history in the modal palette). Search the bounded text
+  preview or source; Up/Down, Tab/Shift+Tab and mouse select a result;
+  Enter pastes the original text without changing either clipboard.
+  Ctrl+p pins/unpins, Delete removes the selected entry, Ctrl+k clears
+  unpinned history, Esc closes. Up to 100 entries and 64 MiB payloads,
+  in memory across open documents/profiles; pinned entries remain until
+  explicitly removed or restart. External content is observed on system paste and when opening history,
+  not by polling the OS. An unchanged clipboard is not reimported after
+  removal or clearing of entries. Adjacent single-character deletions in the same
+  direction at one caret, within a two-second interval, are grouped in
+  history in document order; the internal clipboard still holds the last
+  individual deletion. Movement, selection or another operation starts a
+  new history entry. Structured linewise/multi-range distribution and
+  configurable persistence remain pending.
+
+
 - F4 cycles Classic → EduSel → Vim → Classic without reopening documents.
-- F1 opens quick help. Its final entry or :shortcuts opens the whole list.
-  Type a shortcut or descriptive word to search; actual exact/prefix shortcuts
-  precede description matches. Matching text is highlighted, and the
-  selected row uses a brighter grey-magenta foreground in both columns.
-  Match highlights are visible only during search. Related actions share a
-  leading description word; Save and Insert variants keep their logical order
-  within the same match rank.
-  Tab/Shift+Tab cycles choices, Enter runs
-  the selected shortcut. After Tab, type an exact shortcut to select it
-  directly, then Enter. For countable operations, type a number alone
-  or a complete counted shortcut (e.g. 5l or 5h in EduSel/Vim). Esc closes;
-  Backspace returns to search.
-  Classic Ctrl shortcuts execute directly from Search focus. Ctrl+: opens
-  the palette from help (plain colon also works inside Classic help).
-  In EduSel and Vim, colon from F1 opens exactly the same empty palette.
+- F1 opens one fixed-size, read-only searchable help list. F1 is its only
+  keyboard entry point. Effective shortcuts and basic command references
+  are grouped by their leading action word, without technical fallback
+  duplicates. Search promotes shortcut matches and then description matches;
+  unmatched entries stay visible below in their default order. Lowercase
+  shortcut query letters accept both cases; uppercase prioritizes its own
+  case, then the opposite case before longer shortcut prefixes and description hits. Description prefixes
+  and word beginnings precede inside-word hits; goto also finds Go to,
+  and :ope finds Open file actions and the palette reference; Insert line
+  actions are separate. A lone colon also finds Ctrl+: references
+  in Classic. If a suffix has no match, Help keeps the longest matching
+  prefix (e.g. filr retains fil) and names it in the footer. Matching
+  characters use muted yellow-green. Use arrows, PageUp/PageDown, Tab or
+  the mouse wheel to navigate with a visible focused row; Backspace
+  edits the query, Delete clears it, Esc/F1 closes. Enter does nothing.
+  Ctrl shortcuts, F4 and colon are search input, never commands while Help
+  is open. To execute :o, close Help and open the command palette first.
+- The command palette (Ctrl+: in Classic, : in EduSel and Vim) searches and
+  executes command names and their descriptions, not physical key bindings.
+  It uses the same fixed columns, full-list live ranking, longest matching
+  prefix and colors as F1. Commands stay on the left; descriptions stay on
+  the right. All nonmatching commands remain below the matches, including
+  on a typo. Tab/Shift+Tab and arrows focus rows without changing the query.
+  Empty clipboard history still shows Empty; argument lists remain contextual.
+  See COMMAND_CATALOG.md for the current executable commands and search groups.
+  For example, w is the Save command; :w Enter is its modal invocation,
+  documented in Help where appropriate. Ctrl+s is a separate direct binding
+  for the same operation in Classic, not a second palette command.
 - Holding Ctrl in Classic opens hints when the terminal supplies standalone
   modifier press/release events; Ctrl+g and Ctrl+k execute directly.
 - Click a buffer name above the document to switch buffers.
 - Classic: Ctrl+N/P; EduSel: g n / g p; Vim: :bn / :bp.
+- Starting without filenames opens an empty window. Use the New or Open
+  command to create or open a document; global Help and palette work immediately.
 - Classic: Ctrl+S saves, Ctrl+Q closes the current document (last closes the
   editor). Modal profiles: :w saves, :q closes the active buffer. In every
   profile :wq saves and closes, :wqa saves all modified buffers and quits,
@@ -49,15 +111,13 @@ cargo build --release --locked
   or lines; the portable count entry is Ctrl+U then 5. Ctrl+K deletes
   current/selected lines; count then Ctrl+K deletes N lines. Ctrl+L is
   unassigned. Normal digits type normally; Esc cancels a pending count.
-- Shared palette commands `:select-lines 5` and `:delete-lines 5` work in
-  every profile, using the same operations as the corresponding key bindings.
 - Classic Ctrl+Shift+S opens the Save As path input. Ctrl+: opens the command
   palette. In modal profiles use `:` directly. F2 and F3 are unassigned
-  by default. The existing F1 palette entry remains available.
+  by default. Help is informational; close it before opening the palette.
 - Classic Ctrl+G, line number and Enter jumps to that line; entering a
   count and pressing Ctrl+G makes the same absolute jump (e.g. Ctrl+5,
-  Ctrl+G). For relative movement without selection, use palette
-  move-up N / move-down N. Ctrl+Up/Down without a count jumps to document start/end.
+  Ctrl+G). A counted relative jump without selection is still pending in
+  Classic; Ctrl+Up/Down without a count jumps to document start/end.
   Ctrl+E then h/l/s selects to line start/end/first nonblank character,
   exactly like EduSel gh/gl/gs. Esc cancels at the active character.
   No separate
@@ -82,18 +142,39 @@ cargo build --release --locked
   Type a relative, absolute or ~/ path, Tab/Shift+Tab to cycle matches,
   edit the completed name, and Enter to save; Enter on a directory navigates
   into it. Existing distinct targets still require confirmation. Open (`o`),
-  goto, profile, hints and count commands use the same argument handling.
+  direct Go to line (Ctrl+g) and settings (set) use the same argument handling.
   The contextual path listing covers the current/explicit directory; the
   full recursive file picker remains pending.
-- Command palette starts empty and searches descriptions (exact, prefix,
-  substring); an exact command token shows its command family. Intentional
-  suggestions update immediately. Tab/Shift+Tab
-  cycle matching command names or argument values. The bottom bar shows
+- Command palette starts empty and immediately promotes exact command names,
+  name prefixes, and description matches without removing any row. Tab and
+  arrows browse the complete command list; exact w/o followed by Tab still
+  enters the associated path field. The bottom bar shows
   profile, separately colored modal state, abbreviated path, line position,
   and right-aligned clickable F1 Help; byte offsets are not shown.
   q! discards the active buffer; qa! discards all and exits. Enter must
-  explicitly execute the command; search text is not an implicit action.
-- `:hints off` and `:hints on` disable or enable prefix menus for this run.
+  explicitly execute an exact command or a focused row; a descriptive
+  search first focuses a result and never executes an incomplete matching prefix.
+- The palette follows the EduSel reference scope in all three profiles:
+  file/buffer commands, clipboard history, settings and diagnostics. Ordinary
+  editing and movement commands are no longer named palette commands.
+  Some direct bindings remain pending; see COMMAND_CATALOG.md.
+- Use `:set` (Classic: Ctrl+: then set) to see current settings and choose
+  a setting and value with Tab/arrows and Enter. `:set hints off` /
+  `:set hints on` control automatic prefix menus; `:set profile edusel`,
+  `:set profile classic` and `:set profile vim` switch profiles.
+  Use `:set numbers relative`, `:set numbers absolute` or `:set numbers off`.
+  Relative is the default in all profiles; the cursor line has its actual
+  number. Off removes the gutter, and status positions remain absolute.
+  `:set wrap auto` (default) resolves wrapping for each file: Markdown and
+  plain text use word wrap at 120 columns, source code and structured data
+  remain unwrapped. Unknown/unnamed files also remain unwrapped. File names
+  and extensions are recognized without scanning the document; successful
+  Save As re-evaluates the policy. `:set wrap off`, `:set wrap word` and
+  `:set wrap char` explicitly override automatic detection for all buffers.
+  Continuations are not numbered; the status position and editing motions
+  remain logical. Mouse scrolling is visual. During progressive opening
+  wrap takes effect when the document is adopted. Set applies changes
+  immediately and persists them. F4 still cycles profiles for the run only.
 
 For Kitty, add these conditional mappings to `~/.config/kitty/kitty.conf`
 to give Edutor the shifted shortcuts only while it is active:
@@ -106,7 +187,7 @@ map --when-focus-on var:edutor_active ctrl+shift+n
 Reload Kitty's configuration (e.g. `kill -SIGUSR1 "$KITTY_PID"` inside Kitty on Linux) or restart Kitty. Edutor sets the Kitty window
 variable on entry and clears it on a normal exit. Requires a Kitty version
 supporting conditional mappings. Edutor never changes your terminal config;
-The existing F1 palette entry, then `w filename`, Enter works without the shifted shortcut.
+Use the palette shortcut (Ctrl+: in Classic or : in a modal profile), then `w filename`, Enter if the shifted shortcut is unavailable. If Classic Ctrl+: is not reported, configure its binding or use the GUI.
 A terminal multiplexer or global OS shortcut may still consume events.
 
 The profiles are not complete emulations. The released Vim subset includes
@@ -115,9 +196,40 @@ line) and cc operators. Unfinished Vim word-end/find variants, visual line mode,
 generalized operators and the browsable :w Tab file picker are withheld.
 The shared line commands already have common operation IDs. Full profile
 parity, the interactive shortcut editor and additional keymap contexts,
-the shared file picker, clipboard history, search, general TOML settings,
+the remaining picker features, structured clipboard payloads, search, expanded TOML settings,
 syntax highlighting and LSP are pending.
 `PROJECT_STATUS.md` records the tested scope and limitations.
+
+## Configuration
+
+On first launch Edutor creates a commented `config.toml`, next to
+`keymaps.toml`, in `$XDG_CONFIG_HOME/edutor` (fallback `~/.config/edutor`)
+or `%APPDATA%/edutor` on Windows. Uncomment or edit the assignments:
+
+```toml
+[editor]
+profile = "edusel"
+numbers = "relative"
+wrap = "auto"
+wrap_width = 0
+
+[hints]
+enabled = true
+```
+
+Omitted assignments use built-in defaults (classic, relative, auto, width 0, true).
+No active configuration is required. `:set wrap-width 83` sets the manual
+wrapping limit to 83 display cells, excluding the gutter. Zero uses the
+available window width; a narrower window always limits wrapping. In auto
+mode the detected file type controls both mode and width: the stored manual
+width is retained but ignored until word/char is explicitly selected.
+A valid external file change reloads the full settings snapshot; invalid
+changes keep the current settings and report an error. Only `:set` writes the selected setting, preserving other values and user
+comments. External reloads do not write the file. If saving fails, the
+setting applies only to the current session and an error is displayed.
+Automatic migration of older template annotations remains pending.
+During progressive file opening, a preview with no reliable cursor reference
+uses known absolute numbers, or no numbers when coordinates are unknown.
 
 ## Documentation
 
@@ -152,7 +264,7 @@ of a sequence (e.g. `"z z"`); letters in modal profiles are case-sensitive.
 Use an explicit `Ctrl+Shift+` modifier for shifted Control shortcuts.
 Edit the existing tables rather than creating duplicate tables. The effective
 map is applied after validation, including swaps and prefix collisions.
-F1, :shortcuts and prefix hints use the actual binding. The old binding is
+F1 and prefix hints use the actual binding. The old binding is
 removed, and a bad configuration keeps the last valid map (embedded defaults
 on initial launch). Remove or comment an assignment to restore its default.
 The configuration is re-read in the background approximately every 500 ms
@@ -162,5 +274,13 @@ This checkpoint supports configurable catalog operations in the normal
 context of all three profiles; the same applicable Vim motion bindings are
 used in Visual. Ordinary typing/navigation, Esc, the count grammar,
 F1/F4, and the Vim operator grammar are protected. Other contexts and the
-interactive :config shortcut editor remain pending. Only the listed
+interactive :set shortcut editor remain pending. Only the listed
 operations in the generated template are currently editable.
+
+### Inserting a new line
+
+- EduSel and Vim (Normal): `o` opens a line below, `O` above, and enters Insert.
+- Classic: Ctrl+Enter / Ctrl+Shift+Enter (when reported by the frontend).
+- Enter while typing uses the same indentation planner. Existing whitespace
+  and newline convention are preserved; initial Python/TOML language fallback
+  does not require LSP. Full configurable indentation remains pending.
