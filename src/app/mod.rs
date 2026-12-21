@@ -80,6 +80,7 @@ struct Buffer {
     numbers: Numbers,
     wrap: WrapPolicy,
     wrap_width: u16,
+    column: status::Column,
     newline: &'static str,
     message: String,
     prompt: Option<Prompt>,
@@ -114,6 +115,7 @@ impl Buffer {
             numbers: Numbers::default(),
             wrap: WrapPolicy::default(),
             wrap_width: 0,
+            column: status::Column::default(),
             newline: "\n",
             message: String::new(),
             prompt: None,
@@ -442,18 +444,18 @@ impl Buffer {
                 .map(|column| column.saturating_sub(ready.view.left)),
             _ => None,
         };
-        let (rows, gutter, status) = match self.state() {
+        let (rows, gutter, status) = match self.state.as_ref().expect("active app state") {
             State::Opening(opening) => {
                 let (rows, gutter) = opening.rows(self.size)?;
                 (Some(rows), gutter, opening.status())
             }
             State::Ready(ready) => {
                 let text = ready.document.text();
-                let pos = text.byte_position(ready.view.head(text)?)?;
+                let position = self.column.position(&ready.document, ready.view.head(text)?)?;
                 (
                     Some(ready.view.rows(text, self.size, Some(0))?),
                     ready.view.gutter(self.size, text.line_count()),
-                    format!("Ln {}/{}", pos.line.get() + 1, text.line_count()),
+                    position,
                 )
             }
             State::Handoff(_) => (

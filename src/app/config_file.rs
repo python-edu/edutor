@@ -204,11 +204,23 @@ fn annotate_settings(source: &str) -> Result<String, String> {
             let first = if generated { i - 3 } else { i };
             let mut replacement: Vec<String> = annotation.split_inclusive('\n').map(str::to_owned).collect();
             replacement.push(if active { lines[i].clone() } else { example });
+            let mut first = first;
+            while first > start && lines[first-1].trim().is_empty() {
+                first -= 1;
+            }
+            replacement.insert(0, newline.to_owned());
             lines.splice(first..=i, replacement);
         } else if !active {
             if end > 0 && !lines[end-1].ends_with('\n') { lines[end-1].push_str(newline); }
-            let block = format!("{newline}{annotation}{example}");
+            let separator = if end > 0 && !lines[end-1].trim().is_empty() { newline } else { "" };
+            let block = format!("{separator}{annotation}{example}{newline}");
             lines.splice(end..end, block.split_inclusive('\n').map(str::to_owned));
+        }
+    }
+    for i in (1..lines.len()).rev() {
+        let header = lines[i].trim().split('#').next().unwrap_or("").trim();
+        if matches!(header, "[editor]" | "[hints]") && !lines[i-1].trim().is_empty() {
+            lines.insert(i, newline.to_owned());
         }
     }
     let output = lines.concat();
@@ -351,6 +363,20 @@ mod tests {
         assert!(new.contains("# numbers = \"relative\""));
         assert_eq!(new.matches("# Interaction profile").count(), 1);
         assert_eq!(annotate_settings(&new).unwrap(), new);
+    }
+
+    #[test]
+    fn migrated_settings_separate_generated_blocks_and_sections() {
+        for newline in ["\n", "\r\n"] {
+            let old = "[editor]\n# Visual wrapping (auto = file type)\n# Values: auto, off, word, char\n# Default: \"auto\"\nwrap = \"off\"\n# Manual wrap columns (0 = window)\n# Values: integer 0..10000 (0 = window)\n# Default: 0\nwrap_width = 0\n[hints]\n# personal comment\nenabled = true\n".replace('\n', newline);
+            let new = annotate_settings(&old).unwrap();
+            assert!(new.contains(&format!("wrap = \"off\"{newline}{newline}# Manual wrap columns")));
+            assert!(new.contains(&format!("# ruler = \"auto\"{newline}{newline}[hints]")));
+            assert!(new.contains("# personal comment"));
+            assert_eq!(Settings::parse(&new).unwrap(), Settings::parse(&old).unwrap());
+            assert_eq!(annotate_settings(&new).unwrap(), new);
+        }
+        assert_eq!(annotate_settings(&Settings::template()).unwrap(), Settings::template());
     }
 
     #[test]

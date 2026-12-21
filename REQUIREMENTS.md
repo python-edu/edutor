@@ -1229,7 +1229,8 @@ override embedded values.
 
 Active assignments remain next to their explanatory comments, not gathered at
 the top. If the user uncomments a line, it becomes active; restore missing
-standard documentation/default comments. When an option is reset, restore its
+standard documentation/default comments. Separate generated option blocks and
+sections with a blank line. When an option is reset, restore its
 commented default example rather than storing an override unnecessarily.
 
 Use a TOML editing technique that preserves comments, structure and user text.
@@ -1294,7 +1295,8 @@ Minimal default layout:
 - status bar with a small margin on both sides and no vertical separators.
   Left: profile, modal mode where applicable, then current document path
   (use `~` for home; when too long prefer a shorter working-directory-relative
-  path, then elide to fit). Right: human-readable line position (e.g. Ln 35/85)
+  path, then elide to fit). Right: human-readable line and logical grapheme column (e.g. Ln 35/85 Col 17),
+  counted from one independently of visual wrapping, horizontal offset and gutter
   followed by permanently visible clickable F1 Help. Omit byte-offset and
   byte-count fields from the user status bar. Preserve important save/error
   and opening feedback in limited width; normal status text uses the Edu Dark

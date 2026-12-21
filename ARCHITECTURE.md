@@ -1847,3 +1847,15 @@ for the gutter and horizontal scroll; selected glyphs retain selection
 background. Visual rows use their own display columns when wrapped. During raw
 preview and handoff the guide is suppressed until layout coordinates are
 stable. No changes to document text or frontend-specific policy.
+
+### Absolute cursor status
+
+The shared application status uses the actual display caret and logical
+one-based grapheme columns (not UTF-8 bytes or visual screen cells). A
+per-buffer prefix cache is stamped with document version and logical line
+start. It counts via the existing chunked grapheme adapter, with bounded
+passes for extremely long physical lines, displaying an ellipsis until an
+exact column is available. The host poll loop continues redraws only while
+the active buffer has pending position work. Wrapping and gutter geometry
+do not affect the coordinate. On narrow windows the status falls back to
+the line position before dropping the entire coordinate.

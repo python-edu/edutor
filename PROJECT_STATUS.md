@@ -1172,7 +1172,7 @@ and Rust distribution host DNS resolution failed. This is not a release.
   172 library, 12 binary, 7 CLI (191 total) passed on Linux.
 - Language-specific customization remains pending.
 
-## Configuration annotation migration and visual ruler (pending user test)
+## Configuration annotation migration and visual ruler (confirmed on Linux)
 
 - Restore missing or outdated standard generated annotations in section-based
   TOML at startup and on set; preserve active values and user text.
@@ -1180,7 +1180,19 @@ and Rust distribution host DNS resolution failed. This is not a release.
   override. No source modification, wrapping remains independent.
 - Six new regression tests covering migration, preservation, validation,
   classification, shared frame policy and selection/overflow paint priority.
-  Expected 178 library, 12 binary, 7 CLI (197 total); Rust compilation
-  and runtime verification remain with the user.
+  178 library, 12 binary, 7 CLI (197 total) passed on Linux. User also
+  confirmed migration and committed the checkpoint.
 - Per-language overrides, reset-to-default and unusual TOML annotation
   migration remain future work.
+
+## Configuration spacing and cursor column (pending user test)
+
+- Preserve blank-line separation of generated option annotations and table
+  headers, including when migrating existing settings with active overrides.
+- Actual one-based logical grapheme column in shared GUI/TUI status,
+  independent of wraps and scrolling; bounded cached computation for long
+  lines, no position shown for an empty editor window.
+- Three new library tests and expanded terminal smoke coverage; expected
+  181 library, 12 binary, 7 CLI (200 total). Compilation and execution
+  remain with the user.
+- Number-gutter visual refinement awaits comparison with Flow Edu settings.

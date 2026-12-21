@@ -426,11 +426,16 @@ impl Editor {
         self.key_events.is_some()
     }
 
+    fn column_pending(&self) -> bool {
+        self.buffers.get(self.active).is_some_and(|buffer|
+            matches!(buffer.state(), crate::app::State::Ready(_)) && buffer.column.pending())
+    }
+
     /// The host can sleep this long before checking background work again.
     pub fn poll_interval(&self) -> Duration {
         let loading = self.palette.as_ref().is_some_and(Palette::loading)
             || matches!(self.prompt(), Some(Prompt::SaveAs(p)) if p.loading());
-        if !loading && self.buffers.iter().all(Buffer::idle) && self.prefix.is_empty() {
+        if !loading && !self.column_pending() && self.buffers.iter().all(Buffer::idle) && self.prefix.is_empty() {
             Duration::from_millis(100)
         } else {
             Duration::from_millis(5)
@@ -480,7 +485,7 @@ impl Editor {
             self.hint_visible = visible;
             changed = true;
         }
-        Ok(changed)
+        Ok(changed || self.column_pending())
     }
     fn tabs(&self) -> Vec<Tab> {
         let n = self.buffers.len();

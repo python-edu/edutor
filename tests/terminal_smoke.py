@@ -1238,7 +1238,9 @@ def palette_arguments_and_status(binary, directory):
     try:
         terminal.expect((b"Classic", b"Ln 1/2", b"F1 Help"))
         status = ESCAPE.sub(b"", terminal.output).split(b"F1 Help")[-2].rsplit(b"Classic",1)[-1]
-        assert b"Ln 1/2" in status and b"byte " not in status and b"|" not in status
+        assert b"Ln 1/2 Col 1" in status and b"byte " not in status and b"|" not in status
+        terminal.action(b"\x1b[C", b"Ln 1/2 Col 2")
+        terminal.action(b"\x1b[D", b"Ln 1/2 Col 1")
         assert b"\x1b[38;2;132;141;136m" in terminal.output
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
         # Colon is search text in Help; open the palette separately.

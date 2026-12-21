@@ -181,15 +181,31 @@ impl<'a> Graphemes<'a> {
 
     /// Count logical extended graphemes, not visual cells.
     pub(super) fn column(&mut self, start: ByteOffset, end: ByteOffset) -> Result<u64> {
+        Ok(self.column_prefix(start, end, u64::MAX)?.1)
+    }
+
+    /// Count a bounded prefix so a presentation request cannot lock the UI
+    /// on a physical line that spans megabytes. Return the last full boundary,
+    /// its distance from start, and whether the requested endpoint was reached.
+    pub(crate) fn column_prefix(
+        &mut self,
+        start: ByteOffset,
+        end: ByteOffset,
+        limit: u64,
+    ) -> Result<(ByteOffset, u64, bool)> {
         let mut cursor = GraphemeCursor::new(start.get() as usize, self.len, true);
+        let mut last = start;
         let mut count = 0;
-        while cursor.cur_cursor() < end.get() as usize {
+        while last < end && count < limit {
             match self.step(&mut cursor, Direction::Forward)? {
-                Some(boundary) if boundary <= end.get() as usize => count += 1,
-                _ => break,
+                Some(boundary) if boundary <= end.get() as usize => {
+                    last = ByteOffset::new(boundary as u64);
+                    count += 1;
+                }
+                _ => return Ok((last, count, true)),
             }
         }
-        Ok(count)
+        Ok((last, count, last == end))
     }
 
     pub(super) fn at_column(
