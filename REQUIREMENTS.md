@@ -1293,21 +1293,25 @@ Minimal default layout:
 - Separate ordinary profile field and (only when modal) mode field;
   distinct subdued mode-name foregrounds, with the same status background;
 - status bar with a small margin on both sides and no vertical separators.
-  Left: profile, modal mode where applicable, then current document path
+  Left: local time (HH:MM), profile, modal mode where applicable, then current document path
   (use `~` for home; when too long prefer a shorter working-directory-relative
   path, then elide to fit). Right: human-readable line and logical grapheme column (e.g. Ln 35/85 Col 17),
   counted from one independently of visual wrapping, horizontal offset and gutter
   followed by permanently visible clickable F1 Help. Omit byte-offset and
   byte-count fields from the user status bar. Preserve important save/error
   and opening feedback in limited width; normal status text uses the Edu Dark
-  Python comment foreground #848D88; only modal mode text is colored
-  differently. Never change document content to shorten a path.
+  Python comment foreground #848D88; modal mode text and the numeric column
+  value (muted light orange) have independent accents. Time is omitted first
+  when space is insufficient. Never change document content to shorten a path.
 - vertical/horizontal scrollbar only when needed, per split;
 - transient overlays, no permanent sidebar or oversized menu by default.
 
 Show only existing lines, including one line in an empty document. Default line
 numbers are relative in all profiles (absolute or hidden configurable). The
 primary cursor row shows its actual one-based number; off removes the gutter.
+Use a right-aligned minimum four-digit number field with a diagnostic symbol
+cell and one blank cell on each side of the number. Grow for larger counts;
+compact on extremely narrow panes. Do not show invented diagnostic markers.
 The status line always reports absolute positions. Progressive previews may
 show known absolute coordinates when a cursor reference is unavailable.
 Filename treatment in
@@ -1404,7 +1408,16 @@ Opening a file elsewhere does not change working directory.
 One picker for all profiles, shared by opening and Save As. List plus optional
 preview, name and path, keyboard/mouse support, scroll/cycle behavior, direct
 path entry. Directories also shown after file matches so user can navigate.
-Preview is bounded and does not eagerly load a massive file.
+Preview is bounded and does not eagerly load a massive file. Use a single
+list-and-preview presentation for path browsing, recursive file lookup and
+content results; their providers have distinct scopes and query semantics.
+Preview follows the focused item, not the set of Space-marked files. It is
+read-only and independent of document opening; no LSP or full parsing on focus.
+Use the unsaved in-memory snapshot for an already-open document. Cancel/drop
+obsolete work, bound preview memory and I/O, and keep typing responsive.
+Content search results preview the matching line and surrounding text; ordinary
+file results preview the beginning of the file. On narrow windows prioritize
+the list and allow toggling the preview.
 
 Shared contiguous filtering rules (used by all selector lists and completion):
 exact match, then prefix match, then substring match; **never fuzzy matching
@@ -2387,7 +2400,8 @@ implemented through the shared mechanisms whenever possible.
 ## Clarifications after interactive checkpoint 0.0.13
 
 - The status bar uses spacing instead of vertical separators; only the modal
-  mode text is colored, with slightly increased contrast.
+  mode text is colored, with slightly increased contrast (superseded for
+  the numeric column accent and clock by §9.1).
 - Command palette opens empty, uses common contiguous exact/prefix/substring
   matching with an unchanged full catalog, fixed command/description columns
   and cyclic Tab navigation; argument values retain contextual completion.

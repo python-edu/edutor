@@ -36,6 +36,7 @@ pub const NORMAL_MODE: Rgb = rgb(0xC6C8A8);
 pub const INSERT_MODE: Rgb = rgb(0xA2C9E0);
 pub const VISUAL_MODE: Rgb = rgb(0xD2BAD9);
 
+pub const STATUS_COLUMN: Rgb = rgb(0xD6B38B);
 pub const COMMENT: Rgb = rgb(0x848D88);
 pub const COMMAND: Rgb = rgb(0xA2C9E0);
 

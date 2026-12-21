@@ -63,6 +63,7 @@ pub struct Editor {
     wrap_width: u16,
     ruler: Ruler,
     screen_buffer: usize,
+    clock: super::status::Clock,
 }
 fn same_path(a: &Path, b: &Path) -> bool {
     if a == b
@@ -125,6 +126,7 @@ impl Editor {
             wrap_width: Snapshot::default().wrap_width,
             ruler: Snapshot::default().ruler,
             screen_buffer: usize::MAX,
+            clock: super::status::Clock::new(),
         };
         if let Some(result) = editor.config_file.initial() {
             editor.apply_config(result);
@@ -443,7 +445,7 @@ impl Editor {
     }
 
     pub fn tick(&mut self) -> layout::Result<bool> {
-        let mut changed = false;
+        let mut changed = self.clock.tick();
         if let Some(result) = self.keymap_file.tick() {
             changed |= self.apply_keymap(result);
         }
@@ -531,9 +533,10 @@ impl Editor {
                 .map(String::as_str)
                 .collect::<Vec<_>>()
                 .join("    ");
-            let status = super::status::line(&self.input, None, "", &notice, self.size.width);
+            let status = super::status::line(&self.input, None, "", &notice, self.size.width, self.clock.value());
             screen.status = status.text;
             screen.mode_span = status.mode_span;
+            screen.column_span = status.column_span;
             screen.help_start = status.help_start;
             screen.suppress_cursor = true;
         } else {
@@ -545,6 +548,7 @@ impl Editor {
                 &self.prefix,
                 &errors,
                 self.ruler,
+                self.clock.value(),
             )?;
         }
         screen.tabs = self.tabs();

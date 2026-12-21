@@ -437,6 +437,7 @@ impl Buffer {
         prefix: &str,
         keymap_error: &str,
         ruler: Ruler,
+        clock: &str,
     ) -> layout::Result<()> {
         self.set_cursor_policy(input.mode != Mode::Insert && input.profile != Profile::Classic);
         previous.ruler = match self.state() {
@@ -499,9 +500,11 @@ impl Buffer {
             &status,
             &extra,
             self.size.width,
+            clock,
         );
         previous.status = status.text;
         previous.mode_span = status.mode_span;
+        previous.column_span = status.column_span;
         previous.help_start = status.help_start;
         previous.overlay_input = None;
         previous.overlay_accent = None;

@@ -12,6 +12,7 @@ pub struct Screen {
     pub status: String,
     pub help_start: usize,
     pub mode_span: Option<(std::ops::Range<usize>, Mode)>,
+    pub column_span: Option<std::ops::Range<usize>>,
     pub gutter: usize,
     /// Visible text cells before the darker overflow area; None disables it.
     pub ruler: Option<usize>,

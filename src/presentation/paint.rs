@@ -318,20 +318,24 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
             remaining = remaining.saturating_sub(UnicodeWidthStr::width(clipped.as_str()));
             paint!(canvas, foreground(color), background(bg), text(clipped))
         };
-        if let Some((span, mode)) = &screen.mode_span
-            && let (Some(before), Some(label), Some(after)) = (
-                screen.status.get(..span.start),
+        let mut at = 0;
+        // Status spans are ordered: modal mode on the left, column value on
+        // the right. Their offsets are bytes, not screen cells.
+        let spans = [
+            screen.mode_span.as_ref().map(|(span, mode)| (span, mode_colors(*mode))),
+            screen.column_span.as_ref().map(|span| (span, STATUS_COLUMN)),
+        ];
+        for (span, color) in spans.into_iter().flatten() {
+            if let (Some(before), Some(label)) = (
+                screen.status.get(at..span.start),
                 screen.status.get(span.clone()),
-                screen.status.get(span.end..),
-            )
-        {
-            let fg = mode_colors(*mode);
-            part(before, COMMENT, BAR)?;
-            part(label, fg, BAR)?;
-            part(after, COMMENT, BAR)?;
-        } else {
-            part(&screen.status, COMMENT, BAR)?;
+            ) {
+                part(before, COMMENT, BAR)?;
+                part(label, color, BAR)?;
+                at = span.end;
+            }
         }
+        part(&screen.status[at..], COMMENT, BAR)?;
     }
     if let Some((x, y)) = input_cursor {
         paint!(
@@ -395,6 +399,25 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn column_value_is_accented_independently_of_mode_and_label() {
+        let status = "09:05   EduSel    NORMAL   żółć   Ln 1/2 Col 17    F1 Help";
+        let mode = status.find("NORMAL").unwrap();
+        let col = status.find("17").unwrap();
+        let screen = Screen {
+            status: status.into(),
+            mode_span: Some((mode..mode+6, Mode::Normal)),
+            column_span: Some(col..col+2),
+            ..Screen::default()
+        };
+        let mut canvas = Recording::default();
+        draw(&mut canvas, &screen, Size { width: 100, height: 10 }).unwrap();
+        assert!(canvas.runs.iter().any(|(t, fg, _)| t == "NORMAL" && *fg == NORMAL_MODE));
+        assert!(canvas.runs.iter().any(|(t, fg, _)| t == "17" && *fg == STATUS_COLUMN));
+        assert!(canvas.runs.iter().any(|(t, fg, _)| t.contains("Col ") && *fg == COMMENT));
+        assert!(canvas.runs.iter().any(|(t, fg, _)| t.contains("09:05") && *fg == COMMENT));
     }
 
     #[test]

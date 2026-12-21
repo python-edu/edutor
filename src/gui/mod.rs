@@ -174,6 +174,7 @@ impl View {
             self.screen.rows.clear();
             self.screen.status = format!("F1 Help    View unavailable: {error}");
             self.screen.mode_span = None;
+            self.screen.column_span = None;
             self.screen.suppress_cursor = true;
         }
         let ime = self.editor.accepts_text_input();

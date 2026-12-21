@@ -1196,3 +1196,20 @@ and Rust distribution host DNS resolution failed. This is not a release.
   181 library, 12 binary, 7 CLI (200 total). Compilation and execution
   remain with the user.
 - Number-gutter visual refinement awaits comparison with Flow Edu settings.
+
+
+## Stable gutter and clock (pending user test)
+
+- User visually confirmed the logical column; full prior suite result not
+  supplied. Column value has an independent muted orange accent; local
+  HH:MM appears at left when space permits, updated on minute changes.
+- Shared seven-cell minimum normal gutter, expandable for large counts.
+  Reserved diagnostic space only; LSP and spelling services remain pending.
+  Compact narrow panes and numbers-off behavior preserved.
+- Three new library tests and adjusted PTY geometry assertions; expected
+  184 library, 12 binary, 7 CLI (203 total) if prior suites passed.
+  Chrono is a new cross-platform clock dependency; refresh Cargo.lock on
+  user's Linux build. No Rust execution claimed.
+- Flow Edu and Helix source comparison documented in ARCHITECTURE.md.
+  Bounded common picker preview and provider separation are the next
+  implementation checkpoint, not delivered in this patch.

@@ -172,7 +172,7 @@ impl OpeningView {
     /// The caller must not relabel an old frame as the newly requested one.
     pub fn rows(&self, size: Size) -> layout::Result<(Vec<Row>, usize)> {
         if (self.waiting || self.viewport_error.is_some()) && self.failure.is_none() {
-            return Ok((Vec::new(), if self.numbers == Numbers::Off { 0 } else { 3.min(size.width.saturating_sub(1)) }));
+            return Ok((Vec::new(), if self.numbers == Numbers::Off { 0 } else { size.gutter(1) }));
         }
         if let Some(region) = &self.active {
             let text = self.journal.text(region.anchor)?;

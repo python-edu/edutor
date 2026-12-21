@@ -1859,3 +1859,63 @@ exact column is available. The host poll loop continues redraws only while
 the active buffer has pending position work. Wrapping and gutter geometry
 do not affect the coordinate. On narrow windows the status falls back to
 the line position before dropping the entire coordinate.
+
+
+### Status clock and stable diagnostic gutter
+
+The application samples the local system clock at most once per second and
+invalidates the frame only when the minute changes. Chrono handles portable
+local time without spawning a process. Status byte spans are independently
+painted for mode and numeric column; UTF-8 paths must not shift those spans.
+Clock visibility yields to the logical position and important feedback.
+
+One layout geometry is used for preview, ready view, selection, mouse hit
+testing, wrap and ruler. For ordinary widths the gutter is one marker cell,
+one gap, at least four right-aligned digits, and one trailing gap. It grows
+with the document line count and contracts on very narrow panes; numbers off
+removes it. The diagnostic lane is intentionally blank until revision-tagged
+spelling and diagnostic producers are implemented.
+
+### File picker preview design (planned; source comparison)
+
+Flow Edu (python-edu/flow-edu, revision 6ff7a9a) uses a progressive
+breadth-first scan, bounded path storage and a worker with revision-tagged
+results (src/tui/science_file_scan.zig, science_file_picker_worker.zig).
+It reads only the first 12 KiB for a selected file preview and excludes
+binary data; its content search is a distinct ripgrep worker
+(science_content_worker.zig). It has a shared split presentation but serializes
+scan/rank/preview work in the filename worker. Its gutter uses a four-digit
+minimum and three additional cells with symbols enabled (editor_gutter.zig).
+Helix's helix-term/src/ui/picker.rs (upstream master, inspected 2026-12-22)
+reuses already-open documents, otherwise opens and caches preview documents
+with a 10 MiB per-file limit and asynchronous syntax highlighting. Nucleo
+provides incremental fuzzy matching. Edutor does not adopt fuzzy matching or
+copy either implementation.
+
+Keep the existing contextual directory completion worker (app/paths.rs)
+and shared selection and matching policy. Extract a reusable picker session:
+list geometry, focused/marked item identity, query, result navigation and
+preview surface. Distinct providers supply single-directory entries,
+breadth-first names/paths from Working directory or Home, open buffers and
+content hits (path plus line/range). Start recursive traversal only when
+requested; reuse the indexed paths while the query changes. Respect ignore
+rules and exclusion limits; explicit paths remain available. No background
+Git calls. All share stable natural ordering and the existing file rank;
+content matching can use literal/regex searches rather than filename ranking.
+
+Use a separate bounded preview worker with latest-only pending requests and
+generation/identity checks; stale completions cannot repaint the view.
+Read at most an initial 16 KiB, at most 64 visual rows, off the UI thread;
+non-regular files and binary content receive a concise explanation, never
+a full document or a device read. Prefer the snapshot for unsaved open
+buffers. A small byte-bounded LRU cache may be added after measurement,
+invalidated by file metadata or document revision. Content hits need bounded
+context around the hit, not a second full-file scan. The shared painter
+draws list and preview in both frontends. Preserve Space toggle and Enter
+behavior, and hide/toggle preview on narrow windows. Initially plain text;
+optional visible-range syntax coloring later, never eager LSP per preview.
+
+Validate rapid focus changes, cancellation, stale results, open unsaved
+documents, very long/binary files, ignored paths, large directory trees,
+bounded memory and first-result/preview latency before expanding the feature.
+No performance comparison is claimed without comparable benchmarks.

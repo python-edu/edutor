@@ -93,7 +93,7 @@ class Terminal:
                 status = re.search(rb"Ln (\d+)/(\d+)", ESCAPE.sub(b"", frame))
                 if pos and status:
                     line, total = map(int, status.groups())
-                    gutter = len(str(total)) + 2
+                    gutter = max(4, len(str(total))) + 3
                     if (int(pos[2]) == gutter + value.column
                             and (value.line is None or line == value.line)
                             and (value.total is None or total == value.total)):
@@ -159,8 +159,8 @@ def normal_edit(binary, directory):
         # Shift+Left selects the last Y, replace it by !.
         terminal.action(b"\x1b[1;2D!", "alpha βetaX!".encode())
         # Click in the second row, at first letter; then type prefix.
-        # 1-based x=4 after gutter (three cells), 1-based y=3.
-        terminal.action(b"\x1b[<0;4;3M\x1b[<0;4;3m+", b"+second line")
+        # 1-based x=8 after gutter (seven cells), 1-based y=3.
+        terminal.action(b"\x1b[<0;8;3M\x1b[<0;8;3m+", b"+second line")
         terminal.action(b"\r", b"second line")
         terminal.action(b"\x1bOP", b"Classic | Help")
         # Background document must still be rendered while help is visible.
@@ -859,9 +859,9 @@ def edusel_word_regressions(binary, directory):
         terminal.action(b"u", b"independent buffers.")
         terminal.action(b"ggw", Cursor(5, 1, 12))
         terminal.drain()
-        # 12 lines -> four-cell gutter: fifth byte is the visible space.
+        # 12 lines -> seven-cell gutter: fifth byte is the visible space.
         cursor_positions = re.findall(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", terminal.output)
-        assert cursor_positions[-1] == (b"2", b"9"), cursor_positions[-1]
+        assert cursor_positions[-1] == (b"2", b"12"), cursor_positions[-1]
         terminal.action(b"w", Cursor(8, 1, 12))
         terminal.action(b"d", b"Open together")
         terminal.action(b":w\r", b"Saved")
@@ -974,9 +974,9 @@ def navigation_regressions(binary, directory):
         terminal.action(b"ggtm", Cursor(13, 1, 8))
         terminal.action(b"gggl", Cursor(16, 1, 8))
         terminal.drain()
-        # Real terminal block cursor: line 2, column 19 (gutter + 16th glyph).
+        # Real terminal block cursor: line 2, column 23 (gutter + 16th glyph).
         cursor_positions = re.findall(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", terminal.output)
-        assert cursor_positions[-1] == (b"2", b"19"), cursor_positions[-1]
+        assert cursor_positions[-1] == (b"2", b"23"), cursor_positions[-1]
         terminal.action(b"d", b"1 ")
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original[len(b"alpha beta gamma"):]
@@ -1239,6 +1239,8 @@ def palette_arguments_and_status(binary, directory):
         terminal.expect((b"Classic", b"Ln 1/2", b"F1 Help"))
         status = ESCAPE.sub(b"", terminal.output).split(b"F1 Help")[-2].rsplit(b"Classic",1)[-1]
         assert b"Ln 1/2 Col 1" in status and b"byte " not in status and b"|" not in status
+        assert re.search(rb"\b[0-2]\d:[0-5]\d   Classic", ESCAPE.sub(b"", terminal.output))
+        assert b"\x1b[38;2;214;179;139m" in terminal.output
         terminal.action(b"\x1b[C", b"Ln 1/2 Col 2")
         terminal.action(b"\x1b[D", b"Ln 1/2 Col 1")
         assert b"\x1b[38;2;132;141;136m" in terminal.output

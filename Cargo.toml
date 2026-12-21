@@ -17,6 +17,7 @@ path = "src/main.rs"
 required-features = ["tui"]
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 arboard = { version = "=3.6.1", optional = true, default-features = false, features = ["wayland-data-control"] }
 winit = { version = "=0.30.12", optional = true }
 softbuffer = { version = "=0.4.8", optional = true, default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }

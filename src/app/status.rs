@@ -9,7 +9,7 @@ use crate::{
     document::{Document, DocumentVersion},
     text::ByteOffset,
 };
-use std::path::Path;
+use std::{path::Path, time::{Duration, Instant}};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -63,10 +63,33 @@ impl Column {
     }
 }
 
+/// Sample the system's local clock at most once per second; a redraw is
+/// requested only when the displayed minute has changed.
+pub(super) struct Clock {
+    value: String,
+    next: Instant,
+}
+impl Clock {
+    pub fn new() -> Self {
+        Self { value: chrono::Local::now().format("%H:%M").to_string(),
+            next: Instant::now() + Duration::from_secs(1) }
+    }
+    pub fn value(&self) -> &str { &self.value }
+    pub fn tick(&mut self) -> bool {
+        if Instant::now() < self.next { return false; }
+        self.next = Instant::now() + Duration::from_secs(1);
+        let value = chrono::Local::now().format("%H:%M").to_string();
+        if self.value == value { return false; }
+        self.value = value;
+        true
+    }
+}
+
 pub(super) struct Status {
     pub text: String,
     pub mode_span: Option<(std::ops::Range<usize>, Mode)>,
     pub help_start: usize,
+    pub column_span: Option<std::ops::Range<usize>>,
 }
 
 fn width(s: &str) -> usize {
@@ -137,6 +160,7 @@ pub(super) fn line(
     position: &str,
     notice: &str,
     columns: usize,
+    clock: &str,
 ) -> Status {
     let total = columns.saturating_sub(1); // avoid terminal auto-wrap
     let margin = if total >= 30 { 2 } else { 0 };
@@ -164,6 +188,12 @@ pub(super) fn line(
         String::new()
     };
     let left_limit = help_start.saturating_sub(width(&right));
+    // Keep at least one usable path/notice field before adding the optional
+    // clock. The time never displaces the cursor position or F1.
+    if !clock.is_empty() && left_limit >= min_left + width(clock) + 3 + 8 {
+        text.push_str(clock);
+        text.push_str("   ");
+    }
     if width(&text) + width(&label) <= left_limit {
         let start = text.len();
         text.push_str(&label);
@@ -195,6 +225,10 @@ pub(super) fn line(
         text.push_str(&notice);
     }
     text.push_str(&" ".repeat(left_limit.saturating_sub(width(&text))));
+    let column_span = right.split_once(" Col ").map(|(before, value)| {
+        let start = text.len() + before.len() + " Col ".len();
+        start..start + value.trim_end().len()
+    });
     text.push_str(&right);
     text.push_str(help);
     text.push_str(&" ".repeat(margin));
@@ -202,6 +236,7 @@ pub(super) fn line(
         text: fit(&text, total),
         mode_span,
         help_start,
+        column_span,
     }
 }
 
@@ -243,6 +278,20 @@ mod tests {
     }
 
     #[test]
+    fn clock_and_column_have_independent_space_and_byte_spans() {
+        let mut input = Input::default();
+        input.set_profile(Profile::EduSel);
+        let status = line(&input, Some(Path::new("/test/zażółć.py")), "Ln 35/85 Col 17", "", 100, "09:05");
+        assert!(status.text.starts_with("  09:05   EduSel"));
+        assert_eq!(&status.text[status.column_span.unwrap()], "17");
+        assert_eq!(&status.text[status.mode_span.unwrap().0], "NORMAL");
+        assert!(status.text.ends_with("Col 17    F1 Help  "));
+        let compact = line(&input, None, "Ln 35/85 Col 17", "", 42, "09:05");
+        assert!(!compact.text.contains("09:05"));
+        assert!(compact.text.contains("Ln 35/85"));
+    }
+
+    #[test]
     fn layout_keeps_help_and_position_right_aligned() {
         let mut input = Input::default();
         input.set_profile(Profile::EduSel);
@@ -252,17 +301,19 @@ mod tests {
             "Ln 3/40 Col 17",
             "",
             80,
+            "",
         );
         assert!(status.text.starts_with("  EduSel    NORMAL"));
         assert!(status.text.ends_with("Ln 3/40 Col 17    F1 Help  "));
         assert_eq!(&status.text[status.mode_span.unwrap().0], "NORMAL");
+        assert_eq!(&status.text[status.column_span.unwrap()], "17");
         assert_eq!(
             width(status.text.split("F1 Help").next().unwrap()),
             status.help_start
         );
-        let compact = line(&input, None, "Ln 3/40 Col 17", "", 39);
+        let compact = line(&input, None, "Ln 3/40 Col 17", "", 39, "12:34");
         assert!(compact.text.contains("Ln 3/40") && !compact.text.contains("Col 17"));
-        let narrow = line(&input, None, "Ln 3/40 Col 17", "Saved", 42);
+        let narrow = line(&input, None, "Ln 3/40 Col 17", "Saved", 42, "12:34");
         assert!(narrow.text.contains("Saved"));
         assert!(narrow.text.ends_with("F1 Help  "));
     }

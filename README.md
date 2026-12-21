@@ -149,8 +149,9 @@ installation/desktop entries or verified platform parity.
   name prefixes, and description matches without removing any row. Tab and
   arrows browse the complete command list; exact w/o followed by Tab still
   enters the associated path field. The bottom bar shows
-  profile, separately colored modal state, abbreviated path, line position,
-  and right-aligned clickable F1 Help; byte offsets are not shown.
+  local time (HH:MM), profile, separately colored modal state, abbreviated path,
+  line and logical column position (column number in muted orange), and
+  right-aligned clickable F1 Help; byte offsets are not shown.
   q! discards the active buffer; qa! discards all and exits. Enter must
   explicitly execute an exact command or a focused row; a descriptive
   search first focuses a result and never executes an incomplete matching prefix.
@@ -164,7 +165,9 @@ installation/desktop entries or verified platform parity.
   `:set profile classic` and `:set profile vim` switch profiles.
   Use `:set numbers relative`, `:set numbers absolute` or `:set numbers off`.
   Relative is the default in all profiles; the cursor line has its actual
-  number. Off removes the gutter, and status positions remain absolute.
+  number. The gutter has a four-digit minimum number field and reserved
+  diagnostic space; it grows for large counts. Off removes the gutter, and
+  status positions remain absolute. Diagnostic producers are not yet implemented.
   `:set wrap auto` (default) resolves wrapping for each file: Markdown and
   plain text use word wrap at 120 columns, source code and structured data
   remain unwrapped. Unknown/unnamed files also remain unwrapped. File names

@@ -66,7 +66,10 @@ impl Size {
     }
     pub fn gutter(self, line_count: u64) -> usize {
         let digits = line_count.max(1).ilog10() as usize + 1;
-        (digits + 2).min(self.width.saturating_sub(1))
+        // Stable four-digit number field, one diagnostic cell, one cell
+        // of separation on each side of the number. Compact on tiny panes.
+        let desired = if self.width >= 16 { digits.max(4) + 3 } else { digits + 2 };
+        desired.min(self.width.saturating_sub(1))
     }
 }
 
@@ -870,6 +873,16 @@ mod tests {
         assert!(rows[0].glyphs.iter().any(|g| g.selected && g.text == "0"));
     }
     #[test]
+    fn gutter_reserves_marker_and_minimum_digits_without_truncating_large_counts() {
+        let size = Size { width: 80, height: 24 };
+        assert_eq!(size.gutter(1), 7);
+        assert_eq!(size.gutter(9999), 7);
+        assert_eq!(size.gutter(100_000), 9);
+        assert_eq!(Size { width: 11, height: 8 }.gutter(1), 3);
+        assert_eq!(Size { width: 1, height: 8 }.gutter(1), 0);
+    }
+
+    #[test]
     fn relative_numbers_use_primary_actual_line_and_off_reclaims_width() {
         let text = TextBuffer::from("first\nsecond\nthird\nfourth\nfifth");
         let mut view = View::default();
@@ -880,7 +893,7 @@ mod tests {
         let labels = |view: &View| view.rows(&text, size, Some(0)).unwrap()
             .iter().map(|r| r.number).collect::<Vec<_>>();
         assert_eq!(labels(&view), [Some(2), Some(1), Some(3), Some(1), Some(2)]);
-        assert_eq!(view.gutter(size, text.line_count()), 3);
+        assert_eq!(view.gutter(size, text.line_count()), 7);
         view.numbers = Numbers::Absolute;
         assert_eq!(labels(&view), [Some(1), Some(2), Some(3), Some(4), Some(5)]);
         view.numbers = Numbers::Off;
