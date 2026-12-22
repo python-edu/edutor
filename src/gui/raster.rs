@@ -196,7 +196,26 @@ impl Raster {
             bold: false,
             cursor: Cursor::Bar,
         };
-        paint::draw(&mut canvas, screen, size)
+        paint::draw(&mut canvas, screen, size)?;
+        // A physical-pixel accent belongs to the backend, not the shared
+        // cell layout. The text area and mouse coordinates stay identical.
+        desktop_accent(pixels, width as usize, size, self.cell_width, self.cell_height, screen.theme);
+        Ok(())
+    }
+}
+
+/// A short, one-pixel accent below the final (reserved) status cell.
+fn desktop_accent(pixels: &mut [u32], width: usize, size: Size, cell_width: usize, cell_height: usize, theme: Theme) {
+    if width == 0 || size.height < 2 || size.width < 2 {
+        return;
+    }
+    let y = size.height * cell_height - 1;
+    // The painter deliberately reserves the final status cell. Use the
+    // rightmost part of the window, without adding layout or consuming cells.
+    if let Some(row) = pixels.get_mut(y * width..(y + 1) * width) {
+        let start = (size.width - 1) * cell_width;
+        let end = size.width * cell_width;
+        row[start..end].fill(blend(rgb(theme.bar), rgb(theme.insert_mode), 90));
     }
 }
 
@@ -328,6 +347,27 @@ mod tests {
             assert!(frame_pixel(corner, w, h, w / 2, h - 1));
             assert!(!frame_pixel(corner, w, h, 0, h / 2));
             assert!(!frame_pixel(corner, w, h, w / 2, 0));
+        }
+    }
+
+    #[test]
+    fn desktop_accent_only_changes_reserved_status_cell_edge() {
+        use edutor::presentation::theme::ThemeName;
+        for theme in [ThemeName::EduDark.palette(), ThemeName::EduLight.palette()] {
+            let width = 32;
+            let size = Size { width: 3, height: 2 };
+            let mut pixels = vec![rgb(theme.bar); width * 41];
+            desktop_accent(&mut pixels, width, size, 10, 20, theme);
+            let accent = blend(rgb(theme.bar), rgb(theme.insert_mode), 90);
+            assert_ne!(accent, rgb(theme.bar));
+            for (i, &pixel) in pixels.iter().enumerate() {
+                let expected = if i / width == 39 && (20..30).contains(&(i % width)) {
+                    accent
+                } else {
+                    rgb(theme.bar)
+                };
+                assert_eq!(pixel, expected);
+            }
         }
     }
 

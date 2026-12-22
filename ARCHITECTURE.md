@@ -2002,3 +2002,18 @@ layout, or editing state depends on the theme. Existing role colors for
 Edu Dark are preserved. User TOML theme discovery, inheritance and live
 reload are a separate future increment; syntax and diagnostic roles
 will be introduced alongside those features.
+
+### Document search core
+
+`src/search.rs` is separate from list/picker matching: it searches editable
+text, not catalog labels. `Scope` captures the normalized union of original
+nonempty selections or the full snapshot, tagged with document version.
+`Literal` compiles a KMP failure table and visits bounded UTF-8 pieces
+with pattern-sized working storage; matches retain original byte offsets.
+The bounded collector returns an explicit completion/cancel/limit state.
+The application must schedule scans off the UI thread, cancel and discard
+obsolete query/revision results, and prioritize visible-region feedback.
+The present core does not yet schedule jobs or paint highlights.
+Complete valid matches can become existing `SelectionSet` values;
+replacement uses the ordinary document transaction path. Future regex
+and additional scopes should maintain these same safety boundaries.

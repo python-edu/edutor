@@ -7,6 +7,7 @@ pub mod files;
 pub mod interaction;
 pub mod matching;
 pub mod presentation;
+pub mod search;
 pub mod text;
 
 /// The version declared in Cargo.toml.

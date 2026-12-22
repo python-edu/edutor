@@ -1328,3 +1328,32 @@ intact. The isolated shell launcher test passed in the assistant
 environment. The actual user's PATH and invocation still need checking.
 This is separate from the planned standalone distribution installer.
 Document search remains the next functional checkpoint.
+
+### Desktop marker and literal search core (pending Linux verification)
+
+The user confirmed the local ed launcher resolves correctly and starts
+Edutor 0.0.21 from outside the checkout. The GUI rasterizer now draws
+a one-physical-pixel accent within the reserved final status cell,
+blending the status background with the current theme's Insert color.
+No shared theme, cell geometry, or terminal rendering changes.
+
+Initial document search checkpoint (requirements §11): a shared
+literal KMP scanner over immutable document snapshots and original
+selection unions. UTF-8 coordinates survive piece boundaries; matches
+are nonoverlapping, default comparison is case-insensitive Unicode
+scalar lowercase (not full Unicode case folding or normalization).
+Search does not copy entire documents and limits stored matches by a
+caller-provided budget. Cancellation is checked between bounded pieces.
+Results carry document identity/revision and completeness, and only
+complete, current results can become ordinary multi-selections or
+participate in cyclic navigation. Existing transactions perform
+replacement and undo; no second editing engine.
+
+Tests cover punctuation, UTF-8, CRLF, piece boundaries, repetitive
+patterns, disjoint/adjacent scopes, cancellation, exact capacity,
+stale/foreign revisions, navigation, replacement/undo, and an
+independent string-search oracle. Next checkpoint: integrate background
+jobs and incremental search input, visible-region priority, highlighting,
+and EduSel bindings (/ n N s), then Classic/Vim and other scopes.
+This core checkpoint does not yet expose search in the editor UI.
+Rust build/tests are left to the user's Linux environment.
