@@ -1279,3 +1279,38 @@ for role contrast, shared rendering, configuration validation/comment
 preservation and preview/commit in all profiles. Custom TOML theme
 definitions and future syntax/diagnostic roles remain open. No Rust
 compilation or tests run here, per user's Linux-only build workflow.
+
+### Default overrides and daily-use priorities (pending Linux verification)
+
+The user confirmed all built-in themes work; further palette refinements
+and custom theme files are deferred. Selecting any embedded default via
+set now removes only that setting's explicit assignment. The normal
+documented example is restored as a comment; inline notes are retained.
+Unusual TOML layouts use a structural edit, with refusal if comments
+would be lost. Other settings, including manually specified defaults,
+are preserved. Tests cover each setting with LF/CRLF, inline notes,
+inline tables, repeated reset and persistence/restart. Linux compilation
+and execution remain with the user.
+
+Prioritize a practical Linux daily-use milestone, not the entire initial
+feature inventory:
+
+1. Shared document search (literal, incremental, original frozen selection
+   scope or full document; cancel stale scans and preserve large-file
+   responsiveness). Navigation and select-all matches use existing
+   selections; replacement is the ordinary editing transaction and undo.
+   Then regex/options, open-document/directory scopes using the same engine.
+2. Syntax highlighting and reliable local editing aids (initial Python,
+   Markdown, Rust, TOML and plain text; extend language resources gradually).
+   Complete essential indentation, local completion, multi-selection and
+   binding gaps needed for daily work, without depending on LSP.
+3. Basic Linux installation/launch and daily-use acceptance, including
+   file integrity, external edits, Git/IPython invocation, GUI/TUI parity,
+   and regression coverage. Begin using Edutor while extending remaining
+   features, clearly documenting limitations.
+
+Splits, recursive picker, full language coverage, LSP, advanced
+CSV/Markdown, spelling, terminal/Git integration, custom themes and
+Windows/macOS packaging remain planned, not abandoned. Prioritize them
+as actual workflows require; do not block the first usable Linux milestone
+on all of them. Preserve the authoritative requirements for eventual release.

@@ -234,7 +234,10 @@ mode the detected file type controls both mode and width: the stored manual
 width is retained but ignored until word/char is explicitly selected.
 A valid external file change reloads the full settings snapshot; invalid
 changes keep the current settings and report an error. `:set` writes the selected setting, preserving other values and user
-comments. External reloads do not write the file. If saving fails, the
+comments. Selecting a built-in default (for example `:set wrap auto`)
+removes that active override and restores its commented example in the
+standard TOML layout. Other assignments remain unchanged. External reloads
+do not write the file. If saving fails, the
 setting applies only to the current session and an error is displayed.
 Existing section-based configuration files receive missing standard comments
 and updated generated default descriptions on startup and on set, without

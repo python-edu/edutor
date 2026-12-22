@@ -1245,9 +1245,13 @@ comments or duplicate active keys. Do not overwrite concurrent external edits.
   Select a setting and then a value with keyboard navigation and Enter.
   Initially only implemented runtime settings (hints on/off, profile
   classic/edusel/vim, numbers relative/absolute/off, wrap auto/off/word/char, wrap-width 0..10000, ruler auto/off/0..10000) are listed. Do not show unavailable settings.
-  Logical subgroups and reset-to-default are planned as settings expand.
+  Logical subgroups and whole-configuration reset are planned as settings expand.
   Set persists only the selected setting in config.toml; built-in defaults
-  remain authoritative for omitted assignments. Manual edits also persist;
+  remain authoritative for omitted assignments. Selecting the embedded default
+  via set removes the selected active override, restoring its commented
+  standard example in section-based TOML. Other assignments, even explicit
+  defaults entered manually, remain unchanged; preserve comments and refuse
+  unsafe rewrites. Manual edits also persist;
   valid reloads apply a full snapshot, invalid reloads keep current values.
   If saving fails, keep the session setting and report the failure without
   overwriting invalid or concurrently changed data. Standard section-based template annotations are migrated at startup and on set;

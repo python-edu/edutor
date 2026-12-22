@@ -237,6 +237,78 @@ fn annotate_settings(source: &str) -> Result<String, String> {
     Ok(output)
 }
 
+/// Restore the embedded default by removing only this explicit override.
+fn reset_setting(source: &str, setting: Setting, desired: Settings) -> Result<String, String> {
+    let (group, key) = setting.field();
+    let mut expected = source.parse::<toml::Table>().map_err(|e| e.to_string())?;
+    let Some(entries) = expected.get_mut(group).and_then(toml::Value::as_table_mut) else {
+        return Ok(source.to_owned());
+    };
+    if entries.remove(key).is_none() {
+        return Ok(source.to_owned());
+    }
+    // A removed final dotted assignment can also remove its empty table.
+    if entries.is_empty() { expected.remove(group); }
+    let valid = |output: &str| {
+        let Ok(mut actual) = output.parse::<toml::Table>() else { return false; };
+        if actual.get(group).and_then(toml::Value::as_table).is_some_and(|t| t.is_empty()) {
+            actual.remove(group);
+        }
+        actual == expected && Settings::parse(output).ok() == Some(desired)
+    };
+
+    // Keep the standard documented example in place, with any inline note
+    // moved to its own comment. Preserve line endings and other assignments.
+    let mut candidate = String::new();
+    let mut in_group = false;
+    let header = format!("[{group}]");
+    let example = format!("# {key} = {}", setting.toml_literal(Settings::default()));
+    for line in source.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\r', '\n']);
+        let ending = &line[content.len()..];
+        let trimmed = content.trim_start();
+        if trimmed.starts_with('[') {
+            in_group = trimmed.split('#').next().unwrap_or("").trim() == header;
+        }
+        if in_group && content.parse::<toml::Table>().is_ok_and(|t| t.len() == 1 && t.contains_key(key)) {
+            candidate.push_str(&example);
+            if let Some((_, note)) = content.split_once('#') {
+                candidate.push_str(if ending.is_empty() { "\n" } else { ending });
+                candidate.push('#');
+                candidate.push_str(note);
+            }
+            candidate.push_str(ending);
+        } else {
+            candidate.push_str(line);
+        }
+    }
+    if valid(&candidate) {
+        return annotate_settings(&candidate);
+    }
+
+    // Inline/dotted tables need a structural edit, not a textual substitution.
+    // Avoid dropping personal comments on unusual multiline assignments.
+    let mut doc = source.parse::<toml_edit::DocumentMut>().map_err(|e| e.to_string())?;
+    let table = doc.as_table_mut().get_mut(group)
+        .and_then(toml_edit::Item::as_table_like_mut).ok_or("Expected settings table")?;
+    table.remove(key);
+    let output = doc.to_string();
+    let comments = |text: &str| -> Vec<String> {
+        text.lines().filter_map(|line| line.split_once('#').map(|(_, note)| note.trim_end().to_owned())).collect()
+    };
+    let mut retained = comments(&output);
+    for note in comments(source) {
+        let Some(index) = retained.iter().position(|other| other == &note) else {
+            return Err("Reset would remove a configuration comment; file left intact".into());
+        };
+        retained.remove(index);
+    }
+    if !valid(&output) {
+        return Err("Configuration reset changed other settings; file left intact".into());
+    }
+    annotate_settings(&output)
+}
+
 /// Edit only one known assignment, preserving other options and user comments.
 /// Standard commented examples are activated in place whenever possible.
 fn updated_settings(source: &str, change: Change) -> Result<(String, Settings), String> {
@@ -247,6 +319,9 @@ fn updated_settings(source: &str, change: Change) -> Result<(String, Settings), 
     let setting = change.setting();
     let (group, key) = setting.field();
     let literal = setting.toml_literal(desired);
+    if literal == setting.toml_literal(Settings::default()) {
+        return Ok((reset_setting(source, setting, desired)?, desired));
+    }
     let comment = format!("# {key} = {}", setting.toml_literal(Settings::default()));
     let mut candidate = String::new();
     let mut activated = false;
@@ -420,6 +495,47 @@ mod tests {
     }
 
     #[test]
+    fn resetting_each_setting_restores_the_commented_template() {
+        let defaults = Settings::default();
+        for setting in Setting::ALL {
+            let default = setting.current(defaults);
+            let different = setting.choices().iter().find(|value| **value != default.as_str()).unwrap();
+            let template = Settings::template();
+            for newline in ["\n", "\r\n"] {
+                let template = template.replace('\n', newline);
+                let (active, _) = updated_settings(&template, setting.parse(different).unwrap()).unwrap();
+                let (reset, snapshot) = updated_settings(&active, setting.parse(&default).unwrap()).unwrap();
+                assert_eq!(snapshot, defaults);
+                assert_eq!(reset, template, "{}", setting.name());
+                let (again, _) = updated_settings(&reset, setting.parse(&default).unwrap()).unwrap();
+                assert_eq!(again, reset);
+            }
+        }
+    }
+
+    #[test]
+    fn resetting_preserves_inline_notes_and_other_explicit_defaults() {
+        use crate::interaction::settings::WrapPolicy;
+        for newline in ["\n", "\r\n"] {
+            let old = "[editor]\nwrap = 'word' # keep this note\nwrap_width = 0 # explicit user default\nprofile = 'edusel'\n".replace('\n', newline);
+            let (reset, snapshot) = updated_settings(&old, Change::Wrap(WrapPolicy::Auto)).unwrap();
+            assert!(reset.contains(&format!("# wrap = \"auto\"{newline}# keep this note")));
+            assert!(reset.contains("wrap_width = 0 # explicit user default"));
+            assert!(reset.contains("profile = 'edusel'"));
+            assert_eq!(snapshot.wrap, WrapPolicy::Auto);
+            let table: toml::Table = reset.parse().unwrap();
+            assert!(!table["editor"].as_table().unwrap().contains_key("wrap"));
+            assert_eq!(annotate_settings(&reset).unwrap(), reset);
+        }
+        let (reset, snapshot) = updated_settings("editor = { wrap = 'off', wrap_width = 83 } # inline\n", Change::Wrap(WrapPolicy::Auto)).unwrap();
+        assert!(reset.contains("# inline"));
+        assert_eq!(snapshot.wrap_width, 83);
+        assert_eq!(snapshot.wrap, WrapPolicy::Auto);
+        let table: toml::Table = reset.parse().unwrap();
+        assert!(!table["editor"].as_table().unwrap().contains_key("wrap"));
+    }
+
+    #[test]
     fn theme_setting_preserves_comments_and_is_validated() {
         use crate::presentation::theme::ThemeName;
         let old = "# personal note\n[editor]\nnumbers = 'off' # keep\n";
@@ -455,6 +571,16 @@ mod tests {
         assert_eq!(merged.wrap, WrapPolicy::Word);
         assert!(fs::read_to_string(&path).unwrap().contains("# externally edited"));
         assert!(restarted.initial().is_none());
+        restarted.persist(Change::Wrap(WrapPolicy::Auto)).unwrap();
+        let reset_source = fs::read_to_string(&path).unwrap();
+        assert!(reset_source.contains("# wrap = \"auto\""));
+        let table: toml::Table = reset_source.parse().unwrap();
+        assert!(!table["editor"].as_table().unwrap().contains_key("wrap"));
+        let mut after_reset = ConfigFile::<Settings>::disabled();
+        after_reset.path = Some(path.clone());
+        let snapshot = after_reset.initial().unwrap().unwrap();
+        assert_eq!(snapshot.wrap, WrapPolicy::Auto);
+        assert_eq!(snapshot.numbers, Numbers::Off);
         let invalid = "[editor]\nwrap_width = -1";
         fs::write(&path, invalid).unwrap();
         assert!(restarted.persist(Change::WrapWidth(80)).is_err());
