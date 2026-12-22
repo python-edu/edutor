@@ -55,32 +55,30 @@ pub struct Span {
     pub role: Role,
 }
 /// Resolve a row's background independently of its text color.
-pub fn row_background(spans: &[&Span]) -> super::theme::Rgb {
-    use super::theme::*;
+pub fn row_background(theme: &super::theme::Theme, spans: &[&Span]) -> super::theme::Rgb {
     if spans.iter().any(|span| matches!(span.role, Role::PickerFocus | Role::Selected)) {
-        PICKER_FOCUS
+        theme.picker_focus
     } else {
-        WIDGET
+        theme.widget
     }
 }
 
 /// Resolve foreground for a grapheme (range is in UTF-8 bytes).
 /// Marking takes precedence over search and ordinary result selection.
-pub fn text_color(spans: &[&Span], range: Range<usize>) -> super::theme::Rgb {
-    use super::theme::*;
+pub fn text_color(theme: &super::theme::Theme, spans: &[&Span], range: Range<usize>) -> super::theme::Rgb {
     let contains = |role| {
         spans.iter().any(|span| {
             span.role == role && span.range.start < range.end && range.start < span.range.end
         })
     };
     if contains(Role::PickerMarked) {
-        PICKER_MARKED
+        theme.picker_marked
     } else if contains(Role::Match) {
-        MENU_MATCH
+        theme.menu_match
     } else if contains(Role::Selected) {
-        MENU_SELECTED
+        theme.menu_selected
     } else {
-        WIDGET_TEXT
+        theme.widget_text
     }
 }
 
@@ -185,15 +183,15 @@ mod tests {
         let mut rows = Rows::default();
         rows.picker_result("界.txt".into(), 0..7, "界", true, true);
         let spans = rows.spans.iter().collect::<Vec<_>>();
-        assert_eq!(row_background(&spans), PICKER_FOCUS);
-        assert_eq!(text_color(&spans, 0..3), PICKER_MARKED);
-        assert_eq!(text_color(&spans, 3..4), PICKER_MARKED);
+        assert_eq!(row_background(&EDU_DARK, &spans), PICKER_FOCUS);
+        assert_eq!(text_color(&EDU_DARK, &spans, 0..3), PICKER_MARKED);
+        assert_eq!(text_color(&EDU_DARK, &spans, 3..4), PICKER_MARKED);
 
         let mut rows = Rows::default();
         rows.picker_result("界.txt".into(), 0..7, "界", true, false);
         let spans = rows.spans.iter().collect::<Vec<_>>();
-        assert_eq!(row_background(&spans), PICKER_FOCUS);
-        assert_eq!(text_color(&spans, 0..3), MENU_MATCH);
-        assert_eq!(text_color(&spans, 3..4), WIDGET_TEXT);
+        assert_eq!(row_background(&EDU_DARK, &spans), PICKER_FOCUS);
+        assert_eq!(text_color(&EDU_DARK, &spans, 0..3), MENU_MATCH);
+        assert_eq!(text_color(&EDU_DARK, &spans, 3..4), WIDGET_TEXT);
     }
 }

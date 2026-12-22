@@ -67,7 +67,7 @@ impl Canvas for TerminalCanvas<'_> {
 
 pub(crate) struct Terminal {
     out: BufWriter<Stdout>,
-    modal_cursor_color: bool,
+    cursor_color: Option<Rgb>,
     kitty_window_marked: bool,
     #[cfg(unix)]
     keyboard_pushed: bool,
@@ -85,7 +85,7 @@ impl Terminal {
         // are cleaned up as well.
         let mut guard = Self {
             out: BufWriter::new(io::stdout()),
-            modal_cursor_color: false,
+            cursor_color: None,
             kitty_window_marked: false,
             #[cfg(unix)]
             keyboard_pushed: false,
@@ -142,16 +142,19 @@ impl Terminal {
         }
         let out = &mut self.out;
         // OSC cursor color is presentation only; terminals without support
-        // ignore it. Reset to the terminal default in Insert/Classic and on exit.
+        // ignore it. Preserve Edu Dark's normal terminal bar cursor; other
+        // themes need a contrasting cursor on their own backgrounds.
         let modal_color = screen.overlay_input.is_none()
             && matches!(screen.mode_span, Some((_, Mode::Normal | Mode::Visual)));
-        if modal_color != self.modal_cursor_color {
-            if modal_color {
-                write!(out, "\x1b]12;#{ACTIVE_FILENAME_HEX:06X}\x1b\\")?;
+        let color = if modal_color { Some(screen.theme.active_filename) }
+            else if screen.theme != EDU_DARK { Some(screen.theme.text) } else { None };
+        if color != self.cursor_color {
+            if let Some(color) = color {
+                write!(out, "\x1b]12;#{:06X}\x1b\\", color.hex())?;
             } else {
                 write!(out, "\x1b]112\x1b\\")?;
             }
-            self.modal_cursor_color = modal_color;
+            self.cursor_color = color;
         }
         paint::draw(&mut TerminalCanvas(out), screen, size)?;
         out.flush()
@@ -167,7 +170,7 @@ impl Drop for Terminal {
         if self.kitty_window_marked {
             let _ = write!(self.out, "\x1b]1337;SetUserVar=edutor_active\x07");
         }
-        if self.modal_cursor_color {
+        if self.cursor_color.is_some() {
             let _ = write!(self.out, "\x1b]112\x1b\\");
         }
         let _ = execute!(

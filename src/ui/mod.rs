@@ -28,6 +28,7 @@ pub(crate) fn run(paths: Vec<PathBuf>) -> layout::Result<()> {
                     screen.status = format!("F1 Help    View unavailable: {error}");
                     screen.mode_span = None;
                     screen.column_span = None;
+                    screen.clock_span = None;
                     screen.suppress_cursor = true;
                 }
                 terminal.draw(&screen, editor.size())?;

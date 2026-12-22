@@ -90,6 +90,7 @@ pub(super) struct Status {
     pub mode_span: Option<(std::ops::Range<usize>, Mode)>,
     pub help_start: usize,
     pub column_span: Option<std::ops::Range<usize>>,
+    pub clock_span: Option<std::ops::Range<usize>>,
 }
 
 fn width(s: &str) -> usize {
@@ -187,13 +188,13 @@ pub(super) fn line(
     } else {
         String::new()
     };
-    let left_limit = help_start.saturating_sub(width(&right));
-    // Keep at least one usable path/notice field before adding the optional
-    // clock. The time never displaces the cursor position or F1.
-    if !clock.is_empty() && left_limit >= min_left + width(clock) + 3 + 8 {
-        text.push_str(clock);
-        text.push_str("   ");
-    }
+    // Position is reserved first. The clock comes after it and yields to
+    // feedback and a usable path field on narrow screens.
+    let clock_width = width(clock) + 4;
+    let show_clock = !clock.is_empty()
+        && help_start.saturating_sub(width(&right)) >= min_left + clock_width + 8;
+    let left_limit = help_start.saturating_sub(width(&right)
+        + if show_clock { clock_width } else { 0 });
     if width(&text) + width(&label) <= left_limit {
         let start = text.len();
         text.push_str(&label);
@@ -230,6 +231,14 @@ pub(super) fn line(
         start..start + value.trim_end().len()
     });
     text.push_str(&right);
+    let clock_span = if show_clock {
+        let start = text.len();
+        text.push_str(clock);
+        text.push_str("    ");
+        Some(start..start + clock.len())
+    } else {
+        None
+    };
     text.push_str(help);
     text.push_str(&" ".repeat(margin));
     Status {
@@ -237,6 +246,7 @@ pub(super) fn line(
         mode_span,
         help_start,
         column_span,
+        clock_span,
     }
 }
 
@@ -282,10 +292,11 @@ mod tests {
         let mut input = Input::default();
         input.set_profile(Profile::EduSel);
         let status = line(&input, Some(Path::new("/test/zażółć.py")), "Ln 35/85 Col 17", "", 100, "09:05");
-        assert!(status.text.starts_with("  09:05   EduSel"));
+        assert!(status.text.starts_with("  EduSel"));
+        assert_eq!(&status.text[status.clock_span.unwrap()], "09:05");
         assert_eq!(&status.text[status.column_span.unwrap()], "17");
         assert_eq!(&status.text[status.mode_span.unwrap().0], "NORMAL");
-        assert!(status.text.ends_with("Col 17    F1 Help  "));
+        assert!(status.text.ends_with("Col 17    09:05    F1 Help  "));
         let compact = line(&input, None, "Ln 35/85 Col 17", "", 42, "09:05");
         assert!(!compact.text.contains("09:05"));
         assert!(compact.text.contains("Ln 35/85"));

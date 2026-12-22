@@ -3,7 +3,7 @@ use super::{
     frame::{OverlayGeometry, Screen, overlay_geometry},
     layout::{Size, fit, input_window},
     menu::{row_background, text_color},
-    theme::*,
+    theme::Rgb,
 };
 use crate::interaction::Mode;
 use std::{borrow::Cow, io};
@@ -56,20 +56,21 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
     if size.width == 0 || size.height == 0 {
         return Ok(());
     }
+    let theme = &screen.theme;
     paint!(
         canvas,
         Op::Hide,
-        foreground(TEXT),
-        background(BACKGROUND),
+        foreground(theme.text),
+        background(theme.background),
         Op::Position(0, 0),
         Op::ClearLine
     )?;
     for tab in &screen.tabs {
-        paint!(canvas, Op::Position(tab.x, 0), foreground(FILENAME))?;
+        paint!(canvas, Op::Position(tab.x, 0), foreground(theme.filename))?;
         if tab.active {
             paint!(
                 canvas,
-                foreground(ACTIVE_FILENAME),
+                foreground(theme.active_filename),
                 text("›"),
                 text(&tab.text[1..])
             )?;
@@ -82,15 +83,15 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
         let y = i + 1;
         let row = screen.rows.get(i);
         let current = row.is_some_and(|r| r.current);
-        let bg = if current { CURRENT } else { BACKGROUND };
+        let bg = if current { theme.current } else { theme.background };
         paint!(
             canvas,
             Op::Position(0, y),
             background(bg),
-            foreground(TEXT),
+            foreground(theme.document_text),
             Op::ClearLine
         )?;
-        let overflow = if current { RULER_CURRENT } else { RULER };
+        let overflow = if current { theme.ruler_current } else { theme.ruler };
         let cell_bg = |x: usize| if screen.ruler.is_some_and(|limit| x >= limit) { overflow } else { bg };
         if let Some(limit) = screen.ruler {
             let from = screen.gutter.saturating_add(limit);
@@ -99,18 +100,17 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                     Op::ClearLine, Op::Position(0, y), background(bg))?;
             }
         }
+        // A continuous darker gutter uses the same palette as the ruler,
+        // even when the ruler is disabled. Restore the text background
+        // before any glyph is painted, including the first glyph.
+        if screen.gutter > 0 {
+            let digits = screen.gutter.saturating_sub(1);
+            let label = row.and_then(|r| r.number).map_or_else(String::new, |n| n.to_string());
+            let label = fit(&label, digits);
+            paint!(canvas, background(overflow), foreground(theme.muted),
+                text(format!("{label:>digits$} ")), foreground(theme.document_text), background(bg))?;
+        }
         if let Some(row) = row {
-            if screen.gutter > 0 {
-                let digits = screen.gutter.saturating_sub(1);
-                let label = row.number.map_or_else(|| "".into(), |n| n.to_string());
-                let label = fit(&label, digits);
-                paint!(
-                    canvas,
-                    foreground(MUTED),
-                    text(format!("{label:>digits$} ")),
-                    foreground(TEXT)
-                )?;
-            }
             let mut x = 0;
             let mut glyph_bg = bg;
             for glyph in &row.glyphs {
@@ -125,7 +125,7 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                 if glyph.x != x {
                     paint!(canvas, Op::Position(screen.gutter + glyph.x, y))?;
                 }
-                let next_bg = if glyph.selected { SELECTED } else { cell_bg(glyph.x) };
+                let next_bg = if glyph.selected { theme.selected } else { cell_bg(glyph.x) };
                 if next_bg != glyph_bg {
                     glyph_bg = next_bg;
                     paint!(canvas, background(glyph_bg))?;
@@ -138,9 +138,9 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                     canvas,
                     Op::Position(size.width - 1, y),
                     background(cell_bg(size.width.saturating_sub(screen.gutter + 1))),
-                    foreground(MUTED),
+                    foreground(theme.muted),
                     text("›"),
-                    foreground(TEXT)
+                    foreground(theme.document_text)
                 )?;
             }
             if let Some(x) = row.cursor_x
@@ -164,14 +164,17 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
             paint!(
                 canvas,
                 Op::Position(x, y),
-                background(WIDGET),
-                foreground(BORDER),
+                background(theme.widget),
+                foreground(theme.border),
                 text(format!("┌{}┐", "─".repeat(width - 2)))
             )?;
         }
         for (i, line) in lines.iter().take(height).enumerate() {
             let padding = if border { 2 } else { 0 };
-            let limit = width.saturating_sub(2 * (frame + padding));
+            let full_limit = width.saturating_sub(2 * (frame + padding));
+            let preview = screen.overlay_preview.as_ref()
+                .filter(|pane| (1..=pane.result_height).contains(&i));
+            let limit = if preview.is_some() { geometry.preview_list_width() } else { full_limit };
             let mut field_cursor = None;
             let visible = if let Some((row, prefix)) = screen.overlay_input
                 && row == i
@@ -193,8 +196,8 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
             paint!(
                 canvas,
                 Op::Position(x, y + frame + i),
-                background(WIDGET),
-                foreground(BORDER)
+                background(theme.widget),
+                foreground(theme.border)
             )?;
             if border {
                 paint!(canvas, text("│"))?;
@@ -202,9 +205,9 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
             paint!(
                 canvas,
                 foreground(if i == 0 || line.starts_with('[') && line.ends_with(']') {
-                    SECTION
+                    theme.section
                 } else {
-                    WIDGET_TEXT
+                    theme.widget_text
                 }),
                 text(" ".repeat(padding))
             )?;
@@ -222,9 +225,9 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                     paint!(
                         canvas,
                         text(&label[..accent.start]),
-                        foreground(COMMAND),
+                        foreground(theme.command),
                         text(&label[accent.clone()]),
-                        foreground(SECTION),
+                        foreground(theme.section),
                         text(&label[accent.end..])
                     )?;
                 } else {
@@ -232,11 +235,11 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                 }
                 paint!(
                     canvas,
-                    background(CURRENT),
-                    foreground(TEXT),
+                    background(theme.current),
+                    foreground(theme.text),
                     text(value),
                     text(" ".repeat(rest.saturating_sub(padding))),
-                    background(WIDGET),
+                    background(theme.widget),
                     text(" ".repeat(rest.min(padding)))
                 )?;
             } else if screen.overlay_mnemonics && i == 2 {
@@ -244,11 +247,11 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                     if matches!(n, 0 | 7 | 17) {
                         paint!(
                             canvas,
-                            foreground(MNEMONIC),
+                            foreground(theme.mnemonic),
                             Op::Bold(true),
                             text(ch.to_string()),
                             Op::Bold(false),
-                            foreground(WIDGET_TEXT)
+                            foreground(theme.widget_text)
                         )?;
                     } else {
                         paint!(canvas, text(ch.to_string()))?;
@@ -261,8 +264,8 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                     .iter()
                     .filter(|span| span.row == i)
                     .collect();
-                let row_bg = row_background(&spans);
-                if row_bg != WIDGET {
+                let row_bg = row_background(theme, &spans);
+                if row_bg != theme.widget {
                     paint!(canvas, background(row_bg))?;
                 }
                 if spans.is_empty() {
@@ -271,10 +274,10 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                     // Emit each contiguous style run once. Selection and
                     // search highlighting are mutually exclusive.
                     let mut start = 0;
-                    let mut color = WIDGET_TEXT;
+                    let mut color = theme.widget_text;
                     for (index, grapheme) in visible.grapheme_indices(true) {
                         let end = index + grapheme.len();
-                        let next = text_color(&spans, index..end);
+                        let next = text_color(theme, &spans, index..end);
                         if next != color {
                             paint!(canvas, foreground(color), text(&visible[start..index]))?;
                             start = index;
@@ -283,18 +286,29 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                     }
                     paint!(canvas, foreground(color), text(&visible[start..]))?;
                 }
-                paint!(canvas, text(" ".repeat(rest)), background(WIDGET))?;
+                paint!(canvas, text(" ".repeat(rest)), background(theme.widget))?;
             }
             if border {
-                paint!(canvas, foreground(BORDER), text("│"))?;
+                paint!(canvas, foreground(theme.border), text("│"))?;
+            }
+            if let Some(pane) = preview {
+                let left = geometry.preview_list_width();
+                let budget = full_limit.saturating_sub(left + 2);
+                let value = pane.lines.get(i - 1).map_or("", String::as_str);
+                let visible = fit(value, budget);
+                let remaining = budget.saturating_sub(UnicodeWidthStr::width(visible.as_str()));
+                paint!(canvas, Op::Position(geometry.preview_x(), y + frame + i),
+                    background(theme.widget), foreground(theme.border), text("│ "),
+                    foreground(if i == 1 { theme.section } else { theme.widget_text }),
+                    text(visible), text(" ".repeat(remaining + padding)))?;
             }
         }
         if border {
             paint!(
                 canvas,
                 Op::Position(x, y + height + 1),
-                background(WIDGET),
-                foreground(BORDER),
+                background(theme.widget),
+                foreground(theme.border),
                 text(format!("└{}┘", "─".repeat(width - 2)))
             )?;
         }
@@ -303,15 +317,15 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
         paint!(
             canvas,
             Op::Position(0, size.height - 1),
-            background(BAR),
-            foreground(TEXT),
+            background(theme.bar),
+            foreground(theme.text),
             Op::ClearLine
         )?;
         let mut remaining = size.width.saturating_sub(1);
         let mode_colors = |mode: Mode| match mode {
-            Mode::Normal => NORMAL_MODE,
-            Mode::Insert => INSERT_MODE,
-            Mode::Visual => VISUAL_MODE,
+            Mode::Normal => theme.normal_mode,
+            Mode::Insert => theme.insert_mode,
+            Mode::Visual => theme.visual_mode,
         };
         let mut part = |value: &str, color, bg| -> io::Result<()> {
             let clipped = fit(value, remaining);
@@ -323,19 +337,20 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
         // the right. Their offsets are bytes, not screen cells.
         let spans = [
             screen.mode_span.as_ref().map(|(span, mode)| (span, mode_colors(*mode))),
-            screen.column_span.as_ref().map(|span| (span, STATUS_COLUMN)),
+            screen.column_span.as_ref().map(|span| (span, theme.status_column)),
+            screen.clock_span.as_ref().map(|span| (span, theme.insert_mode)),
         ];
         for (span, color) in spans.into_iter().flatten() {
             if let (Some(before), Some(label)) = (
                 screen.status.get(at..span.start),
                 screen.status.get(span.clone()),
             ) {
-                part(before, COMMENT, BAR)?;
-                part(label, color, BAR)?;
+                part(before, theme.comment, theme.bar)?;
+                part(label, color, theme.bar)?;
                 at = span.end;
             }
         }
-        part(&screen.status[at..], COMMENT, BAR)?;
+        part(&screen.status[at..], theme.comment, theme.bar)?;
     }
     if let Some((x, y)) = input_cursor {
         paint!(
@@ -360,6 +375,7 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
 
 #[cfg(test)]
 mod tests {
+    use crate::presentation::theme::*;
     use super::*;
     use crate::presentation::menu::{Role, Span};
 
@@ -402,14 +418,34 @@ mod tests {
     }
 
     #[test]
+    fn nondefault_theme_reaches_shared_painter_and_overlay() {
+        let theme = ThemeName::EduLight.palette();
+        let screen = Screen {
+            theme,
+            status: "Status".into(),
+            overlay: Some(vec!["Preview".into(), "Selected".into()]),
+            overlay_spans: vec![Span { row: 1, range: 0..8, role: Role::Selected }],
+            ..Screen::default()
+        };
+        let mut canvas = Recording::default();
+        draw(&mut canvas, &screen, Size { width: 80, height: 24 }).unwrap();
+        assert!(canvas.clears.contains(&theme.background));
+        assert!(canvas.runs.iter().any(|(t, fg, bg)| t == "Selected"
+            && *fg == theme.menu_selected && *bg == theme.picker_focus));
+        assert!(!canvas.clears.contains(&BACKGROUND));
+    }
+
+    #[test]
     fn column_value_is_accented_independently_of_mode_and_label() {
-        let status = "09:05   EduSel    NORMAL   żółć   Ln 1/2 Col 17    F1 Help";
+        let status = "EduSel    NORMAL   żółć   Ln 1/2 Col 17    09:05    F1 Help";
         let mode = status.find("NORMAL").unwrap();
         let col = status.find("17").unwrap();
+        let clock = status.find("09:05").unwrap();
         let screen = Screen {
             status: status.into(),
             mode_span: Some((mode..mode+6, Mode::Normal)),
             column_span: Some(col..col+2),
+            clock_span: Some(clock..clock+5),
             ..Screen::default()
         };
         let mut canvas = Recording::default();
@@ -417,7 +453,7 @@ mod tests {
         assert!(canvas.runs.iter().any(|(t, fg, _)| t == "NORMAL" && *fg == NORMAL_MODE));
         assert!(canvas.runs.iter().any(|(t, fg, _)| t == "17" && *fg == STATUS_COLUMN));
         assert!(canvas.runs.iter().any(|(t, fg, _)| t.contains("Col ") && *fg == COMMENT));
-        assert!(canvas.runs.iter().any(|(t, fg, _)| t.contains("09:05") && *fg == COMMENT));
+        assert!(canvas.runs.iter().any(|(t, fg, _)| t == "09:05" && *fg == INSERT_MODE));
     }
 
     #[test]
@@ -434,15 +470,42 @@ mod tests {
         let size = Size { width: 12, height: 5 };
         let mut canvas = Recording::default();
         draw(&mut canvas, &screen, size).unwrap();
-        assert!(canvas.runs.iter().any(|(t, _, bg)| t == "a" && *bg == CURRENT));
+        assert!(canvas.runs.iter().any(|(t, fg, bg)| t == "a" && *fg == DOCUMENT_TEXT && *bg == CURRENT));
         assert!(canvas.runs.iter().any(|(t, _, bg)| t == "b" && *bg == RULER_CURRENT));
         assert!(canvas.runs.iter().any(|(t, _, bg)| t == "c" && *bg == SELECTED));
         assert!(canvas.clears.contains(&RULER));
         screen.ruler = None;
         let mut canvas = Recording::default();
         draw(&mut canvas, &screen, size).unwrap();
+        assert!(canvas.runs.iter().any(|(t, _, bg)| t.trim() == "1" && *bg == RULER_CURRENT));
+        assert!(canvas.runs.iter().any(|(t, _, bg)| t == "b" && *bg == CURRENT));
+        assert!(canvas.runs.iter().any(|(t, _, bg)| t == "c" && *bg == SELECTED));
+        screen.gutter = 0;
+        let mut canvas = Recording::default();
+        draw(&mut canvas, &screen, size).unwrap();
         assert!(!canvas.runs.iter().any(|(_, _, bg)| *bg == RULER || *bg == RULER_CURRENT));
         assert!(!canvas.clears.contains(&RULER) && !canvas.clears.contains(&RULER_CURRENT));
+    }
+
+    #[test]
+    fn preview_content_is_clipped_and_not_selected_with_the_left_row() {
+        use crate::presentation::frame::PreviewPane;
+        let screen = Screen {
+            overlay: Some(vec!["Open".into(), "selected.txt".into(), "".into(), "".into(), "Esc".into()]),
+            overlay_fixed_width: Some(90),
+            overlay_spans: vec![Span { row: 1, range: 0..12, role: Role::PickerFocus }],
+            overlay_preview: Some(PreviewPane {
+                lines: vec!["selected.txt".into(), "界".repeat(100)],
+                result_height: 2,
+            }),
+            ..Screen::default()
+        };
+        let mut canvas = Recording::default();
+        draw(&mut canvas, &screen, Size { width: 100, height: 24 }).unwrap();
+        assert!(canvas.runs.iter().any(|(t, _, bg)| t == "selected.txt" && *bg == PICKER_FOCUS));
+        assert!(canvas.runs.iter().any(|(t, _, bg)| t == "selected.txt" && *bg == WIDGET));
+        assert!(canvas.runs.iter().any(|(t, _, bg)| t.starts_with('界')
+            && *bg == WIDGET && UnicodeWidthStr::width(t.as_str()) <= 40));
     }
 
     #[test]

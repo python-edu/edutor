@@ -9,6 +9,7 @@ use super::{
 };
 use crate::interaction::events::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind};
 use crate::matching::{natural_cmp, rank};
+use crate::presentation::theme::ThemeName;
 use crate::interaction::selection::{cycle_index, visible_start};
 use crate::interaction::settings::{Change as SettingChange, Setting, Snapshot};
 use std::path::PathBuf;
@@ -79,6 +80,15 @@ pub(super) struct Palette {
 impl Palette {
     pub fn with_settings(settings: Snapshot) -> Self {
         Self { settings, ..Self::default() }
+    }
+
+    /// Use the same candidate as Enter, without applying or persisting it.
+    pub fn preview_theme(&self) -> Option<ThemeName> {
+        if self.command != Some(Set) { return None; }
+        let (setting, value) = setting_parts(&self.input)?;
+        if let SettingChange::Theme(theme) = setting.parse(value.trim())? {
+            Some(theme)
+        } else { None }
     }
 
     pub fn update_settings(&mut self, settings: Snapshot) {
@@ -243,12 +253,7 @@ impl Palette {
         });
     }
     fn visible_start(&self, size: Size, len: usize) -> usize {
-        let notice = self.listing.as_ref().map_or("", paths::Listing::notice);
-        let capacity = overlay_capacity(size)
-            .saturating_sub(
-                3 + usize::from(!notice.is_empty()) + usize::from(!self.error.is_empty()),
-            )
-            .max(1);
+        let capacity = self.result_capacity(size);
         visible_start(self.cycle.as_ref().map_or(0, |c| c.index), len, capacity)
     }
     pub fn click(&mut self, row: usize, size: Size, modifiers: KeyModifiers) {
@@ -279,12 +284,7 @@ impl Palette {
         }
         if self.command != Some(Open) { return; }
         let values = self.values();
-        let notice = self.listing.as_ref().map_or("", paths::Listing::notice);
-        let capacity = overlay_capacity(size)
-            .saturating_sub(
-                3 + usize::from(!notice.is_empty()) + usize::from(!self.error.is_empty()),
-            )
-            .max(1);
+        let capacity = self.result_capacity(size);
         if row > capacity {
             return;
         }
@@ -518,8 +518,27 @@ impl Palette {
     pub fn accent(&self) -> Option<std::ops::Range<usize>> {
         self.command.filter(|id| *id != Goto).map(|id| 8..8 + entry(id).name.len())
     }
+    pub fn preview_width(&self, size: Size) -> Option<usize> {
+        (self.command == Some(Open)).then(|| super::frame::preview_width(size)).flatten()
+    }
+
+    pub fn preview_path(&self) -> Option<PathBuf> {
+        if self.command == Some(Open) && self.cycle.is_some() && !self.input.ends_with('/') {
+            std::path::absolute(paths::expand(&self.input)).ok()
+        } else {
+            None
+        }
+    }
+
+    pub fn result_capacity(&self, size: Size) -> usize {
+        let notice = self.listing.as_ref().map_or("", paths::Listing::notice);
+        overlay_capacity(size).saturating_sub(3 + usize::from(!notice.is_empty())
+            + usize::from(!self.error.is_empty())).max(1)
+    }
+
     pub fn fixed_width(&self, size: Size) -> Option<usize> {
-        (self.command.is_none() || self.command == Some(Set)).then(|| search_list::width(size))
+        self.preview_width(size).or_else(||
+            (self.command.is_none() || self.command == Some(Set)).then(|| search_list::width(size)))
     }
     fn command_lines(&self, size: Size) -> menu::Rows {
         let (entries, effective) = command_search(&self.input);
@@ -546,11 +565,7 @@ impl Palette {
         let mut rows = menu::Rows::default();
         rows.push(format!("{}{}", self.label(), self.input));
         let notice = self.listing.as_ref().map_or("", paths::Listing::notice);
-        let capacity = overlay_capacity(size)
-            .saturating_sub(
-                3 + usize::from(!notice.is_empty()) + usize::from(!self.error.is_empty()),
-            )
-            .max(1);
+        let capacity = self.result_capacity(size);
         let selected = self.cycle.as_ref().map_or(0, |c| c.index);
         let query = self.query();
         if self.command.is_some() {
@@ -594,6 +609,9 @@ impl Palette {
                     );
                 }
             }
+            if self.preview_width(size).is_some() {
+                rows.lines.resize(capacity + 1, String::new());
+            }
             if !notice.is_empty() {
                 rows.push(notice.into());
             }
@@ -619,6 +637,9 @@ impl Palette {
         } else {
             "run"
         };
+        if self.preview_width(size).is_some() && rows.lines.last().is_some_and(String::is_empty) {
+            rows.push(String::new());
+        }
         rows.footer([if self.command == Some(Open) {
             "Space: mark  Shift+↑↓: range  Enter: open  Esc: cancel".into()
         } else {
@@ -660,7 +681,7 @@ fn setting_row<'a>(value: &str, query: &'a str, snapshot: Snapshot) -> (String, 
         (format!("{value}{marker}"), setting.name().len() + 1, fragment)
     } else {
         let setting = Setting::lookup(value).expect("setting candidate");
-        (format!("{value:<12} {:<9} {}", setting.current(snapshot), setting.description()), 0, query.trim())
+        (format!("{value:<12} {:<12} {}", setting.current(snapshot), setting.description()), 0, query.trim())
     }
 }
 
@@ -688,7 +709,7 @@ fn parse(e: &Entry, input: &str, argument: bool) -> Result<Invocation, &'static 
 mod tests {
     use super::*;
     use crate::interaction::events::KeyEvent;
-    use crate::presentation::theme::{MENU_MATCH, PICKER_FOCUS};
+    use crate::presentation::theme::{EDU_DARK, MENU_MATCH, PICKER_FOCUS};
     const SIZE: Size = Size { width: 140, height: 60 };
 
     fn key(code: KeyCode) -> Event {
@@ -719,9 +740,9 @@ mod tests {
         let row = focus[0].row;
         assert!(rows.lines[row].trim_start().starts_with(format!("{expected} ").as_str()));
         let spans = rows.spans.iter().filter(|s| s.row == row).collect::<Vec<_>>();
-        assert_eq!(menu::row_background(&spans), PICKER_FOCUS);
+        assert_eq!(menu::row_background(&EDU_DARK, &spans), PICKER_FOCUS);
         for span in spans.iter().filter(|s| s.role == menu::Role::Match) {
-            assert_eq!(menu::text_color(&spans, span.range.clone()), MENU_MATCH);
+            assert_eq!(menu::text_color(&EDU_DARK, &spans, span.range.clone()), MENU_MATCH);
         }
         assert!(!rows.spans.iter().any(|s| s.role == menu::Role::Selected));
     }
@@ -900,7 +921,7 @@ mod tests {
         let rows = p.lines(SIZE);
         assert!(rows.lines.iter().any(|r| r.starts_with("hints") && r.contains("off")));
         assert!(rows.lines.iter().any(|r| r.starts_with("profile") && r.contains("edusel")));
-        assert_eq!(p.values(), ["hints", "numbers", "profile", "ruler", "wrap", "wrap-width"]);
+        assert_eq!(p.values(), ["hints", "numbers", "profile", "ruler", "theme", "wrap", "wrap-width"]);
         p.complete(false, SIZE);
         assert_eq!(p.input, "hints");
         assert!(matches!(p.enter(SIZE), Outcome::Stay));
@@ -1001,6 +1022,20 @@ mod tests {
         assert_eq!(p.lines(SIZE).lines, before.lines);
         assert_eq!(p.fixed_width(SIZE), Some(search_list::width(SIZE)));
     }
+    #[test]
+    fn preview_layout_is_bounded_and_only_for_wide_open_picker() {
+        let p = Palette::arguments(Open);
+        let capacity = p.result_capacity(SIZE);
+        let rows = p.lines(SIZE);
+        assert!(p.preview_width(SIZE).is_some());
+        assert_eq!(rows.lines.len(), overlay_capacity(SIZE));
+        assert!(rows.lines[capacity + 1..].len() >= 2);
+        assert!(p.preview_path().is_none());
+        let narrow = Size { width: 80, height: 24 };
+        assert!(p.preview_width(narrow).is_none());
+        assert!(Palette::arguments(Save).preview_width(SIZE).is_none());
+    }
+
     #[test]
     fn open_picker_space_marks_without_moving_and_enter_opens_marked_files() {
         let mut p = Palette::arguments(Open);

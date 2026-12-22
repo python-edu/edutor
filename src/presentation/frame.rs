@@ -8,11 +8,13 @@ use unicode_width::UnicodeWidthStr;
 
 #[derive(Default)]
 pub struct Screen {
+    pub theme: super::theme::Theme,
     pub tabs: Vec<Tab>,
     pub status: String,
     pub help_start: usize,
     pub mode_span: Option<(std::ops::Range<usize>, Mode)>,
     pub column_span: Option<std::ops::Range<usize>>,
+    pub clock_span: Option<std::ops::Range<usize>>,
     pub gutter: usize,
     /// Visible text cells before the darker overflow area; None disables it.
     pub ruler: Option<usize>,
@@ -20,6 +22,7 @@ pub struct Screen {
     pub overlay: Option<Vec<String>>,
     /// A fixed outer width for overlays that must not resize while searching.
     pub overlay_fixed_width: Option<usize>,
+    pub overlay_preview: Option<PreviewPane>,
     /// Row and byte length of the label preceding an editable input.
     pub overlay_input: Option<(usize, usize)>,
     pub overlay_accent: Option<std::ops::Range<usize>>,
@@ -27,6 +30,17 @@ pub struct Screen {
     pub overlay_mnemonics: bool,
     pub overlay_spans: Vec<Span>,
     pub suppress_cursor: bool,
+}
+
+/// A read-only second pane; row zero and the footer remain full width.
+pub struct PreviewPane {
+    pub lines: Vec<String>,
+    pub result_height: usize,
+}
+
+pub fn preview_width(size: Size) -> Option<usize> {
+    (size.width >= 90 && size.height >= 12)
+        .then(|| (size.width * 9 / 10).min(size.width.saturating_sub(4)))
 }
 
 pub struct Tab {
@@ -57,6 +71,15 @@ pub struct OverlayGeometry {
 impl OverlayGeometry {
     pub fn frame(self) -> usize {
         usize::from(self.border)
+    }
+
+    pub fn preview_list_width(self) -> usize {
+        let padding = if self.border { 2 } else { 0 };
+        self.width.saturating_sub(2 * (self.frame() + padding)) / 2
+    }
+
+    pub fn preview_x(self) -> usize {
+        self.x + self.frame() + (if self.border { 2 } else { 0 }) + self.preview_list_width()
     }
 
     /// Content rectangle used for hit testing; excludes the outer border.

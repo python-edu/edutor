@@ -1112,7 +1112,8 @@ entry if Ctrl+: or the Save As shortcut is unavailable.
 
 The terminal adapter requests the active filename RGB color with OSC 12
 on entering modal Normal/Visual, and resets the cursor default with OSC
-112 in Insert/Classic or on exit. Terminals without OSC support may ignore
+112 in Insert/Classic for Edu Dark or on exit. Other themes use their
+text foreground for a contrasting bar cursor. Terminals without OSC support may ignore
 the request. The configuration's default color, not an arbitrary previous
 dynamic OSC override, is restored. The core is independent of terminal
 styles.
@@ -1867,7 +1868,11 @@ The application samples the local system clock at most once per second and
 invalidates the frame only when the minute changes. Chrono handles portable
 local time without spawning a process. Status byte spans are independently
 painted for mode and numeric column; UTF-8 paths must not shift those spans.
-Clock visibility yields to the logical position and important feedback.
+Clock visibility yields to the logical position and important feedback. The
+clock is placed between the cursor position and F1 Help with the INSERT
+foreground. The tab strip uses the actual gutter width divided by two for
+its initial x coordinate, including hit testing. The gutter uses the same
+background colors as the ruler, independently of ruler visibility.
 
 One layout geometry is used for preview, ready view, selection, mouse hit
 testing, wrap and ruler. For ordinary widths the gutter is one marker cell,
@@ -1919,3 +1924,81 @@ Validate rapid focus changes, cancellation, stale results, open unsaved
 documents, very long/binary files, ignored paths, large directory trees,
 bounded memory and first-result/preview latency before expanding the feature.
 No performance comparison is claimed without comparable benchmarks.
+
+
+### Contextual Open preview (first implementation)
+
+The existing Open argument list supplies the focused path. The editor owns
+one preview scheduler across picker sessions. There is at most one running
+read and one replaceable pending source; a different key invalidates the
+published result. The key contains an absolute lexical path and, for ready
+open documents, the document revision. The worker shares a cheap immutable
+TextBuffer root and returns bounded plain text; no disk I/O or canonicalization
+on the input/render path. Open documents reached via path aliases are not
+yet identified as the same buffer for preview; direct opening retains its
+existing stronger identity checks.
+
+Unopened files are checked for regular-file type before and after open;
+final-component symlinks are refused for preview, not for explicit opening.
+Unix uses nonblocking/no-follow flags via libc. The byte limit is 16 KiB and
+the preview has at most 64 content rows; a partial UTF-8 suffix is discarded,
+and binary or invalid UTF-8 is reported. Existing in-flight reads are not
+forcibly interrupted; they cannot publish for an obsolete request, and the
+next read is the most recently requested one. No file cache or syntax
+highlighting is introduced.
+
+Frame geometry and painter own the split, including mouse exclusion of the
+preview pane. Header and footer span both panes. Wide Open windows (90+
+columns, 12+ rows) show the split; smaller ones show the existing list.
+Preview starts on keyboard or mouse focus. Recursive providers, content-hit
+context, optional preview toggling, caching and performance measurements
+remain future steps.
+
+### Read-only fallback after invalid UTF-8
+
+The existing progressive viewport worker remains alive after the independent
+snapshot builder reports invalid UTF-8. OpeningView constructs a bounded
+display-only page (at most the existing 40 rows of 512 source bytes each)
+with lossy UTF-8 decoding, newline separation and a clipped-row marker.
+Its temporary read-only document reuses shared grapheme navigation and
+layout. It never becomes a Ready buffer or supplies coordinates to the
+source journal. Page movement uses the original verified byte viewport;
+cursor/selection state is local and resets with a new page. Source line
+numbers are shown only when known. Source invalidation stops browsing.
+Only a verified UTF-8 snapshot may enter the editable handoff. A failed
+opening cannot receive more deferred actions; recovery retains the original
+FIFO if it includes edits. No complete transcoding or extra whole-file
+allocation is introduced.
+
+### Raw index, progressive frame retention and timings
+
+After invalid UTF-8 has been reported, the independent preparation worker
+counts LF bytes in 1 MiB blocks, verifying the source before and after the
+scan. It shares only the finished sparse prefix index (8 bytes per MiB
+plus the vector header and final count). The viewport thread resolves an
+arbitrary line anchor with at most one block of additional scanning,
+including EOF, and republishes coordinates for the same request without
+resetting the read-only page's selection. The index never enables source
+editing or charset conversion. Existing coalesced viewport requests keep
+priority. Ordinary UTF-8 opening does not run this second scan.
+
+While awaiting asynchronous motion, the common screen retains the
+previous viewport with its old coordinates; hit-testing of pending
+frames is rejected. First-frame valid regions can become interactive
+before snapshot adoption, with exact source line labels before edits.
+
+Optional EDUTOR_TIMING instrumentation measures common application
+milestones and emits one record on buffer close, not during rendering.
+
+
+### Shared built-in theme selection
+
+The typed setting carries a built-in theme identifier. The application
+resolves it to a semantic RGB palette on each shared frame. A selected
+theme argument temporarily overrides only that frame's palette; the
+existing settings invocation commits and persists the identifier.
+Neither renderer selects themes independently, and no document revision,
+layout, or editing state depends on the theme. Existing role colors for
+Edu Dark are preserved. User TOML theme discovery, inheritance and live
+reload are a separate future increment; syntax and diagnostic roles
+will be introduced alongside those features.

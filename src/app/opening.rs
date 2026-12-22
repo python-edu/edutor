@@ -8,6 +8,7 @@ use crate::{
     text::{ByteOffset, LineIndex, SourceStamp, TextBuffer, TextError},
 };
 use std::{io, path::PathBuf, sync::Arc};
+use unicode_segmentation::UnicodeSegmentation;
 use crate::interaction::settings::Numbers;
 
 /// Snapshots can be several gigabytes: prefer persistent user-local storage
@@ -79,6 +80,8 @@ pub(crate) struct OpeningView {
     active: Option<Region>,
     prepared: Option<Prepared>,
     pub failure: Option<String>,
+    encoding_preview: bool,
+    read_only_page: Option<Ready>,
     viewport_error: Option<String>,
     last_percent: u64,
     inclusive_cursor: bool,
@@ -99,6 +102,8 @@ impl OpeningView {
             active: None,
             prepared: None,
             failure: None,
+            encoding_preview: false,
+            read_only_page: None,
             viewport_error: None,
             last_percent: u64::MAX,
             inclusive_cursor: false,
@@ -108,6 +113,9 @@ impl OpeningView {
 
     pub fn set_cursor_policy(&mut self, inclusive: bool) {
         self.inclusive_cursor = inclusive;
+        if let Some(page) = &mut self.read_only_page {
+            page.view.inclusive_cursor = inclusive;
+        }
         if let Some(region) = &mut self.active {
             region.view.inclusive_cursor = inclusive;
         }
@@ -115,6 +123,10 @@ impl OpeningView {
 
     pub fn set_numbers(&mut self, numbers: Numbers, size: Size) -> layout::Result<()> {
         self.numbers = numbers;
+        if let Some(page) = &mut self.read_only_page {
+            page.view.numbers = numbers;
+            page.view.reveal(page.document.text(), size)?;
+        }
         if let Some(region) = &mut self.active {
             region.view.numbers = numbers;
             region.view.reveal(self.journal.text(region.anchor)?, size)?;
@@ -152,9 +164,37 @@ impl OpeningView {
         })
     }
 
+    pub(super) fn read_only_page(&self) -> Option<&Ready> { self.read_only_page.as_ref() }
+
+    pub(super) fn waiting_for_frame(&self) -> bool { self.waiting && self.viewport_error.is_none() && (self.failure.is_none() || self.encoding_preview) }
+
+    fn preview_position(&self) -> Option<String> {
+        let page = self.read_only_page.as_ref()?;
+        let frame = self.frame.as_ref()?;
+        let text = page.document.text();
+        let head = page.view.head(text).ok()?;
+        let position = text.byte_position(head).ok()?;
+        let start = ByteOffset::new(head.get() - position.byte_column);
+        let prefix = text.read(crate::text::ByteRange::new(start, head).ok()?).ok()?;
+        let col = prefix.graphemes(true).count() + 1;
+        let line = frame.known_line().map_or_else(|| "?".into(), |base| (base + position.line.get() + 1).to_string());
+        let total = frame.total_lines().map_or_else(|| "?".into(), |n| n.to_string());
+        Some(format!("Ln {line}/{total} Col {col}"))
+    }
+
     pub fn status(&self) -> String {
+        if self.encoding_preview {
+            let position = self.frame.as_ref().map_or(0, |f| f.anchor());
+            let state = if self.waiting { "Loading page" } else if self.viewport_error.is_some() {
+                "Page unavailable"
+            } else { "Read-only preview" };
+            if let Some(position) = self.preview_position() {
+                return format!("{state}: invalid UTF-8 | {position}");
+            }
+            return format!("{state}: invalid UTF-8 | byte {position}");
+        }
         if let Some(error) = &self.failure {
-            return format!("Opening failed: {error}    Ctrl+S recovery");
+            return format!("Opening failed: {error}");
         }
         if let Some(error) = &self.viewport_error {
             return format!("Viewport unavailable: {error}");
@@ -171,14 +211,30 @@ impl OpeningView {
 
     /// The caller must not relabel an old frame as the newly requested one.
     pub fn rows(&self, size: Size) -> layout::Result<(Vec<Row>, usize)> {
+        if self.encoding_preview {
+            if let Some(page) = &self.read_only_page {
+                let text = page.document.text();
+                let base = self.frame.as_ref().and_then(Frame::known_line);
+                return Ok((page.view.rows(text, size, base)?,
+                    page.view.gutter(size, base.unwrap_or(0).saturating_add(text.line_count()))));
+            }
+            return Ok((Vec::new(), 0));
+        }
         if (self.waiting || self.viewport_error.is_some()) && self.failure.is_none() {
             return Ok((Vec::new(), if self.numbers == Numbers::Off { 0 } else { size.gutter(1) }));
         }
         if let Some(region) = &self.active {
             let text = self.journal.text(region.anchor)?;
+            // Before edits, captured coordinates still exactly match source.
+            let base = if self.has_early_history() { None } else {
+                self.frame.as_ref().and_then(|frame| {
+                    let i = frame.rows().iter().position(|row| row.start() == region.anchor)?;
+                    Some(frame.known_line()? + i as u64)
+                })
+            };
             return Ok((
-                region.view.rows(text, size, None)?,
-                region.view.gutter(size, text.line_count()),
+                region.view.rows(text, size, base)?,
+                region.view.gutter(size, base.unwrap_or(0).saturating_add(text.line_count())),
             ));
         }
         let Some(frame) = &self.frame else {
@@ -195,7 +251,7 @@ impl OpeningView {
         for (i, row) in frame.rows().iter().take(size.rows()).enumerate() {
             // No stable cursor in the raw preview; use known absolute source rows.
             let number = if self.numbers == Numbers::Off { None } else { known.map(|n| n + i as u64 + 1) };
-            if self.journal.captured_position(row.start())?.is_some() {
+            if self.has_early_history() && self.journal.captured_position(row.start())?.is_some() {
                 // Don't present original bytes as current text after a region
                 // has been edited. Clicking this row opens its frozen version.
                 let mut marker = layout::raw_row(b"[captured region]", number, width, true);
@@ -211,6 +267,65 @@ impl OpeningView {
             }
         }
         Ok((rows, gutter))
+    }
+
+    /// The page is a display-only, bounded UTF-8 approximation of source
+    /// bytes. Its offsets must never reach the early journal or save engine.
+    fn build_read_only_page(&mut self) {
+        self.read_only_page = self.frame.as_ref().filter(|_| !self.waiting && self.viewport_error.is_none()).map(|frame| {
+            let mut display = String::new();
+            for (i, row) in frame.rows().iter().enumerate() {
+                if i != 0 { display.push('\n'); }
+                let bytes = row.bytes();
+                let body = bytes.strip_suffix(b"\n").map_or(bytes, |b| b.strip_suffix(b"\r").unwrap_or(b));
+                display.push_str(&String::from_utf8_lossy(body));
+                if !row.is_complete() { display.push_str(" …"); }
+            }
+            let mut document = Document::new(self.id, TextBuffer::from(display.as_str()), HistoryLimits::default());
+            document.set_read_only(true);
+            Ready {
+                document,
+                view: View { inclusive_cursor: self.inclusive_cursor, numbers: self.numbers, ..View::default() },
+                source: None,
+            }
+        });
+    }
+
+    fn preview_command(&mut self, command: &Command, size: Size) -> layout::Result<(bool, Option<String>)> {
+        if !super::navigation_only(command) {
+            return Err("Read-only preview: source is not UTF-8".into());
+        }
+        if matches!(command, Command::SelectAll | Command::Move { motion: Motion::GoToLine(_), .. }) {
+            return Err("Whole-file selection and exact line jumps require a verified document".into());
+        }
+        if let Command::Move { motion, behavior: SelectionBehavior::Move | SelectionBehavior::MoveFromActive, count } = command {
+            let request = match motion {
+                Motion::DocumentStart => Some(FileMotion::Jump(0)),
+                Motion::DocumentEnd | Motion::LastLineStart => Some(FileMotion::Jump(u64::MAX)),
+                Motion::Line(direction) | Motion::LineCaret(direction) | Motion::LineStartRelative(direction) => {
+                    let delta = i64::from(*count) * if *direction == Direction::Forward { 1 } else { -1 };
+                    if let Some(page) = &self.read_only_page {
+                        let text = page.document.text();
+                        let line = text.line_of(page.view.head(text)?)?.get() as i64;
+                        let target = line.saturating_add(delta);
+                        (target < 0 || target >= text.line_count() as i64).then_some(FileMotion::Scroll(target))
+                    } else { Some(FileMotion::Scroll(delta)) }
+                }
+                _ => None,
+            };
+            if let Some(request) = request {
+                self.request(request)?;
+                return Ok((true, None));
+            }
+        }
+        if matches!(command, Command::Move { motion: Motion::DocumentStart | Motion::DocumentEnd | Motion::LastLineStart, .. }) {
+            return Err("Selection across pages is unavailable in read-only preview".into());
+        }
+        let page = self.read_only_page.as_mut().ok_or("Loading preview page; retry")?;
+        let version = page.document.version();
+        crate::commands::execute(&mut page.document, version, ViewId(self.id.0), &mut page.view.cursors, command.clone())?;
+        page.view.reveal(page.document.text(), size)?;
+        Ok((true, None))
     }
 
     fn select_region(&mut self, anchor: u64, position: u64, size: Size) -> layout::Result<()> {
@@ -265,6 +380,10 @@ impl OpeningView {
     }
 
     pub fn click(&mut self, row: usize, byte: u64, extend: bool, size: Size) -> layout::Result<()> {
+        if self.encoding_preview {
+            let page = self.read_only_page.as_mut().ok_or("Loading preview page; retry")?;
+            return page.view.set_caret(page.document.text(), byte, extend);
+        }
         if self.waiting || self.viewport_error.is_some() || self.failure.is_some() {
             return Err("viewport not ready".into());
         }
@@ -281,13 +400,14 @@ impl OpeningView {
     }
 
     fn request(&mut self, motion: FileMotion) -> layout::Result<()> {
-        if self.failure.is_some() {
-            return Err("opening failed; recovery is available".into());
+        if self.failure.is_some() && !self.encoding_preview {
+            return Err("Opening failed".into());
         }
         self.latest = self.task.request(motion)?;
         self.waiting = true;
         self.viewport_error = None;
         self.active = None;
+        self.read_only_page = None;
         Ok(())
     }
 
@@ -297,8 +417,11 @@ impl OpeningView {
         if !matches!(command, Command::Delete { count: 1, .. }) {
             if let Some(clipboard) = clipboard.as_deref_mut() { clipboard.break_delete_run(); }
         }
+        if self.encoding_preview {
+            return self.preview_command(command, size);
+        }
         if self.failure.is_some() {
-            return Ok((false, None));
+            return Err("Opening failed".into());
         }
         if let Command::Undo { .. } | Command::Redo { .. } = command {
             if self.waiting {
@@ -326,15 +449,14 @@ impl OpeningView {
             return Ok((true, None));
         }
         // Raw preview movement uses the original file worker; no full index.
-        if self.active.is_none()
-            && let Command::Move {
+        if let Command::Move {
                 motion,
                 behavior: SelectionBehavior::Move | SelectionBehavior::MoveFromActive,
                 count,
             } = command
         {
             let motion = match motion {
-                Motion::Line(direction) => Some(FileMotion::Scroll(
+                Motion::Line(direction) | Motion::LineCaret(direction) | Motion::LineStartRelative(direction) if self.active.is_none() => Some(FileMotion::Scroll(
                     i64::from(*count)
                         * if *direction == Direction::Forward {
                             1
@@ -342,8 +464,8 @@ impl OpeningView {
                             -1
                         },
                 )),
-                Motion::DocumentStart => Some(FileMotion::Jump(0)),
-                Motion::DocumentEnd => Some(FileMotion::Jump(u64::MAX)),
+                Motion::DocumentStart if self.active.is_none() || !self.has_early_history() => Some(FileMotion::Jump(0)),
+                Motion::DocumentEnd | Motion::LastLineStart if self.active.is_none() || !self.has_early_history() => Some(FileMotion::Jump(u64::MAX)),
                 _ => None,
             };
             if let Some(motion) = motion {
@@ -390,7 +512,7 @@ impl OpeningView {
     }
 
     pub fn tick(&mut self, size: Size) -> layout::Result<bool> {
-        if self.failure.is_some() {
+        if self.failure.is_some() && !self.encoding_preview {
             return Ok(false);
         }
         let mut changed = false;
@@ -400,10 +522,25 @@ impl OpeningView {
             self.waiting = false;
             match result {
                 Ok(frame) => {
-                    let position = self.journal.captured_position(frame.anchor())?;
-                    self.frame = Some(frame);
-                    if let Some((anchor, offset)) = position {
-                        self.select_region(anchor, offset.get(), size)?;
+                    if self.encoding_preview {
+                        // Index completion refreshes metadata for the same
+                        // page/request. Preserve its cursor and selection.
+                        let same_page = self.frame.as_ref().is_some_and(|old|
+                            old.request() == frame.request() && old.anchor() == frame.anchor());
+                        self.frame = Some(frame);
+                        if !same_page || self.read_only_page.is_none() {
+                            self.build_read_only_page();
+                        }
+                    } else {
+                        let position = self.journal.captured_position(frame.anchor())?;
+                        self.frame = Some(frame);
+                        if let Some((anchor, offset)) = position {
+                            self.select_region(anchor, offset.get(), size)?;
+                        } else if id == 0 && self.active.is_none() {
+                            // Make the first complete, valid span interactive
+                            // without waiting for the whole-file snapshot.
+                            let _ = self.activate(0, 0, size);
+                        }
                     }
                 }
                 Err(error) => {
@@ -411,19 +548,29 @@ impl OpeningView {
                     // Do not display the previous viewport as the new one.
                     self.viewport_error = Some(error.to_string());
                     self.active = None;
+                    self.read_only_page = None;
                     if self.task.invalidated() {
+                        self.encoding_preview = false;
+                        self.frame = None;
                         self.failure = Some(error.to_string());
                     }
                 }
             }
             changed = true;
         }
-        if self.prepared.is_none()
+        if self.failure.is_none() && self.prepared.is_none()
             && let Some(result) = self.task.poll_prepared()
         {
             match result {
                 Ok(prepared) => self.prepared = Some(prepared),
-                Err(error) => self.failure = Some(error.to_string()),
+                Err(error) => {
+                    self.encoding_preview = matches!(&error, TextError::InvalidUtf8(_));
+                    self.failure = Some(error.to_string());
+                    if self.encoding_preview {
+                        self.active = None;
+                        self.build_read_only_page();
+                    }
+                }
             }
             changed = true;
         }

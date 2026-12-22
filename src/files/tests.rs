@@ -453,3 +453,30 @@ fn long_physical_line_preview_has_bounded_scan_and_recovers_on_jump() {
     let next = frame(&task, id);
     assert_eq!(next.rows()[0].bytes(), b"last\n");
 }
+
+#[test]
+fn raw_index_resolves_end_and_previous_lines_across_stride_boundaries() {
+    // Invalid bytes, multiple index blocks, an unterminated final line.
+    let mut bytes = b"abc\xff\n".repeat(500_000);
+    bytes.extend_from_slice(b"tail");
+    let f = Fixture::new(&bytes);
+    let mut task = f.open();
+    frame(&task, 0);
+    assert!(matches!(until(|| task.poll_prepared()), Err(TextError::InvalidUtf8(_))));
+    let request = task.request(Motion::Jump(u64::MAX)).unwrap();
+    let last = until(|| {
+        let (id, result) = task.poll_frame()?;
+        assert_eq!(id, request);
+        let frame = result.unwrap();
+        frame.total_lines().is_some().then_some(frame)
+    });
+    assert_eq!(last.anchor(), 2_500_000);
+    assert_eq!(last.known_line(), Some(500_000));
+    assert_eq!(last.total_lines(), Some(500_001));
+    let request = task.request(Motion::Scroll(-2)).unwrap();
+    let previous = frame(&task, request);
+    assert_eq!(previous.anchor(), 2_499_990);
+    assert_eq!(previous.known_line(), Some(499_998));
+    assert_eq!(previous.total_lines(), Some(500_001));
+    task.shutdown();
+}

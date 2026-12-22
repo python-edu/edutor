@@ -18,7 +18,7 @@ use std::{
     thread,
     time::Duration,
 };
-use viewport::Reader;
+use viewport::{RawLineIndex, Reader};
 
 const QUEUE: usize = 2048;
 
@@ -56,6 +56,7 @@ pub struct Frame {
     request: u64,
     anchor: u64,
     known_line: Option<u64>,
+    total_lines: Option<u64>,
     rows: Vec<Row>,
     truncated: bool,
 }
@@ -69,6 +70,7 @@ impl Frame {
     pub fn known_line(&self) -> Option<u64> {
         self.known_line
     }
+    pub fn total_lines(&self) -> Option<u64> { self.total_lines }
     pub fn rows(&self) -> &[Row] {
         &self.rows
     }
@@ -108,6 +110,7 @@ struct Shared {
     invalid: AtomicBool,
     frame: Mutex<Option<FrameResult>>,
     prepared: Mutex<Option<Result<Prepared>>>,
+    raw_index: Mutex<Option<RawLineIndex>>,
 }
 
 /// Single UI-side owner. Creation, requests, polling and Drop do not perform
@@ -313,6 +316,7 @@ fn open_worker(
                     !copy.cancelled.load(Ordering::Acquire) && !copy.invalid.load(Ordering::Acquire)
                 })
             })();
+            let invalid_utf8 = matches!(&result, Err(TextError::InvalidUtf8(_)));
             if matches!(result, Err(TextError::SourceChanged)) {
                 copy.invalid.store(true, Ordering::Release);
             }
@@ -323,17 +327,43 @@ fn open_worker(
             } else {
                 result.map(|text| Prepared {
                     opening: id,
-                    source: copy_source,
+                    source: copy_source.clone(),
                     text,
                 })
             };
             *copy.prepared.lock().unwrap() = Some(result);
+            // Preserve fast first preview: the index is a separate, read-only
+            // pass only on encoding failure, with the same viewport priority.
+            if invalid_utf8 {
+                let index = RawLineIndex::scan(&copy_source, || {
+                    while copy.latest.load(Ordering::Acquire) != copy.completed.load(Ordering::Acquire)
+                        && !copy.cancelled.load(Ordering::Acquire) && !copy.invalid.load(Ordering::Acquire) {
+                        thread::sleep(Duration::from_micros(250));
+                    }
+                    !copy.cancelled.load(Ordering::Acquire) && !copy.invalid.load(Ordering::Acquire)
+                });
+                match index {
+                    Ok(index) => *copy.raw_index.lock().unwrap() = Some(index),
+                    Err(TextError::SourceChanged) => copy.invalid.store(true, Ordering::Release),
+                    Err(_) => {} // Preview stays usable with unknown coordinates.
+                }
+            }
         })?;
 
     while !shared.cancelled.load(Ordering::Acquire) && !shared.invalid.load(Ordering::Acquire) {
+        let new_index = shared.raw_index.lock().unwrap().take();
+        let refresh = new_index.is_some();
+        if let Some(index) = new_index { reader.install_index(index); }
         let (mut request, first) = match receiver.recv_timeout(Duration::from_millis(20)) {
             Ok(item) => item,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if refresh {
+                    let request = shared.completed.load(Ordering::Acquire);
+                    let result = verified_frame(&mut reader, &source, shared, id, request, VecDeque::new());
+                    *shared.frame.lock().unwrap() = Some((request, result));
+                }
+                continue;
+            },
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         let mut motions = VecDeque::from([first]);

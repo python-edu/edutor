@@ -1,6 +1,7 @@
 //! Typed live settings and their TOML representation, shared by every host.
 //! The editor owns live values; the picker receives a read-only snapshot.
 use super::Profile;
+use crate::presentation::theme::ThemeName;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WrapMode {
     #[default]
@@ -71,6 +72,7 @@ impl Ruler {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
+    Theme,
     Ruler,
     Hints,
     Profile,
@@ -81,6 +83,7 @@ pub enum Setting {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
+    Theme(ThemeName),
     Ruler(Ruler),
     Hints(bool),
     Profile(Profile),
@@ -92,6 +95,7 @@ pub enum Change {
 impl Change {
     pub fn setting(self) -> Setting {
         match self {
+            Self::Theme(_) => Setting::Theme,
             Self::Ruler(_) => Setting::Ruler,
             Self::Hints(_) => Setting::Hints,
             Self::Profile(_) => Setting::Profile,
@@ -111,10 +115,11 @@ pub struct Snapshot {
     /// Zero means use the visible content width.
     pub wrap_width: u16,
     pub ruler: Ruler,
+    pub theme: ThemeName,
 }
 impl Default for Snapshot {
     fn default() -> Self {
-        Self { hints: true, profile: Profile::Classic, numbers: Numbers::Relative, wrap: WrapPolicy::Auto, wrap_width: 0, ruler: Ruler::Auto }
+        Self { hints: true, profile: Profile::Classic, numbers: Numbers::Relative, wrap: WrapPolicy::Auto, wrap_width: 0, ruler: Ruler::Auto, theme: ThemeName::EduDark }
     }
 }
 
@@ -152,6 +157,7 @@ impl Snapshot {
 
     pub fn apply(&mut self, change: Change) {
         match change {
+            Change::Theme(value) => self.theme = value,
             Change::Ruler(value) => self.ruler = value,
             Change::Hints(value) => self.hints = value,
             Change::Profile(value) => self.profile = value,
@@ -180,7 +186,7 @@ impl Snapshot {
 }
 
 impl Setting {
-    pub const ALL: [Self; 6] = [Self::Hints, Self::Profile, Self::Numbers, Self::Wrap, Self::WrapWidth, Self::Ruler];
+    pub const ALL: [Self; 7] = [Self::Hints, Self::Profile, Self::Numbers, Self::Wrap, Self::WrapWidth, Self::Ruler, Self::Theme];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -190,6 +196,7 @@ impl Setting {
             Self::Wrap => "wrap",
             Self::WrapWidth => "wrap-width",
             Self::Ruler => "ruler",
+            Self::Theme => "theme",
         }
     }
 
@@ -209,6 +216,7 @@ impl Setting {
             Self::Wrap => "Visual wrapping (auto = file type)",
             Self::WrapWidth => "Manual wrap columns (0 = window)",
             Self::Ruler => "Visual length guide (auto = file type)",
+            Self::Theme => "Color theme",
         }
     }
 
@@ -218,6 +226,7 @@ impl Setting {
 
     pub fn choices(self) -> &'static [&'static str] {
         match self {
+            Self::Theme => ThemeName::NAMES,
             Self::Hints => &["on", "off"],
             Self::Profile => &["classic", "edusel", "vim"],
             Self::Numbers => &["relative", "absolute", "off"],
@@ -256,6 +265,7 @@ impl Setting {
                 Profile::Vim => "vim",
             },
             Self::Numbers => snapshot.numbers.name(),
+            Self::Theme => snapshot.theme.name(),
             Self::Wrap => match snapshot.wrap { WrapPolicy::Auto => "auto", WrapPolicy::Off => "off", WrapPolicy::Word => "word", WrapPolicy::Char => "char" },
             Self::WrapWidth | Self::Ruler => unreachable!(),
         }.to_owned()
@@ -283,6 +293,7 @@ impl Setting {
             };
         }
         match (self, value.to_ascii_lowercase().as_str()) {
+            (Self::Theme, name) => ThemeName::parse(name).map(Change::Theme),
             (Self::Hints, "on") => Some(Change::Hints(true)),
             (Self::Hints, "off") => Some(Change::Hints(false)),
             (Self::Profile, "classic") => Some(Change::Profile(Profile::Classic)),
@@ -353,7 +364,7 @@ mod tests {
             .replace("# numbers =", "numbers =").replace("# wrap =", "wrap =").replace("# wrap_width =", "wrap_width =").replace("# enabled =", "enabled =");
         assert_eq!(Snapshot::parse(&uncommented).unwrap(), Snapshot::default());
         assert_eq!(Snapshot::parse("[editor]\nprofile = \"edusel\"\nnumbers = \"off\"\n[hints]\nenabled = false").unwrap(),
-            Snapshot { profile: Profile::EduSel, hints: false, numbers: Numbers::Off, wrap: WrapPolicy::Auto, wrap_width: 0, ruler: Ruler::Auto });
+            Snapshot { profile: Profile::EduSel, hints: false, numbers: Numbers::Off, wrap: WrapPolicy::Auto, wrap_width: 0, ruler: Ruler::Auto, theme: ThemeName::EduDark });
         assert_eq!(Snapshot::parse("[editor]\nwrap = \"word\"").unwrap().wrap, WrapPolicy::Word);
         for invalid in ["[editor]\nwrap = \"on\"", "[editor]\nnumbers = \"zero\"", "[editor]\nnumbers = 1",
             "[hints]\nenabled = \"off\"", "[editor]\nunknown = 3",

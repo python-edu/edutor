@@ -1213,3 +1213,69 @@ and Rust distribution host DNS resolution failed. This is not a release.
 - Flow Edu and Helix source comparison documented in ARCHITECTURE.md.
   Bounded common picker preview and provider separation are the next
   implementation checkpoint, not delivered in this patch.
+
+
+## Status and gutter refinements (pending Linux verification)
+
+- Clock moved to the right, between the cursor position and F1, using the
+  INSERT foreground. The tab strip starts at half the current gutter width.
+- Number gutter uses the ruler background and its active-row variant even
+  with the ruler off. Numbers off still removes the gutter entirely.
+- Added a tab geometry regression and updated shared status/painter and
+  terminal smoke assertions. Rust compilation remains with the user.
+
+
+## Contextual Open picker with preview (pending Linux verification)
+
+- The existing contextual Open list has a bounded, shared GUI/TUI preview
+  for focused files, with no change to query completion or multi-selection.
+- One active read globally, newest pending request only, and stale-result
+  rejection. Directly matching ready buffers use their immutable text
+  revision. Binary/non-regular files and final symlinks have no text preview.
+- Wide-window split and narrow list fallback; mouse clicks in the preview
+  do not select files. Save As is unchanged at this checkpoint.
+- Five added regression tests cover byte limits, Unicode/binary,
+  stale results, split capacity and independent rendering. Unix libc is now
+  a direct dependency for safe open flags. Refresh Cargo.lock on Linux.
+- Recursive filename lookup, content search, alias identity, preview
+  toggling, highlighting and benchmark verification remain pending.
+
+### Invalid UTF-8 opening fallback (pending Linux build/tests)
+
+A 1.6 GB mailbox exposed a terminal preparation error rather than a verified
+large UTF-8 performance result. The failed buffer now has a bounded,
+read-only page for local navigation, selection and copy; no writeback or
+guessed encoding. Added regression tests for continued browsing, no
+navigation-only dirty flag, no new deferred writes, and preservation of
+accepted editing input. Full Rust build, tests and large valid UTF-8
+performance measurements remain to be run on the user's Linux system.
+
+### Large-file feedback: numbering, frame retention and contrast
+
+User confirmed the previous 192 library, 12 executable and 7 CLI tests.
+A 1.6 GB UTF-8 document opened within a noticeable 1–2 s interval; repeat
+opening and save were reported fast (not instrumented measurements).
+This checkpoint adds optional common application timings, preserves the
+last visible frame during pending motions, adds exact raw LF indexing
+after encoding failure, and softens only the foreground of document
+glyphs to #B2BAC6. Added regressions for end jumps across sparse index
+blocks, selection retention and pending-frame preservation. Build, test
+and GUI/TUI timing verification pending on Linux.
+
+
+### Six built-in themes (pending Linux verification)
+
+The user's measured 1.6 GB UTF-8 test: GUI first frame 14 ms, ready
+3962 ms, save 3252 ms; TUI first frame 5 ms, ready 3959 ms, save
+3167 ms. Timings are for the user's machine, not universal targets.
+
+Implemented all six original built-in theme identifiers from requirements
+§18, using the existing typed settings and shared semantic frame painter.
+Edu Dark remains unchanged and is the built-in default. The other five
+palettes are proposals for visual evaluation. The existing set picker
+previews its candidate without changing live configuration; Enter uses
+the established persistence path; Esc clears the preview. Added tests
+for role contrast, shared rendering, configuration validation/comment
+preservation and preview/commit in all profiles. Custom TOML theme
+definitions and future syntax/diagnostic roles remain open. No Rust
+compilation or tests run here, per user's Linux-only build workflow.

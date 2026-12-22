@@ -13,6 +13,7 @@ mod config_file;
 mod opening;
 mod palette;
 mod paths;
+mod preview;
 mod status;
 mod search_list;
 
@@ -52,11 +53,23 @@ enum State {
     Ready(Box<Ready>),
 }
 
+fn navigation_only(command: &Command) -> bool {
+    matches!(command, Command::Move { .. } | Command::SelectLines { .. } | Command::SelectAll |
+        Command::CancelSelection | Command::CancelInclusiveSelection | Command::BeforeSelection | Command::AfterSelection)
+}
+
 enum Deferred {
     Command(Command, bool),
     Scroll(i64),
 }
 impl Deferred {
+    fn navigation_only(&self) -> bool {
+        match self {
+            Self::Command(command, _) => navigation_only(command),
+            Self::Scroll(_) => true,
+        }
+    }
+
     fn bytes(&self) -> usize {
         match self {
             Self::Command(Command::InsertText { text, .. }, _) => text.len(),
@@ -73,8 +86,29 @@ enum Prompt {
     Recovery(String),
 }
 
+/// Opt-in measurements, emitted only when the buffer is closed. No per-frame
+/// logging or disk writes on the interactive path.
+struct Timing {
+    started: Instant,
+    first_frame_ms: Option<u128>,
+    ready_ms: Option<u128>,
+    save_started: Option<Instant>,
+    save_ms: Option<u128>,
+}
+impl Timing {
+    fn new() -> Self {
+        Self { started: Instant::now(), first_frame_ms: None, ready_ms: None, save_started: None, save_ms: None }
+    }
+    fn report(&self, path: Option<&Path>) {
+        let value = |n: Option<u128>| n.map_or_else(|| "-".into(), |n| n.to_string());
+        eprintln!("edutor timing: file={:?} first_frame_ms={} ready_ms={} save_ms={}",
+            path, value(self.first_frame_ms), value(self.ready_ms), value(self.save_ms));
+    }
+}
+
 struct Buffer {
     state: Option<State>,
+    timing: Option<Timing>,
     path: Option<PathBuf>,
     size: Size,
     numbers: Numbers,
@@ -101,6 +135,7 @@ struct Buffer {
 
 impl Buffer {
     fn new(path: Option<PathBuf>, size: Size, id: DocumentId) -> layout::Result<Self> {
+        let timing = std::env::var_os("EDUTOR_TIMING").is_some_and(|v| v == "1").then(Timing::new);
         let path = path.map(std::path::absolute).transpose()?;
         let state = match &path {
             Some(path) if !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) => {
@@ -110,6 +145,7 @@ impl Buffer {
         };
         Ok(Self {
             state: Some(state),
+            timing,
             path,
             size,
             numbers: Numbers::default(),
@@ -138,6 +174,10 @@ impl Buffer {
     fn state(&self) -> &State {
         self.state.as_ref().expect("active app state")
     }
+    fn opening_failed(&self) -> bool {
+        matches!(self.state(), State::Opening(opening) if opening.failure.is_some())
+    }
+
     fn dirty(&self) -> bool {
         !self.deferred.is_empty()
             || match self.state() {
@@ -225,7 +265,7 @@ impl Buffer {
             *language = file_kind::FileKind::detect(self.path.as_deref()).indentation();
         }
         let record = clipboard.is_some();
-        if !self.deferred.is_empty() {
+        if !self.deferred.is_empty() && !self.opening_failed() {
             self.defer(Deferred::Command(command, record));
             return Ok(());
         }
@@ -244,7 +284,7 @@ impl Buffer {
     }
 
     fn scroll(&mut self, delta: i64) -> layout::Result<()> {
-        if !self.deferred.is_empty() || matches!(self.state(), State::Handoff(_)) {
+        if (!self.deferred.is_empty() && !self.opening_failed()) || matches!(self.state(), State::Handoff(_)) {
             self.defer(Deferred::Scroll(delta));
             return Ok(());
         }
@@ -254,6 +294,7 @@ impl Buffer {
                 if let Err(error) = opening.scroll(delta) {
                     if error.downcast_ref::<crate::text::TextError>().is_some_and(|e|
                         matches!(e, crate::text::TextError::Io(io) if io.kind() == std::io::ErrorKind::WouldBlock)) {
+                        if self.opening_failed() { return Err(error); }
                         self.defer(Deferred::Scroll(delta));
                     } else { return Err(error); }
                 }
@@ -365,7 +406,26 @@ impl Buffer {
             self.state = Some(State::Handoff(receive));
             changed = true;
         }
+        if self.opening_failed() && !self.deferred_failed {
+            // Navigation alone is not a modification. Preserve the exact FIFO
+            // if it contains an edit, since replay depends on its coordinates.
+            self.deferred_failed = true;
+            if self.deferred.iter().all(Deferred::navigation_only) {
+                self.deferred.clear();
+                self.deferred_bytes = 0;
+            }
+            self.message = if self.dirty() {
+                "Pending edits retained; Ctrl+S recovery".into()
+            } else { String::new() };
+            changed = true;
+        }
         changed |= self.finish_deferred(clipboard);
+        if matches!(self.state(), State::Ready(_)) && self.deferred.is_empty()
+            && let Some(timing) = &mut self.timing
+        {
+            let elapsed = timing.started.elapsed().as_millis();
+            timing.ready_ms.get_or_insert(elapsed);
+        }
         if let Some(receiver) = &self.export {
             match receiver.try_recv() {
                 Ok(Ok(path)) => {
@@ -447,8 +507,15 @@ impl Buffer {
         };
         let (rows, gutter, status) = match self.state.as_ref().expect("active app state") {
             State::Opening(opening) => {
-                let (rows, gutter) = opening.rows(self.size)?;
-                (Some(rows), gutter, opening.status())
+                if opening.waiting_for_frame() && !previous.rows.is_empty() {
+                    // Previous frame remains visible at its original
+                    // coordinates during asynchronous motion; input cannot
+                    // hit-test it as if it were the requested frame.
+                    (None, previous.gutter, opening.status())
+                } else {
+                    let (rows, gutter) = opening.rows(self.size)?;
+                    (Some(rows), gutter, opening.status())
+                }
             }
             State::Ready(ready) => {
                 let text = ready.document.text();
@@ -469,6 +536,10 @@ impl Buffer {
             previous.rows = rows;
         }
         previous.gutter = gutter.min(self.size.width.saturating_sub(1));
+        if !previous.rows.is_empty() && let Some(timing) = &mut self.timing {
+            let elapsed = timing.started.elapsed().as_millis();
+            timing.first_frame_ms.get_or_insert(elapsed);
+        }
         let extra = if self.save.is_some() {
             "Saving…".to_owned()
         } else if self.export.is_some() {
@@ -480,6 +551,9 @@ impl Buffer {
         } else {
             format!("{}    {}", self.file_notice, self.message)
         };
+        let extra = if self.opening_failed() && self.dirty() && !extra.contains("Ctrl+S recovery") {
+            format!("Ctrl+S recovery    {extra}")
+        } else { extra };
         let extra = if prefix.is_empty() {
             extra
         } else if extra.is_empty() {
@@ -505,6 +579,7 @@ impl Buffer {
         previous.status = status.text;
         previous.mode_span = status.mode_span;
         previous.column_span = status.column_span;
+        previous.clock_span = status.clock_span;
         previous.help_start = status.help_start;
         previous.overlay_input = None;
         previous.overlay_accent = None;
@@ -569,6 +644,7 @@ impl Buffer {
                 self.quit_after_save = false;
                 return Ok(());
             }
+            if self.opening_failed() { return Err("Read-only: opening failed; original file unchanged".into()); }
             return Err("Wait for opening to finish, then save".into());
         };
         if !self.deferred.is_empty() {
@@ -655,6 +731,10 @@ impl Buffer {
         };
         let snapshot = ready.document.snapshot_for_save();
         self.discard_watch = self.watch.is_some(); // retain worker until it finishes; never adopt its stale output
+        if let Some(timing) = &mut self.timing {
+            timing.save_started = Some(Instant::now());
+            timing.save_ms = None;
+        }
         let (send, receive) = mpsc::channel();
         thread::spawn(move || {
             let _ = send.send(file_io::save(target, snapshot));
@@ -679,6 +759,9 @@ impl Buffer {
                     self.file_notice.clear();
                     self.orphaned = false;
                     self.message = "Saved".into();
+                    if let Some(timing) = &mut self.timing {
+                        timing.save_ms = timing.save_started.take().map(|t| t.elapsed().as_millis());
+                    }
                     self.refresh_wrap();
                     self.watch_next = Instant::now();
                     if self.quit_after_save && !self.dirty() {
@@ -883,7 +966,7 @@ impl Buffer {
             MouseEventKind::ScrollDown => self.scroll(3)?,
             MouseEventKind::Up(MouseButton::Left) => self.dragging = false,
             MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left) => {
-                if matches!(self.state(), State::Handoff(_)) || !self.deferred.is_empty() {
+                if matches!(self.state(), State::Handoff(_)) || (!self.deferred.is_empty() && !self.opening_failed()) {
                     self.message = "Wait for opening before selecting with the mouse".into();
                     return Ok(());
                 }
@@ -966,6 +1049,7 @@ impl Buffer {
         if let Some(export) = self.export.take() {
             let _ = export.recv();
         }
+        if let Some(timing) = &self.timing { timing.report(self.path.as_deref()); }
     }
 }
 
@@ -1079,4 +1163,127 @@ fn append_deferred(output: &mut Vec<u8>, deferred: &VecDeque<Deferred>) -> std::
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod failed_open_tests {
+    use super::*;
+    use crate::commands::{Direction, Motion, SelectionBehavior};
+
+    fn fixture() -> (PathBuf, Vec<u8>) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "edutor-invalid-utf8-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let bytes = b"abc\xff def\n".repeat(200);
+        fs::write(&path, &bytes).unwrap();
+        (path, bytes)
+    }
+
+    fn wait_page(buffer: &mut Buffer, clipboard: &mut clipboard::Clipboard, number: u64) {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            buffer.tick(clipboard).unwrap();
+            if let State::Opening(opening) = buffer.state() {
+                let (rows, _) = opening.rows(buffer.size).unwrap();
+                if opening.failure.is_some() && rows.first().is_some_and(|r| r.number == Some(number))
+                    && rows.iter().any(|r| r.cursor_x.is_some()) {
+                    return;
+                }
+            }
+            assert!(Instant::now() < until, "read-only page {number} did not arrive");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn invalid_utf8_remains_browsable_and_rejects_writes_without_queuing() {
+        let (path, bytes) = fixture();
+        let size = Size { width: 80, height: 12 };
+        let mut buffer = Buffer::new(Some(path.clone()), size, DocumentId(500)).unwrap();
+        let mut clipboard = clipboard::Clipboard::default();
+        buffer.set_numbers(Numbers::Absolute);
+        buffer.defer(Deferred::Scroll(3));
+        wait_page(&mut buffer, &mut clipboard, 1);
+        assert!(buffer.deferred.is_empty());
+        assert!(!buffer.dirty());
+        buffer.command(Command::Move {
+            motion: Motion::Character(Direction::Forward), count: 2,
+            behavior: SelectionBehavior::Extend,
+        }, None).unwrap();
+        assert_eq!(buffer.selected_text().unwrap().as_deref(), Some("ab"));
+        let State::Opening(opening) = buffer.state() else { panic!("preview adopted") };
+        assert!(opening.rows(size).unwrap().0[0].glyphs.iter().any(|g| g.selected));
+        buffer.scroll(5).unwrap();
+        wait_page(&mut buffer, &mut clipboard, 6);
+        assert!(buffer.command(Command::InsertText { text: "bad".into(), group: None }, None).is_err());
+        assert!(buffer.request_save(false).is_err());
+        assert!(buffer.deferred.is_empty());
+        assert!(!buffer.dirty());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        buffer.shutdown();
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn indexed_preview_restores_exact_numbers_after_end_jump() {
+        let (path, _) = fixture();
+        let size = Size { width: 100, height: 12 };
+        let mut buffer = Buffer::new(Some(path.clone()), size, DocumentId(502)).unwrap();
+        let mut clipboard = clipboard::Clipboard::default();
+        buffer.set_numbers(Numbers::Absolute);
+        wait_page(&mut buffer, &mut clipboard, 1);
+        buffer.command(Command::Move {
+            motion: Motion::Character(Direction::Forward), count: 2,
+            behavior: SelectionBehavior::Extend,
+        }, None).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            buffer.tick(&mut clipboard).unwrap();
+            let State::Opening(opening) = buffer.state() else { panic!("preview adopted") };
+            if opening.status().contains("Ln 1/201 Col 3") { break; }
+            assert!(Instant::now() < until, "index did not arrive: {}", opening.status());
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(buffer.selected_text().unwrap().as_deref(), Some("ab"));
+        let mut screen = Screen::default();
+        buffer.screen(&mut screen, &Input::default(), "", "", Ruler::Column(0), "").unwrap();
+        let before = screen.rows[0].number;
+        buffer.command(Command::Move {
+            motion: Motion::DocumentEnd, count: 1, behavior: SelectionBehavior::Move,
+        }, None).unwrap();
+        // Without polling the worker, keep the old frame rather than blanking
+        // or relabeling it with the requested end position.
+        buffer.screen(&mut screen, &Input::default(), "", "", Ruler::Column(0), "").unwrap();
+        assert_eq!(screen.rows[0].number, before);
+        wait_page(&mut buffer, &mut clipboard, 201);
+        let State::Opening(opening) = buffer.state() else { panic!("preview adopted") };
+        assert!(opening.status().contains("Ln 201/201 Col 1"));
+        buffer.shutdown();
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn failed_open_preserves_queued_edits_but_never_extends_recovery_queue() {
+        let (path, bytes) = fixture();
+        let size = Size { width: 80, height: 12 };
+        let mut buffer = Buffer::new(Some(path.clone()), size, DocumentId(501)).unwrap();
+        let mut clipboard = clipboard::Clipboard::default();
+        buffer.set_numbers(Numbers::Absolute);
+        buffer.defer(Deferred::Scroll(1));
+        buffer.defer(Deferred::Command(Command::InsertText { text: "accepted".into(), group: None }, false));
+        wait_page(&mut buffer, &mut clipboard, 1);
+        assert!(buffer.dirty());
+        assert_eq!(buffer.deferred.len(), 2);
+        buffer.scroll(2).unwrap();
+        wait_page(&mut buffer, &mut clipboard, 3);
+        assert!(buffer.command(Command::DeleteLines { count: 1 }, None).is_err());
+        assert_eq!(buffer.deferred.len(), 2);
+        buffer.request_save(false).unwrap();
+        assert!(matches!(buffer.prompt, Some(Prompt::Recovery(_))));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        buffer.shutdown();
+        fs::remove_file(path).unwrap();
+    }
 }

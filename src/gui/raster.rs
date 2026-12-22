@@ -4,7 +4,7 @@ use edutor::presentation::{
     frame::Screen,
     layout::Size,
     paint::{self, Canvas, Cursor, Op},
-    theme::{ACTIVE_FILENAME, BACKGROUND, BORDER, Rgb, TEXT},
+    theme::{Rgb, Theme},
 };
 use std::{collections::HashMap, io};
 use unicode_segmentation::UnicodeSegmentation;
@@ -182,7 +182,7 @@ impl Raster {
         height: u32,
         screen: &Screen,
     ) -> io::Result<()> {
-        pixels.fill(rgb(BACKGROUND));
+        pixels.fill(rgb(screen.theme.background));
         let size = self.size(width, height);
         let mut canvas = PixelCanvas {
             raster: self,
@@ -190,8 +190,9 @@ impl Raster {
             width: width as usize,
             height: height as usize,
             position: (0, 0),
-            foreground: TEXT,
-            background: BACKGROUND,
+            foreground: screen.theme.text,
+            background: screen.theme.background,
+            theme: screen.theme,
             bold: false,
             cursor: Cursor::Bar,
         };
@@ -205,6 +206,7 @@ struct PixelCanvas<'a> {
     width: usize,
     height: usize,
     position: (usize, usize),
+    theme: Theme,
     foreground: Rgb,
     background: Rgb,
     bold: bool,
@@ -254,7 +256,7 @@ impl PixelCanvas<'_> {
                 rgb(self.background),
                 255,
             );
-            if self.foreground == BORDER && let Some(arms) = frame_arms(grapheme) {
+            if self.foreground == self.theme.border && let Some(arms) = frame_arms(grapheme) {
                 let width = self.raster.cell_width;
                 let height = self.raster.cell_height;
                 for dy in 0..height.min(self.height - y) {
@@ -298,8 +300,8 @@ impl Canvas for PixelCanvas<'_> {
             Op::CursorShape(shape) => self.cursor = shape,
             Op::Show => {
                 let (width, color, alpha) = match self.cursor {
-                    Cursor::Bar => (2, rgb(TEXT), 255),
-                    Cursor::Block => (self.raster.cell_width, rgb(ACTIVE_FILENAME), 100),
+                    Cursor::Bar => (2, rgb(self.theme.text), 255),
+                    Cursor::Block => (self.raster.cell_width, rgb(self.theme.active_filename), 100),
                 };
                 self.rectangle(width, self.raster.cell_height, color, alpha);
             }

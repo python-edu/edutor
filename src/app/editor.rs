@@ -5,12 +5,13 @@ use super::{
     clipboard::Clipboard,
     config_file::ConfigFile,
     frame::{Screen, Tab, overlay_capacity, overlay_geometry},
-    help, history,
+    help, history, preview, State,
     input::{Action, Input, Mode, Profile},
     layout::{self, Size},
     palette::{Id, Invocation, Outcome, Palette, Value},
 };
 use crate::interaction::clipboard::ClipboardOp;
+use crate::presentation::theme::ThemeName;
 use crate::interaction::settings::{Change as SettingChange, Numbers, Ruler, Snapshot, WrapPolicy};
 use crate::interaction::events::{
     Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -62,8 +63,10 @@ pub struct Editor {
     wrap: WrapPolicy,
     wrap_width: u16,
     ruler: Ruler,
+    theme: ThemeName,
     screen_buffer: usize,
     clock: super::status::Clock,
+    preview: preview::Preview,
 }
 fn same_path(a: &Path, b: &Path) -> bool {
     if a == b
@@ -125,8 +128,10 @@ impl Editor {
             wrap: Snapshot::default().wrap,
             wrap_width: Snapshot::default().wrap_width,
             ruler: Snapshot::default().ruler,
+            theme: Snapshot::default().theme,
             screen_buffer: usize::MAX,
             clock: super::status::Clock::new(),
+            preview: preview::Preview::default(),
         };
         if let Some(result) = editor.config_file.initial() {
             editor.apply_config(result);
@@ -344,7 +349,7 @@ impl Editor {
         }
     }
     fn settings(&self) -> Snapshot {
-        Snapshot { hints: self.hints, profile: self.input.profile, numbers: self.numbers, wrap: self.wrap, wrap_width: self.wrap_width, ruler: self.ruler }
+        Snapshot { hints: self.hints, profile: self.input.profile, numbers: self.numbers, wrap: self.wrap, wrap_width: self.wrap_width, ruler: self.ruler, theme: self.theme }
     }
 
     fn apply_settings(&mut self, settings: Snapshot) {
@@ -371,6 +376,7 @@ impl Editor {
             self.screen_buffer = usize::MAX;
         }
         self.ruler = settings.ruler;
+        self.theme = settings.theme;
         if let Some(palette) = &mut self.palette { palette.update_settings(settings); }
     }
 
@@ -435,13 +441,29 @@ impl Editor {
 
     /// The host can sleep this long before checking background work again.
     pub fn poll_interval(&self) -> Duration {
-        let loading = self.palette.as_ref().is_some_and(Palette::loading)
+        let loading = self.preview.loading() || self.palette.as_ref().is_some_and(Palette::loading)
             || matches!(self.prompt(), Some(Prompt::SaveAs(p)) if p.loading());
         if !loading && !self.column_pending() && self.buffers.iter().all(Buffer::idle) && self.prefix.is_empty() {
             Duration::from_millis(100)
         } else {
             Duration::from_millis(5)
         }
+    }
+
+    // Path equality here is lexical, not a blocking filesystem lookup.
+    // Ready buffers share immutable text roots with the preview worker.
+    fn preview_target(&self) -> Option<(preview::Key, preview::Source)> {
+        let palette = self.palette.as_ref()?;
+        palette.preview_width(self.size)?;
+        let path = palette.preview_path()?;
+        let (version, source) = self.buffers.iter().find(|b| b.path.as_ref() == Some(&path))
+            .map_or((None, preview::Source::Disk), |buffer| match buffer.state() {
+                State::Ready(ready) => (Some(ready.document.version()),
+                    preview::Source::Snapshot(ready.document.text().clone())),
+                _ => (None, preview::Source::Opening),
+            });
+        let opening = matches!(&source, preview::Source::Opening);
+        Some((preview::Key { path, version, opening }, source))
     }
 
     pub fn tick(&mut self) -> layout::Result<bool> {
@@ -472,6 +494,9 @@ impl Editor {
             }
             changed = true;
         }
+        let target = self.preview_target();
+        changed |= self.preview.request(target);
+        changed |= self.preview.tick();
         self.advance_exit();
         let pending = self.input.pending();
         if self.prefix != pending {
@@ -489,17 +514,19 @@ impl Editor {
         }
         Ok(changed || self.column_pending())
     }
-    fn tabs(&self) -> Vec<Tab> {
+    fn tabs(&self, gutter: usize) -> Vec<Tab> {
         let n = self.buffers.len();
         let available = self.size.width.saturating_sub(1);
         if n == 0 || available == 0 {
             return Vec::new();
         }
+        // Align the filename strip with half the actual shared gutter.
+        let margin = (gutter / 2).min(available.saturating_sub(1));
         // Keep the active buffer visible, even when many names overflow.
-        let visible = n.min((available / 8).max(1));
+        let visible = n.min(((available - margin) / 8).max(1));
         let start = self.active.saturating_sub(visible - 1).min(n - visible);
         let mut tabs = Vec::new();
-        let mut x = 0;
+        let mut x = margin;
         for (index, b) in self.buffers.iter().enumerate().skip(start).take(visible) {
             let limit = (available - x) / (start + visible - index);
             let mark = if b.dirty() { " *" } else { "" };
@@ -537,6 +564,7 @@ impl Editor {
             screen.status = status.text;
             screen.mode_span = status.mode_span;
             screen.column_span = status.column_span;
+            screen.clock_span = status.clock_span;
             screen.help_start = status.help_start;
             screen.suppress_cursor = true;
         } else {
@@ -551,8 +579,10 @@ impl Editor {
                 self.clock.value(),
             )?;
         }
-        screen.tabs = self.tabs();
+        screen.theme = self.palette.as_ref().and_then(Palette::preview_theme).unwrap_or(self.theme).palette();
+        screen.tabs = self.tabs(screen.gutter);
         screen.overlay_fixed_width = None;
+        screen.overlay_preview = None;
         if let Some(events) = &self.key_events {
             let mut rows = vec!["Terminal input test | Esc closes".to_owned()];
             rows.push("Press a shortcut; text and commands are not executed.".into());
@@ -574,6 +604,13 @@ impl Editor {
             screen.overlay_input = Some((0, query.label().len()));
             screen.overlay_accent = query.accent();
             screen.overlay_caret = Some(query.caret());
+            if query.preview_width(self.size).is_some() {
+                let key = self.preview_target().map(|(key, _)| key);
+                screen.overlay_preview = Some(super::frame::PreviewPane {
+                    lines: self.preview.lines(key.as_ref()),
+                    result_height: query.result_capacity(self.size),
+                });
+            }
         } else if let Some(help) = &self.help {
             screen.overlay_fixed_width = Some(help::width(self.size));
             screen.overlay_input = Some((0, help.label(self.input.profile).len()));
@@ -932,7 +969,12 @@ impl Editor {
                 && (x..x + width).contains(&mouse.column)
                 && (y..y + height).contains(&mouse.row)
             {
-                palette.click(mouse.row - y, self.size, mouse.modifiers);
+                let in_preview = screen.overlay_preview.as_ref().is_some_and(|pane|
+                    (1..=pane.result_height).contains(&(mouse.row - y))
+                    && overlay_geometry(screen, self.size).is_some_and(|g| mouse.column >= g.preview_x()));
+                if !in_preview {
+                    palette.click(mouse.row - y, self.size, mouse.modifiers);
+                }
                 return Ok(());
             }
             let outcome = palette.event(event, self.size);
@@ -1051,6 +1093,22 @@ mod tests {
     }
 
     #[test]
+    fn tab_offset_tracks_half_the_gutter_and_preserves_a_small_window() {
+        let mut editor = empty_editor();
+        editor.dispatch(Action::Palette).unwrap();
+        let mut screen = Screen::default();
+        send(&mut editor, &mut screen, Event::Text("new".into()));
+        key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(screen.tabs[0].x, screen.gutter / 2);
+        assert_eq!(editor.tabs(0)[0].x, 0);
+        editor.size.width = 3;
+        let tabs = editor.tabs(7);
+        assert_eq!(tabs.len(), 1);
+        assert!(tabs[0].x + tabs[0].width() < editor.size.width);
+        editor.shutdown();
+    }
+
+    #[test]
     fn headless_application_uses_shared_help_palette_and_editing_in_each_profile() {
         for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
             let mut editor = empty_editor();
@@ -1144,6 +1202,35 @@ mod tests {
             assert!(editor.buffers.is_empty());
             key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
             assert!(screen.overlay.is_none());
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn theme_preview_is_temporary_and_commit_is_shared_in_all_profiles() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            let mut screen = Screen::default();
+            editor.screen(&mut screen).unwrap();
+            let original = screen.theme;
+            editor.dispatch(Action::Palette).unwrap();
+            send(&mut editor, &mut screen, Event::Text("set theme ".into()));
+            assert_eq!(screen.theme, original);
+            key(&mut editor, &mut screen, KeyCode::Down, KeyModifiers::NONE);
+            assert_ne!(screen.theme, original);
+            assert_eq!(editor.settings().theme, ThemeName::EduDark);
+            key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            assert_eq!(screen.theme, original);
+            editor.dispatch(Action::Palette).unwrap();
+            send(&mut editor, &mut screen, Event::Text("set theme edu_light".into()));
+            assert_eq!(screen.theme, ThemeName::EduLight.palette());
+            assert_eq!(editor.settings().theme, ThemeName::EduDark);
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert_eq!(editor.settings().theme, ThemeName::EduLight);
+            assert_eq!(screen.theme, ThemeName::EduLight.palette());
+            assert!(editor.palette.is_none());
+            assert_eq!(editor.input.profile, profile);
             editor.shutdown();
         }
     }

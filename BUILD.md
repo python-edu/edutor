@@ -277,3 +277,34 @@ cargo build --release --features gui
 cargo test --release --features gui
 cargo test --no-default-features --lib
 ```
+
+## Timing an actual file in the common application
+
+Use the optional diagnostic timing flag, with stderr redirected (especially
+for TUI):
+
+```bash
+EDUTOR_TIMING=1 ./target/release/edutor --gui large-test.txt 2> timing-gui.txt
+EDUTOR_TIMING=1 ./target/release/edutor --tui large-test.txt 2> timing-tui.txt
+```
+
+Close the editor to obtain the per-buffer measurements. All times are in
+milliseconds: `first_frame_ms` is the first nonempty frame constructed by
+the common application, `ready_ms` is the observed stable document and
+completion of deferred input, and `save_ms` is the most recent successful
+save (including observation by the application). A dash is unavailable;
+a raw non-UTF-8 preview never becomes an editable Ready document.
+The measurements exclude GUI initialization before buffer creation and
+physical presentation by the display. They are not frame-latency
+measurements. Compare successive runs without forcibly dropping OS caches.
+
+
+#### Built-in theme manual verification
+
+After building both frontends, open a text file and invoke `:set theme`
+(through Ctrl+: in Classic). Enter the value list, cycle with Tab or
+arrows, verify the whole frame changes, then Esc and verify restoration.
+Choose a light theme and Enter; restart both frontends and verify the
+same theme is loaded from `[editor] theme` in config.toml. Check the
+gutter, ruler, status, tabs, help, palette, Open preview and selections
+in each theme. The theme tests are included in the normal cargo test run.

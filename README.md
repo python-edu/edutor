@@ -143,15 +143,20 @@ installation/desktop entries or verified platform parity.
   edit the completed name, and Enter to save; Enter on a directory navigates
   into it. Existing distinct targets still require confirmation. Open (`o`),
   direct Go to line (Ctrl+g) and settings (set) use the same argument handling.
-  The contextual path listing covers the current/explicit directory; the
-  full recursive file picker remains pending.
+  The contextual path listing covers the current/explicit directory. In
+  Open (`:o Tab` or `:o Enter`), at least 90 columns and 12 rows enable a
+  right-hand read-only preview of the focused file (Tab/arrows). Space
+  marking and Enter are unchanged. Preview reads up to 16 KiB asynchronously;
+  it uses the matching open buffer revision when available. Narrow windows
+  retain a single list. Recursive file lookup remains pending.
 - Command palette starts empty and immediately promotes exact command names,
   name prefixes, and description matches without removing any row. Tab and
   arrows browse the complete command list; exact w/o followed by Tab still
   enters the associated path field. The bottom bar shows
-  local time (HH:MM), profile, separately colored modal state, abbreviated path,
-  line and logical column position (column number in muted orange), and
-  right-aligned clickable F1 Help; byte offsets are not shown.
+  profile, separately colored modal state, abbreviated path, line and logical
+  column position (column number in muted orange), local time (HH:MM) in the
+  INSERT color, and right-aligned clickable F1 Help; byte offsets are not shown.
+  The number gutter uses the ruler background; tabs start at half the gutter.
   q! discards the active buffer; qa! discards all and exits. Enter must
   explicitly execute an exact command or a focused row; a descriptive
   search first focuses a result and never executes an incomplete matching prefix.
@@ -221,7 +226,7 @@ ruler = "auto"
 enabled = true
 ```
 
-Omitted assignments use built-in defaults (classic, relative, auto, width 0, ruler auto, true).
+Omitted assignments use built-in defaults (classic, relative, auto, width 0, ruler auto, theme edu_dark, true).
 No active configuration is required. `:set wrap-width 83` sets the manual
 wrapping limit to 83 display cells, excluding the gutter. Zero uses the
 available window width; a narrower window always limits wrapping. In auto
@@ -238,8 +243,28 @@ The visual length guide is independent of wrapping: `:set ruler auto` uses
 file-type defaults, `:set ruler off` disables it, and `:set ruler 79` sets
 a global manual limit. The darker area begins after the configured display
 column (per visual row when wrapped). It never modifies file contents.
+Choose an original built-in appearance with `:set theme` then Enter.
+Use Tab/Up/Down to preview the six themes in the whole editor; Enter commits
+and writes the chosen name to configuration, Esc cancels the preview.
+The same selection is available in Classic (Ctrl+:), EduSel and Vim, in
+GUI and TUI. A direct command such as `:set theme edu_light` also works.
+The default is Edu Dark; other names are `classic_dark`, `darcula_dark`,
+`edu_light`, `classic_light` and `warm_light`. Custom theme files are
+planned, not supported at this checkpoint.
+
 During progressive file opening, a preview with no reliable cursor reference
 uses known absolute numbers, or no numbers when coordinates are unknown.
+If the file is not valid UTF-8, Edutor continues in a bounded read-only
+preview instead of waiting for a document that cannot be prepared.
+Navigate, scroll and select/copy within the loaded page; whole-file
+selection, exact distant line jumps and editing are unavailable. A separate
+background byte index restores true physical line numbers and the total
+after a distant byte jump; the column counts displayed graphemes. Until
+that index arrives, unavailable coordinates are labeled unknown. Invalid
+bytes are displayed with replacement characters, not converted in the
+source; clipped lines end with an ellipsis. Copy returns displayed text,
+not the original bytes. Previously accepted edits, if any, can be
+exported separately using recovery. Never save a mailbox in this mode.
 
 ## Documentation
 

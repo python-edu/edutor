@@ -371,7 +371,12 @@ mod tests {
             let old = "[editor]\n# Visual wrapping (auto = file type)\n# Values: auto, off, word, char\n# Default: \"auto\"\nwrap = \"off\"\n# Manual wrap columns (0 = window)\n# Values: integer 0..10000 (0 = window)\n# Default: 0\nwrap_width = 0\n[hints]\n# personal comment\nenabled = true\n".replace('\n', newline);
             let new = annotate_settings(&old).unwrap();
             assert!(new.contains(&format!("wrap = \"off\"{newline}{newline}# Manual wrap columns")));
-            assert!(new.contains(&format!("# ruler = \"auto\"{newline}{newline}[hints]")));
+            // Check every generated block, independent of registry order.
+            for setting in Setting::ALL {
+                assert!(new.contains(&format!("{newline}{newline}# {}{newline}", setting.description())),
+                    "missing separator before {}", setting.name());
+            }
+            assert!(new.contains(&format!("{newline}{newline}[hints]")));
             assert!(new.contains("# personal comment"));
             assert_eq!(Settings::parse(&new).unwrap(), Settings::parse(&old).unwrap());
             assert_eq!(annotate_settings(&new).unwrap(), new);
@@ -412,6 +417,24 @@ mod tests {
         assert_eq!(snapshot.wrap_width, 101);
         assert_eq!(snapshot.numbers, Numbers::Off);
         assert!(updated_settings("[editor]\nnumbers = 99", Change::WrapWidth(83)).is_err());
+    }
+
+    #[test]
+    fn theme_setting_preserves_comments_and_is_validated() {
+        use crate::presentation::theme::ThemeName;
+        let old = "# personal note\n[editor]\nnumbers = 'off' # keep\n";
+        let annotated = annotate_settings(old).unwrap();
+        assert!(annotated.contains("# theme = \"edu_dark\""));
+        assert_eq!(annotate_settings(&annotated).unwrap(), annotated);
+        for name in ThemeName::NAMES {
+            let theme = ThemeName::parse(name).unwrap();
+            let (source, snapshot) = updated_settings(&annotated, Change::Theme(theme)).unwrap();
+            assert_eq!(snapshot.theme, theme);
+            assert_eq!(Settings::parse(&source).unwrap(), snapshot);
+            assert!(source.contains("numbers = 'off' # keep"));
+            assert!(source.contains("# personal note"));
+        }
+        assert!(Settings::parse("[editor]\ntheme = \"unknown\"").is_err());
     }
 
     #[test]

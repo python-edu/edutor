@@ -199,13 +199,18 @@ impl Buffer {
             && self.deferred.is_empty()
         {
             Ok(ready)
+        } else if self.opening_failed() {
+            Err("Read-only: cannot modify this file".into())
         } else {
             Err("Wait for opening before using the clipboard".into())
         }
     }
 
     pub(super) fn selected_text(&self) -> layout::Result<Option<String>> {
-        let ready = self.clipboard_ready()?;
+        let ready = match self.state() {
+            State::Opening(opening) => opening.read_only_page().ok_or("Wait for a readable preview")?,
+            _ => self.clipboard_ready()?,
+        };
         read_ranges(ready.document.text(), ready.view.cursors.selections().as_slice().iter().map(|s| s.range()))
     }
 

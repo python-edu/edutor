@@ -1,5 +1,6 @@
 //! Bounded provisional byte viewport. No rendering, edit state or copy engine.
 use super::{Frame, Motion, Row};
+use crate::text::{Result, SourceStamp, TextError};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 
@@ -8,6 +9,37 @@ const LOOK_BEHIND: u64 = 64 * 1024;
 const MAX_SCAN: u64 = 2 * 1024 * 1024;
 const SCREEN_ROWS: usize = 40;
 const PREVIEW_BYTES: usize = 512;
+const INDEX_STRIDE: u64 = 1024 * 1024;
+
+/// Independent of text encoding: one prefix count per MiB, plus total.
+/// Only a verified, complete index is published to the viewport worker.
+pub(super) struct RawLineIndex {
+    prefixes: Vec<u64>,
+    total: u64,
+}
+impl RawLineIndex {
+    pub(super) fn scan(source: &SourceStamp, mut proceed: impl FnMut() -> bool) -> Result<Self> {
+        let mut file = source.reopen()?;
+        let mut bytes = vec![0; INDEX_STRIDE as usize];
+        let mut prefixes = vec![0];
+        let mut total = 0;
+        let mut remaining = source.len();
+        while remaining != 0 {
+            if !proceed() { return Err(TextError::Cancelled); }
+            let n = remaining.min(INDEX_STRIDE) as usize;
+            if let Err(error) = file.read_exact(&mut bytes[..n]) {
+                source.verify(&file)?;
+                return Err(error.into());
+            }
+            total += bytes[..n].iter().filter(|&&b| b == b'\n').count() as u64;
+            remaining -= n as u64;
+            prefixes.push(total);
+        }
+        source.verify(&file)?;
+        Ok(Self { prefixes, total: total + 1 })
+    }
+}
+
 
 pub(super) struct Reader {
     pub(super) file: File,
@@ -16,6 +48,7 @@ pub(super) struct Reader {
     cache: Vec<u8>,
     anchor: u64,
     known_line: Option<u64>,
+    index: Option<RawLineIndex>,
 }
 
 impl Reader {
@@ -27,7 +60,29 @@ impl Reader {
             cache: Vec::new(),
             anchor: 0,
             known_line: Some(0),
+            index: None,
         }
+    }
+
+    pub(super) fn install_index(&mut self, index: RawLineIndex) {
+        self.index = Some(index);
+    }
+
+    fn resolve_line(&mut self) -> io::Result<()> {
+        if self.known_line.is_some() { return Ok(()); }
+        let Some(index) = &self.index else { return Ok(()); };
+        let block = self.anchor / INDEX_STRIDE;
+        let mut lines = index.prefixes[block as usize];
+        let mut pos = block * INDEX_STRIDE;
+        while pos < self.anchor {
+            self.ensure(pos)?;
+            let i = (pos - self.start) as usize;
+            let n = (self.cache.len() - i).min((self.anchor - pos) as usize);
+            lines += self.cache[i..i+n].iter().filter(|&&b| b == b'\n').count() as u64;
+            pos += n as u64;
+        }
+        self.known_line = Some(lines);
+        Ok(())
     }
 
     // One bounded window includes both forward read-ahead and backward scroll.
@@ -156,6 +211,7 @@ impl Reader {
     }
 
     pub(super) fn frame(&mut self, opening: u64, request: u64) -> io::Result<Frame> {
+        self.resolve_line()?;
         let mut pos = self.anchor;
         let mut remaining = MAX_SCAN;
         let mut rows = Vec::new();
@@ -197,6 +253,7 @@ impl Reader {
             request,
             anchor: self.anchor,
             known_line: self.known_line,
+            total_lines: self.index.as_ref().map(|index| index.total),
             rows,
             truncated,
         })

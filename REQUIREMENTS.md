@@ -1286,22 +1286,26 @@ not a frozen TOML schema.
 
 Minimal default layout:
 - top buffer line listing open documents; current document named clearly and
-  modified documents marked with `*`;
+  modified documents marked with `*`; indent the strip by half the actual gutter width
+  (rounded down), with no indent when numbers are off;
 - editing area with one or more splits;
 - gutter for actual line numbers and diagnostic symbols only;
 - bottom status bar and permanently visible, clickable `F1 Help`;
 - Separate ordinary profile field and (only when modal) mode field;
   distinct subdued mode-name foregrounds, with the same status background;
 - status bar with a small margin on both sides and no vertical separators.
-  Left: local time (HH:MM), profile, modal mode where applicable, then current document path
+  Left: profile, modal mode where applicable, then current document path
   (use `~` for home; when too long prefer a shorter working-directory-relative
   path, then elide to fit). Right: human-readable line and logical grapheme column (e.g. Ln 35/85 Col 17),
   counted from one independently of visual wrapping, horizontal offset and gutter
-  followed by permanently visible clickable F1 Help. Omit byte-offset and
+  followed by local time (HH:MM) in the INSERT foreground, then permanently
+  visible clickable F1 Help. Omit byte-offset and
   byte-count fields from the user status bar. Preserve important save/error
   and opening feedback in limited width; normal status text uses the Edu Dark
   Python comment foreground #848D88; modal mode text and the numeric column
-  value (muted light orange) have independent accents. Time is omitted first
+  value (muted light orange) have independent accents. The gutter background
+  uses the ruler palette including its active-row variant, independently of
+  ruler visibility. Time is omitted first
   when space is insufficient. Never change document content to shorten a path.
 - vertical/horizontal scrollbar only when needed, per split;
 - transient overlays, no permanent sidebar or oversized menu by default.
@@ -2583,3 +2587,14 @@ earlier proposed config command. It shows live values and applies validated
 changes for this run; persistence and additional settings are not implemented
 yet. F4 still cycles the profile. See COMMAND_CATALOG.md for the present
 command list and the remaining binding gaps.
+
+### Failed UTF-8 preparation
+
+When stable UTF-8 preparation rejects an otherwise readable source, the
+shared GUI/TUI buffer must permit bounded read-only browsing, keyboard/mouse
+selection and copying of displayed text. Do not silently guess a charset,
+transcode, or overwrite the source. Never replay pending edits into the
+lossy preview. Navigation-only pending input is not a modification; if
+editing input was accepted, preserve it for explicit separate recovery.
+Whole-file selection and exact distant line jumps need stable coordinates
+and are unavailable in this fallback.
