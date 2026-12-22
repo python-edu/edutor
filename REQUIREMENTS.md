@@ -2023,6 +2023,13 @@ targets. Do not label cross-compiled executables as runtime-tested.
 
 ## 19.1 Packaging
 
+For the Linux daily-use development checkpoint, provide the optional
+user-local `ed` launcher linked to the checkout's current release binary.
+Rebuilding at the same path updates subsequent invocations without an
+additional copy/install. Do not overwrite an existing unrelated user
+command or modify system files, shell startup files, or EDITOR implicitly.
+This development convenience is not the final distribution installer.
+
 Distribution archives contain exactly three top-level files:
 
 ```text

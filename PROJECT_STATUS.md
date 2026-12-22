@@ -1314,3 +1314,17 @@ CSV/Markdown, spelling, terminal/Git integration, custom themes and
 Windows/macOS packaging remain planned, not abandoned. Prioritize them
 as actual workflows require; do not block the first usable Linux milestone
 on all of them. Preserve the authoritative requirements for eventual release.
+
+### Linux user-local development launcher
+
+User supplied passing Linux results after default-settings reset:
+200 library, 12 executable and 7 CLI tests. Added a user-scope development
+launcher linking ~/.local/bin/ed directly to target/release/edutor in the
+checkout; each successful combined release rebuild replaces the executable
+used by subsequent launches. No system or shell configuration changes;
+PATH precedence is an explicit user choice, including the intentional
+shadowing of the system ed command. Safe removal leaves config and source
+intact. The isolated shell launcher test passed in the assistant
+environment. The actual user's PATH and invocation still need checking.
+This is separate from the planned standalone distribution installer.
+Document search remains the next functional checkpoint.

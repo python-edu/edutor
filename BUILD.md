@@ -49,6 +49,25 @@ The experimental combined binary uses `--features gui` in addition to the
 default TUI feature. A graphical session and a usable system monospace font
 are required for GUI execution (not for automated tests).
 
+## Linux daily-use development launcher
+
+Use `sh scripts/install-user.sh` after the combined release build. The link
+is intentionally tied to the checkout's standard Cargo target directory,
+not a copied binary. A custom Cargo target directory or a moved checkout
+requires a new link. The installer does not overwrite unrelated links or
+files, and `--remove` removes only its own link. It leaves shell PATH,
+EDITOR and configuration files untouched. See README for the user-scope
+PATH setup.
+
+```bash
+sh tests/install_user.sh
+```
+
+This test uses an isolated HOME and mock executable. It verifies missing
+build handling, paths with spaces, argument/current-directory preservation,
+repeated installation, replacement of executable at the stable path,
+safe removal and conflict refusal; it does not compile Rust.
+
 ## Development checks
 
 ```bash

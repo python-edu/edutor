@@ -37,6 +37,36 @@ frontends use the same application, commands and cell painter. The first
 GUI checkpoint does not yet include IME preedit display,
 installation/desktop entries or verified platform parity.
 
+### Linux: run the current development build from any directory
+
+After building the combined frontend in a local checkout, run:
+
+```bash
+cargo build --release --features gui
+sh scripts/install-user.sh
+```
+
+This creates only the current user's `~/.local/bin/ed` symbolic link to
+the checkout's `target/release/edutor`. It refuses to overwrite an unrelated
+existing entry. Put `$HOME/.local/bin` before system directories in PATH
+(e.g. in Bash's `~/.bashrc`):
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Then `ed file.txt` opens that file in the current directory and
+`ed --gui file.txt` explicitly selects GUI. Every successful rebuild at
+the same release path is used on the next launch; installation is not
+repeated. This intentionally shadows the system `ed` command for this
+user only; invoke the system executable by its absolute path if needed.
+Shell aliases/functions take precedence over PATH; use `type -a ed` to
+diagnose conflicts. No administrator privileges, shell configuration edits,
+or changes to EDITOR are performed by the script. To remove the development
+link without deleting any files or settings, run
+`sh scripts/install-user.sh --remove` from the checkout.
+This is not yet the standalone distribution installer.
+
 ### Editing
 
 - Explicit clipboard commands work in both hosts. Classic: Ctrl+c, Ctrl+x,
