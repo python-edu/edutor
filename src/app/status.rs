@@ -155,6 +155,20 @@ fn short_path(path: Option<&Path>, budget: usize) -> String {
     format!("…{}", &relative[start..])
 }
 
+/// A failed explicit save must remain visible even if a persistent file
+/// conflict already occupies the status bar. Other notices keep their priority.
+pub(super) fn file_feedback(persistent: &str, action: &str) -> String {
+    if persistent.is_empty() {
+        action.to_owned()
+    } else if action.is_empty() {
+        persistent.to_owned()
+    } else if action.starts_with("Save failed:") || action.starts_with("Save worker stopped;") {
+        format!("{action}    {persistent}")
+    } else {
+        format!("{persistent}    {action}")
+    }
+}
+
 pub(super) fn line(
     input: &Input,
     path: Option<&Path>,
@@ -300,6 +314,24 @@ mod tests {
         let compact = line(&input, None, "Ln 35/85 Col 17", "", 42, "09:05");
         assert!(!compact.text.contains("09:05"));
         assert!(compact.text.contains("Ln 35/85"));
+    }
+
+    #[test]
+    fn failed_save_feedback_is_visible_alongside_persistent_conflict() {
+        let input = Input::default();
+        let persistent = "Disk conflict: local text retained; Save As";
+        let action = "Save failed: Disk conflict: source changed; use Save As";
+        let notice = file_feedback(persistent, action);
+        for columns in [80, 100] {
+            let status = line(&input, Some(Path::new("/test/save-all-second.txt")),
+                "Ln 1/2 Col 2", &notice, columns, "11:47");
+            assert!(status.text.contains("Save failed"), "{}", status.text);
+            assert!(status.text.contains("F1 Help"), "{}", status.text);
+        }
+        assert_eq!(file_feedback(persistent, ""), persistent);
+        assert!(file_feedback(persistent, "Other notice").starts_with(persistent));
+        assert!(file_feedback(persistent, "Save worker stopped; document retained")
+            .starts_with("Save worker stopped"));
     }
 
     #[test]

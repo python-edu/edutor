@@ -545,12 +545,8 @@ impl Buffer {
             "Saving…".to_owned()
         } else if self.export.is_some() {
             "Exporting recovery…".to_owned()
-        } else if self.file_notice.is_empty() {
-            self.message.clone()
-        } else if self.message.is_empty() {
-            self.file_notice.clone()
         } else {
-            format!("{}    {}", self.file_notice, self.message)
+            status::file_feedback(&self.file_notice, &self.message)
         };
         let extra = if self.opening_failed() && self.dirty() && !extra.contains("Ctrl+S recovery") {
             format!("Ctrl+S recovery    {extra}")

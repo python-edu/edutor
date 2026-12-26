@@ -1419,3 +1419,14 @@ application source, dependency or version changes. No Rust build/test
 run here. Next: confirm the interactive search checkpoint locally
 (including both frontends, adjacent matches, cancellation and large-file
 responsiveness), then address the remaining search work listed above.
+
+
+### Save-all status feedback (pending Linux verification)
+
+The user confirmed 212 library, 13 combined executable and 7 CLI tests and
+the PTY regression for visible matches inside selections. The complete PTY
+suite then stopped on a save-all conflict: the persistent file warning
+preceded and clipped the actual Save failed message. Prioritize failed
+explicit-save feedback in the shared status bar without changing the save
+transaction, conflict protection or existing PTY assertion. A focused
+status regression covers limited width; rerun the full PTY suite locally.
