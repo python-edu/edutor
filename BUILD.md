@@ -185,12 +185,14 @@ existing universal publisher is not copied or modified.
 
 **Before packaging:** run the native GUI/TUI acceptance tests on both
 hosts, confirm runtime requirements and applicable license terms/notices.
-There is no application LICENSE or consolidated dependency notice file in
-this snapshot. Review `cargo tree --locked --features gui` for each target,
-supply applicable LICENSE and THIRD_PARTY_NOTICES files in the repository
-before distribution, and do not assume public redistribution is permitted.
-The packagers include these files when present; license review is a manual
-release gate, not automatically verified by the scripts.
+`THIRD_PARTY_NOTICES` records the locked Linux/Windows dependency sets
+and collected license texts for 0.0.22. Update it when Cargo.lock or the
+release feature set changes. No application LICENSE is selected yet.
+The clipboard-win standard license text and nested Wayland protocol terms
+are documented in the inventory; review protocol-specific notices, any
+missing attributions, and the application license before public distribution.
+The packagers include the notices; legal review is a manual release gate,
+not automatically verified by the scripts.
 
 ```sh
 # On development machine, after version bump and tests:

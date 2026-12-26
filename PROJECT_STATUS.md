@@ -1487,3 +1487,12 @@ variables. Use a checked relaxed compare-exchange loop and Unix-only
 mutable builders, preserving Rust 1.91.1, unique non-wrapping opening IDs
 and Unix 0700 directory permissions. Add a concurrent and exhaustion
 regression; native compilation and test verification remain pending.
+
+The dependency license inventory covers 168 resolved registry crates across
+Linux and Windows, with no missing declared license expressions. The
+collected texts are included in THIRD_PARTY_NOTICES and automatically
+packaged. clipboard-win has a declared BSL-1.0 license but no standalone
+text in the crate; the standard text is indexed with its provenance.
+Nested Wayland Plasma protocol license documents are preserved; review
+protocol-specific XML notices and application licensing before public
+redistribution. The inventory is not a legal compliance certification.
