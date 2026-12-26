@@ -1837,8 +1837,13 @@ def custom_keymaps(binary, directory):
         terminal.action(b"z", Cursor(9,1,2))
         terminal.action(b"\x1b[27u", b"F1 Help")
         terminal.action(b"gg", Cursor(1,1,2))
-        terminal.action(b"\x1bOP", (b"r / Nr", b"Move right"))
-        terminal.action(b"ri\t", (b"Search: ri", b"Move right"))
+        # Help displays the actual remapped shortcut in its own column and
+        # the count example in the description, not the old "r / Nr" label.
+        description = b"Move right 1 or N characters (e.g. 5r)"
+        terminal.action(b"\x1bOPr", (b"Search: r", description))
+        frame = ESCAPE.sub(b"", bytes(terminal.output).rsplit(b"\x1b[?25l", 1)[-1])
+        assert re.search(rb" r +" + re.escape(description), frame), frame
+        terminal.action(b"i\t", (b"Search: ri", b"Move right"))
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
         terminal.action(b"5r", Cursor(6,1,2))
         terminal.action(b"gg", Cursor(1,1,2))

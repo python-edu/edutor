@@ -1464,3 +1464,16 @@ no added dependencies. No background updater or final data-removing
 uninstaller is claimed; stored configuration and documents are retained.
 Linux launcher regression tests use mock executables; Windows installation
 and Rust test/build verification remain with the user.
+
+Linux installed 0.0.22 from develop commit 48e92eb and pushed both code
+remotes. All 214 library, 13 combined executable and 7 CLI tests and the
+launcher regression passed. The PTY suite passed shared-menu search,
+menu cancellation and keymap startup, but stopped at the obsolete
+custom-keymap Help label r / Nr. The actual remapped shortcut is r, and
+the count example appears in its description (5r). Check the actual
+shortcut/description row and search, preserving the existing counted
+movement and saved-byte assertions. Remaining PTY checks are pending.
+Windows cloned the mygit develop repository and reported successful
+native release compilation and user-local installation; the transcript
+omits some native output, so verify the version, test summaries and
+GUI/TUI launch on Windows before publication.
