@@ -254,8 +254,15 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                     canvas,
                     background(if screen.overlay_selected_input { theme.selected } else { theme.current }),
                     foreground(theme.text),
-                    text(value),
-                    background(theme.current),
+                    text(value)
+                )?;
+                // Only a selected query needs its background restored before
+                // padding. Ordinary fields already use theme.current.
+                if screen.overlay_selected_input {
+                    canvas.apply(background(theme.current))?;
+                }
+                paint!(
+                    canvas,
                     text(" ".repeat(rest.saturating_sub(padding))),
                     background(theme.widget),
                     text(" ".repeat(rest.min(padding)))
@@ -625,6 +632,27 @@ mod tests {
             assert!(canvas.runs.iter().any(|(text, _, bg)| text == "current" && *bg == PICKER_FOCUS));
             assert!(canvas.runs.iter().any(|(text, _, bg)| text == "other" && *bg == WIDGET));
             assert_ne!(PICKER_FOCUS, WIDGET);
+        }
+    }
+
+    #[test]
+    fn input_selection_colors_only_the_query_not_its_padding() {
+        for selected in [false, true] {
+            let screen = Screen {
+                overlay: Some(vec!["Command: save".into()]),
+                overlay_input: Some((0, 9)),
+                overlay_selected_input: selected,
+                ..Screen::default()
+            };
+            let mut canvas = Recording::default();
+            draw(&mut canvas, &screen, Size { width: 80, height: 24 }).unwrap();
+            let value = canvas.runs.iter().position(|(text, _, _)| text == "save").unwrap();
+            let (_, fg, bg) = &canvas.runs[value];
+            assert_eq!(*fg, TEXT);
+            assert_eq!(*bg, if selected { SELECTED } else { CURRENT });
+            let (padding, _, bg) = &canvas.runs[value + 1];
+            assert!(!padding.is_empty() && padding.bytes().all(|b| b == b' '));
+            assert_eq!(*bg, CURRENT);
         }
     }
 

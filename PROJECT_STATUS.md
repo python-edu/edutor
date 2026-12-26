@@ -1393,6 +1393,22 @@ tests cover all six themes, normal/current rows and ruler overflow; a
 PTY regression checks a literal search within a selected line. These
 new tests and the visual result are pending the user's local verification.
 
+Linux confirmed 213 library, 13 combined executable and 7 CLI tests after
+the save-feedback fix. The complete PTY suite reached palette navigation,
+then repeatedly failed on the redundant background escape before input
+padding introduced by search-query selection. Restore the background only
+for a selected field, preserving both the normal input and selected-query
+appearance. The existing PTY assertion is unchanged; add a shared painter
+regression for the query/padding colors. Full native verification pending.
+
+Linux then confirmed 214 library, 13 combined executable and 7 CLI tests,
+including the input painter regression. PTY palette and argument workflows
+passed. The suite next stopped on a stale EduSel F1 description for x:
+the binding now says Select line(s) forward; repeat to extend. Update the
+PTY expectation to the current catalog without changing the shortcut,
+search ranking or read-only assertions. The rest of the full PTY suite
+remains to be verified before publishing packages.
+
 Remaining: visible-region-first progressive results, automatic rescan
 after edits, cross-buffer highlights, regex/options, Classic/Vim
 bindings, directory scope and richer input including multiline queries.

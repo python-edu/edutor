@@ -1548,7 +1548,7 @@ def shared_menu_search(binary, directory):
         t.action(b"\r", b"Search: ge")
         t.action(b"\x1b[27u", Cursor(1, 1, 4))
         for query, label in [(b"gg", b"Go to first line"), (b"u", b"Undo"),
-                             (b"U", b"Redo"), (b"x", b"Select lines forward")]:
+                             (b"U", b"Redo"), (b"x", b"Select line(s) forward")]:
             t.action(b"\x1bOP" + query, (b"Search: " + query, label))
             t.action(b"\r", b"Search: " + query)
             t.action(b"\x1b[27u", Cursor(1, 1, 4))
