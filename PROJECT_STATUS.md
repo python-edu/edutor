@@ -1387,3 +1387,25 @@ Remaining: visible-region-first progressive results, automatic rescan
 after edits, cross-buffer highlights, regex/options, Classic/Vim
 bindings, directory scope and richer input including multiline queries.
 The current input is single-line. No Rust build/tests here per workflow.
+
+
+### Just and native release workflow (pending native verification)
+
+Added one optional root justfile for Linux and Windows, retaining the
+existing Rust test/build matrix and Linux development launcher. Windows
+uses Cargo's user installation. Git commit stages tracked changes and
+requires explicit staging of intended new files, so unrelated untracked
+large documents and timing logs are not automatically committed.
+Release scripts prepare one combined GUI/TUI x86-64 package per native
+platform, staged by version and commit. The Edutor-specific finalizer
+reuses the existing debserver publish-release edutor; it does not
+introduce a second distribution system. The actual repository path on
+debserver and both target hosts still need verification. Distribution
+remains subject to license/notice review.
+
+This automation patch preserves the current interactive EduSel search
+checkpoint and its existing Unix libc declaration and lockfile. No
+application source, dependency or version changes. No Rust build/test
+run here. Next: confirm the interactive search checkpoint locally
+(including both frontends, adjacent matches, cancellation and large-file
+responsiveness), then address the remaining search work listed above.

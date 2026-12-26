@@ -16,6 +16,11 @@ The reusable interaction definitions and effective map live in
 `src/interaction/`; the terminal and document host stays separate.
 See REQUIREMENTS.md §2.1.1–2.1.2 and ARCHITECTURE.md.
 
+The current development checkpoint adds interactive, background literal
+document search to EduSel using the common GUI/TUI application layer.
+Native verification of this checkpoint is pending; see PROJECT_STATUS.md
+and COMMAND_CATALOG.md.
+
 ```bash
 cargo build --release --locked
 ./target/release/edutor examples/editor-test.md examples/editor-test.py
@@ -66,6 +71,16 @@ or changes to EDITOR are performed by the script. To remove the development
 link without deleting any files or settings, run
 `sh scripts/install-user.sh --remove` from the checkout.
 This is not yet the standalone distribution installer.
+
+### Optional developer automation
+
+Install Just separately from Edutor. Run `just` to list recipes,
+`just test` to check the Cargo test matrix, or `just install` to build
+and install the combined GUI/TUI development binary. Linux reuses the
+existing `ed` launcher; Windows uses Cargo's user installation of
+`edutor.exe`. See [BUILD.md](BUILD.md#developer-workflow-with-just) for the
+Git workflow and the [native release process](BUILD.md#native-binary-release-and-publication)
+using the existing debserver distribution service.
 
 ### Editing
 
@@ -234,7 +249,8 @@ line) and cc operators. Unfinished Vim word-end/find variants, visual line mode,
 generalized operators and the browsable :w Tab file picker are withheld.
 The shared line commands already have common operation IDs. Full profile
 parity, the interactive shortcut editor and additional keymap contexts,
-the remaining picker features, structured clipboard payloads, search, expanded TOML settings,
+the remaining picker features, structured clipboard payloads, extended search
+options/scopes and Classic/Vim search bindings, expanded TOML settings,
 syntax highlighting and LSP are pending.
 `PROJECT_STATUS.md` records the tested scope and limitations.
 

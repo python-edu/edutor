@@ -3,7 +3,8 @@
 ## Requirements
 
 Rust and Cargo. Text storage and document modules remain independent of
-third-party libraries. The terminal build has four direct dependencies:
+third-party libraries. The terminal build includes these direct dependencies (see Cargo.toml and
+Cargo.lock for the complete current set):
 
 | Crate | Version | Purpose | License |
 |---|---|---|---|
@@ -11,6 +12,10 @@ third-party libraries. The terminal build has four direct dependencies:
 | unicode-width | 0.2.3 | Terminal cell widths | MIT OR Apache-2.0 |
 | crossterm | 0.29.0 | Terminal events and operations | MIT |
 | toml | 0.9.12 | Standard TOML keymap parsing | MIT OR Apache-2.0 |
+
+The current build also uses chrono, toml_edit, optional arboard (enabled by
+default), and libc on Unix. The Unix libc declaration matches the lockfile and the
+nonblocking/no-follow preview open flags in src/app/preview.rs.
 
 The TOML parser is used only in the interaction/configuration layer. Unicode crates do not bring normal dependencies of their own. Crossterm
 has transitive and platform-specific dependencies (28 resolved third-party
@@ -89,6 +94,152 @@ cargo tree --locked --no-default-features
 
 The dependency tree must have no Crossterm or its terminal-only dependencies.
 These checks do not replace tests of the default terminal binary.
+
+## Developer workflow with Just
+
+Just is optional developer tooling, not an application dependency. Use the
+root `justfile` on Debian 13 (Just 1.40.0) and native x86-64 Windows
+(PowerShell 5.1, Just 1.60.0). Run from the checkout. The workflow follows
+the existing Selio conventions, not its application-specific feature variants.
+
+| Recipe | Behavior |
+|---|---|
+| `just` | List commands |
+| `just patch PATH` | Switch to develop, check and apply patch, test and install |
+| `just test` | Locked default, core-only and combined GUI/TUI tests; Linux also runs the launcher test |
+| `just install` | Linux combined release build and existing local `ed` link; Windows Cargo user installation of `edutor.exe` |
+| `just commit "Description"` | Switch to develop, check whitespace, stage tracked changes, commit and push origin/develop |
+| `just sync` | Switch to develop, fast-forward pull, test and install |
+| `just promote` | Clean checkout; update both branches from origin, require matching remote refs, fast-forward main to develop, test and push main |
+| `just release` | Clean checkout; switch to main, fast-forward pull, test and build/upload the native package |
+| `just publish` | Explicitly finalize both native packages on debserver and invoke the existing publisher |
+
+Use `just --list` and `just --dry-run test` on each host before first use.
+The usual Rust, formatting, Clippy, terminal PTY and performance checks
+below remain available; the ordinary recipe does not run Clippy or benchmarks.
+The local test/build validation of the Just recipes on both target hosts
+is pending.
+
+Use patch paths relative to the repository root or absolute paths; quote
+paths containing spaces. Keep downloaded patches outside the checkout.
+Review `git status`, `git diff` and `git diff --cached`, and test before
+committing. To protect large local test documents and timing logs,
+`just commit` stages tracked modifications/deletions via `git add -u`.
+Explicitly stage intended new files first using `git add -- PATH ...`;
+the recipe commits the resulting index. It does not automatically add
+untracked files. On first installation of this workflow, explicitly add
+`justfile` and `release/`, along with any intentional new application
+source (for example `src/app/text_search.rs`). For promote/release, keep
+unrelated local test artifacts outside the checkout or add their exact
+paths to the local `.git/info/exclude` (do not ignore new source files). A failure stops subsequent commands but does
+not undo a patch, reset a branch or delete local changes. Keep separate
+worktrees/checkouts if you need to stay on develop during packaging.
+Promotion and release finish on main; the source commit must be pushed
+before promotion, and the version (Cargo.toml and Cargo.lock) must be
+bumped before preparing a new release. No force pushes are used.
+
+On Linux the standard native Cargo output is `target/release/edutor`; the
+existing launcher links to it from `~/.local/bin/ed`. Avoid a custom Cargo
+build target for this launcher. On Windows Cargo uses the user bin directory
+(usually `%USERPROFILE%\.cargo\bin`); ensure it is on PATH. The command
+is `edutor`, not `ed`. No system settings or desktop shortcuts are added.
+Windows runtime behavior still needs native verification.
+
+## Native binary release and publication
+
+The release workflow targets one full GUI/TUI package per native x86-64
+host, using default features plus `gui`. It reuses the existing
+`mygit` SSH alias and debserver distribution at `software.lan`. It does
+not manage the website, replace the existing `publish-release` or publish
+to GitHub.
+
+**One-time setup** (as mygit, no sudo): confirm that the actual Edutor bare
+repository is `~/edutor/edutor.git` and that the `origin` remote on both
+builders points to that repository. This path is inferred from Selio's
+layout; adapt the single `repo` assignment in `release/publish.sh` if
+different. Ensure the repository has commit/tag permissions and a Git
+tagger identity, the SSH alias works without interactive prompts, and
+`~/.bin/publish-release`, `generate-catalog`, `flock`, `tar`, `unzip`
+and `sha256sum` are already available on debserver.
+
+From the development checkout, create the release directory and install
+the version-controlled, Edutor-specific finalizer as follows:
+
+```sh
+ssh -o BatchMode=yes mygit 'mkdir -p ~/edutor/releases ~/.bin'
+scp -o BatchMode=yes release/publish.sh mygit:.bin/publish-edutor
+ssh -o BatchMode=yes mygit 'chmod 700 ~/.bin/publish-edutor'
+```
+
+Repeat the finalizer copy after reviewing changes to that script. The
+existing universal publisher is not copied or modified.
+
+**Before packaging:** run the native GUI/TUI acceptance tests on both
+hosts, confirm runtime requirements and applicable license terms/notices.
+There is no application LICENSE or consolidated dependency notice file in
+this snapshot. Review `cargo tree --locked --features gui` for each target,
+supply applicable LICENSE and THIRD_PARTY_NOTICES files in the repository
+before distribution, and do not assume public redistribution is permitted.
+The packagers include these files when present; license review is a manual
+release gate, not automatically verified by the scripts.
+
+```sh
+# On development machine, after version bump and tests:
+just commit "Prepare release"
+just promote
+# On each native builder independently (both must have the same main):
+just release
+# After both have succeeded, on either builder:
+just publish
+```
+
+Linux builds for `x86_64-unknown-linux-gnu`; Windows builds for
+`x86_64-pc-windows-msvc` using the MSVC Rust toolchain. Install the
+corresponding Rust target and native build/runtime prerequisites first.
+Linux binaries built on Debian 13 are not guaranteed compatible with
+older glibc distributions. Local-only packaging without upload is
+available via `sh release/package-linux.sh` or
+`powershell.exe -NoProfile -File ./release/package-windows.ps1`
+from a clean commit. Only the upload workflow runs the full Just test matrix.
+
+Each builder produces an archive under `dist/vVERSION/` (ignored by Git).
+These are portable binary packages, not standalone system installers:
+extract and run `./edutor --help` or `.\edutor.exe --help`. Start in
+an interactive terminal for TUI, use `--gui` for the desktop frontend.
+The Linux development symlink installer is deliberately not included in
+these archives because it requires a source checkout and Cargo target tree.
+
+The server staging path is
+`~/edutor/releases/.build-vVERSION-COMMIT/{linux,windows}/`.
+Each builder uploads into a unique hidden directory, then exposes its
+package atomically. An already uploaded platform is not overwritten.
+If an upload was interrupted, incomplete hidden directories are not
+published; inspect them as mygit before any manual cleanup.
+
+The finalizer reads the version and commit from the server's main,
+requires both packages with matching RELEASE.txt metadata, checks archive
+integrity, computes SHA256SUMS, creates latest.toml, and validates or
+creates the annotated Git tag vVERSION. It refuses to overwrite a
+different existing release or move the version pointer backwards.
+It moves the complete release to `~/edutor/releases/vVERSION/` and
+updates the source latest.toml, then calls the existing
+`~/.bin/publish-release edutor` to validate and publish to software.lan.
+Staging is removed only after success; repeating `just publish` can
+resume a failed HTTP publication of the same version/commit.
+
+The final manifest contains the two archives:
+
+```toml
+[packages]
+linux = "edutor-linux-x86_64.tar.gz"
+windows = "edutor-windows-x86_64.zip"
+```
+
+Inspect the published manifest at `http://software.lan/edutor/latest.toml`
+and verify checksums after download. SHA-256 integrity checking is not
+authentication over HTTP; a signed release/update mechanism would be a
+separate future task. GitHub Releases can later reuse the same version,
+tag and checked packages, after license and compatibility review.
 
 ## Release build
 

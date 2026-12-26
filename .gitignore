@@ -3,3 +3,5 @@
 Thumbs.db
 /edutor-benchmark-*/
 /tests/__pycache__/
+
+/dist/
