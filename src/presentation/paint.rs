@@ -126,15 +126,22 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                 if glyph.x != x {
                     paint!(canvas, Op::Position(screen.gutter + glyph.x, y))?;
                 }
-                let next_bg = if glyph.selected { theme.selected } else { cell_bg(glyph.x) };
+                let hits = &screen.search_matches;
+                let hit = hits.get(hits.partition_point(|r| r.end().get() <= glyph.start))
+                    .is_some_and(|r| r.start().get() < glyph.end);
+                let base_bg = cell_bg(glyph.x);
+                let next_bg = match (glyph.selected, hit) {
+                    // Preserve both semantic layers: soften only the selected
+                    // cells that are also document-search matches.
+                    (true, true) => theme.selected.midpoint(base_bg),
+                    (true, false) => theme.selected,
+                    (false, _) => base_bg,
+                };
                 if next_bg != glyph_bg {
                     glyph_bg = next_bg;
                     paint!(canvas, background(glyph_bg))?;
                 }
-                let hits = &screen.search_matches;
-                let hit = !glyph.selected && hits.get(hits.partition_point(|r| r.end().get() <= glyph.start))
-                    .is_some_and(|r| r.start().get() < glyph.end);
-                let next_fg = if hit { theme.menu_match } else { theme.document_text };
+                let next_fg = if hit { theme.document_match } else { theme.document_text };
                 if next_fg != glyph_fg {
                     glyph_fg = next_fg;
                     paint!(canvas, foreground(glyph_fg))?;
@@ -496,6 +503,58 @@ mod tests {
         draw(&mut canvas, &screen, size).unwrap();
         assert!(!canvas.runs.iter().any(|(_, _, bg)| *bg == RULER || *bg == RULER_CURRENT));
         assert!(!canvas.clears.contains(&RULER) && !canvas.clears.contains(&RULER_CURRENT));
+    }
+
+    #[test]
+    fn document_matches_remain_visible_inside_selections_and_beyond_ruler() {
+        use crate::presentation::layout::{Glyph, Row};
+        use crate::text::ByteRange;
+        for name in ThemeName::NAMES {
+            let theme = ThemeName::parse(name).unwrap().palette();
+            for current in [false, true] {
+                let glyphs = (0..8).map(|x| Glyph {
+                    x,
+                    width: 1,
+                    text: char::from(b'a' + x as u8).to_string(),
+                    start: x as u64,
+                    end: x as u64 + 1,
+                    selected: x % 2 == 1,
+                }).collect();
+                let screen = Screen {
+                    theme,
+                    ruler: Some(4),
+                    rows: vec![Row {
+                        number: Some(1), glyphs, current, end: 8, end_x: 8,
+                        cursor_x: None, clipped: false, editable: true,
+                    }],
+                    search_matches: vec![
+                        ByteRange::from_bytes(2, 4).unwrap(),
+                        ByteRange::from_bytes(6, 8).unwrap(),
+                    ],
+                    overlay: Some(vec!["Palette".into(), "MenuMatch".into()]),
+                    overlay_spans: vec![Span { row: 1, range: 0..9, role: Role::Match }],
+                    ..Screen::default()
+                };
+                let base = if current { theme.current } else { theme.background };
+                let overflow = if current { theme.ruler_current } else { theme.ruler };
+                let mut canvas = Recording::default();
+                draw(&mut canvas, &screen, Size { width: 80, height: 24 }).unwrap();
+                for (value, fg, bg) in [
+                    ("a", theme.document_text, base),
+                    ("b", theme.document_text, theme.selected),
+                    ("c", theme.document_match, base),
+                    ("d", theme.document_match, theme.selected.midpoint(base)),
+                    ("e", theme.document_text, overflow),
+                    ("f", theme.document_text, theme.selected),
+                    ("g", theme.document_match, overflow),
+                    ("h", theme.document_match, theme.selected.midpoint(overflow)),
+                ] {
+                    assert!(canvas.runs.iter().any(|(t, f, b)| t == value && *f == fg && *b == bg),
+                        "{name}, current={current}, glyph={value}");
+                }
+                assert!(canvas.runs.iter().any(|(t, fg, _)| t == "MenuMatch" && *fg == theme.menu_match));
+            }
+        }
     }
 
     #[test]

@@ -1358,7 +1358,7 @@ and EduSel bindings (/ n N s), then Classic/Vim and other scopes.
 This core checkpoint does not yet expose search in the editor UI.
 Rust build/tests are left to the user's Linux environment.
 
-### EduSel interactive search (pending Linux verification)
+### EduSel interactive search (user-tested; contrast follow-up pending Linux verification)
 
 The user supplied successful Linux results for the search core: 207
 library, 13 executable, 7 CLI tests. The GUI marker is now a muted green
@@ -1382,6 +1382,16 @@ in that case c leaves the selected ranges until first text input
 (or Esc for an empty replacement). Explicit movement/actions cancel
 that pending replacement. Tests exercise search navigation, cancellation,
 scope, replacement/undo, adjacent hits and rapid query changes.
+
+The user subsequently reported successful Linux results for interactive
+search: 210 library, 13 executable and 7 CLI tests. A follow-up fixes
+matches hidden by real selection highlighting: document matches have their
+own amber foreground in each theme, and matching selected glyphs use
+a 50% blend of selection and the underlying row/ruler background.
+Menu matching and other selection colors stay unchanged. Regression
+tests cover all six themes, normal/current rows and ruler overflow; a
+PTY regression checks a literal search within a selected line. These
+new tests and the visual result are pending the user's local verification.
 
 Remaining: visible-region-first progressive results, automatic rescan
 after edits, cross-buffer highlights, regex/options, Classic/Vim

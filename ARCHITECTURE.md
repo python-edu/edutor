@@ -2024,6 +2024,9 @@ worker. Worker completion is accepted only if its cancellation flag
 is still clear; a superseding field edit cancels the old job before
 starting the latest. The current snapshot is validated against active
 document identity/revision on dispatch, tick and display. The screen
-copies only matches intersecting displayed rows; the shared painter
-uses existing theme match foreground, leaving real selection styling
-unchanged. No frontend owns a separate search or replacement path.
+copies only matches intersecting displayed rows. The shared painter uses
+the dedicated document_match theme role independently of menu_match.
+Real selection and search can overlap: matching selected glyphs retain
+the document match foreground and blend the selection background equally
+with the underlying normal/current/ruler background. Other selected
+glyphs are unchanged. No frontend owns a separate search or replacement path.

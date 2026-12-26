@@ -10,6 +10,9 @@
 - Verify complete F1 and palette workflows across all three profiles,
   including no match, reverse cycling, dirty-document cancellation,
   repeated Enter, equivalent entry points, restored screen and saved bytes.
+- Keep document-search matches visible within EduSel selections with a
+  dedicated theme foreground and half-strength selection background on
+  matching cells; palette and Help matching colors are unchanged.
 
 ## 0.0.20
 

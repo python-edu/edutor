@@ -22,6 +22,8 @@ pub const CURRENT: Rgb = rgb(0x171B20);
 pub const TEXT: Rgb = rgb(0xC2C9D4);
 // Slightly softer document glyphs; UI labels retain their existing colors.
 pub const DOCUMENT_TEXT: Rgb = rgb(0xB2BAC6);
+// Document search is independent of palette/help matching.
+pub const DOCUMENT_MATCH: Rgb = rgb(0xF5C36A);
 pub const MUTED: Rgb = rgb(0x8993A3);
 pub const SELECTED: Rgb = rgb(0x405266);
 pub const BAR: Rgb = rgb(0x303640);
@@ -107,6 +109,7 @@ pub struct Theme {
     pub current: Rgb,
     pub text: Rgb,
     pub document_text: Rgb,
+    pub document_match: Rgb,
     pub muted: Rgb,
     pub selected: Rgb,
     pub bar: Rgb,
@@ -138,6 +141,7 @@ pub const EDU_DARK: Theme = Theme {
     current: CURRENT,
     text: TEXT,
     document_text: DOCUMENT_TEXT,
+    document_match: DOCUMENT_MATCH,
     muted: MUTED,
     selected: SELECTED,
     bar: BAR,
@@ -166,6 +170,7 @@ const CLASSIC_DARK: Theme = Theme {
     current: rgb(0x1C1C1C),
     text: rgb(0xD2D2D2),
     document_text: rgb(0xC1C1C1),
+    document_match: rgb(0xF5C36A),
     muted: rgb(0x999999),
     selected: rgb(0x3E5363),
     bar: rgb(0x363636),
@@ -194,6 +199,7 @@ const DARCULA_DARK: Theme = Theme {
     current: rgb(0x222324),
     text: rgb(0xC9C6BF),
     document_text: rgb(0xBCBAB3),
+    document_match: rgb(0xF5C36A),
     muted: rgb(0x999990),
     selected: rgb(0x425568),
     bar: rgb(0x323437),
@@ -222,6 +228,7 @@ const EDU_LIGHT: Theme = Theme {
     current: rgb(0xD9DFE5),
     text: rgb(0x394450),
     document_text: rgb(0x38434F),
+    document_match: rgb(0x81420D),
     muted: rgb(0x586577),
     selected: rgb(0xB9CADF),
     bar: rgb(0xD6DDE6),
@@ -250,6 +257,7 @@ const CLASSIC_LIGHT: Theme = Theme {
     current: rgb(0xE2E2E2),
     text: rgb(0x30343A),
     document_text: rgb(0x383B40),
+    document_match: rgb(0x81420D),
     muted: rgb(0x60666D),
     selected: rgb(0xB9CDE3),
     bar: rgb(0xDADDE2),
@@ -278,6 +286,7 @@ const WARM_LIGHT: Theme = Theme {
     current: rgb(0xE4DBC9),
     text: rgb(0x403B33),
     document_text: rgb(0x494238),
+    document_match: rgb(0x81420D),
     muted: rgb(0x6A6052),
     selected: rgb(0xD5C7AE),
     bar: rgb(0xE0D5C2),
@@ -301,6 +310,16 @@ const WARM_LIGHT: Theme = Theme {
 };
 
 impl Rgb {
+    /// Equal RGB blend, for showing a match inside a real selection.
+    pub(super) fn midpoint(self, other: Self) -> Self {
+        let channel = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+        Self {
+            r: channel(self.r, other.r),
+            g: channel(self.g, other.g),
+            b: channel(self.b, other.b),
+        }
+    }
+
     pub fn hex(self) -> u32 {
         (u32::from(self.r) << 16) | (u32::from(self.g) << 8) | u32::from(self.b)
     }
@@ -309,15 +328,37 @@ impl Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn luminance(c: Rgb) -> f64 {
+        let channel = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+    }
+
+    #[test]
+    fn document_matches_have_contrast_in_all_themes() {
+        for name in ThemeName::NAMES {
+            let theme = ThemeName::parse(name).unwrap().palette();
+            assert_ne!(theme.document_match, theme.document_text, "{name}");
+            assert_ne!(theme.document_match, theme.menu_match, "{name}");
+            for base in [theme.background, theme.current, theme.ruler, theme.ruler_current] {
+                let selected_match = theme.selected.midpoint(base);
+                assert_ne!(selected_match, base, "{name}");
+                assert_ne!(selected_match, theme.selected, "{name}");
+                for bg in [base, selected_match] {
+                    let (a, b) = (luminance(theme.document_match), luminance(bg));
+                    assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+                        "{name}: {:?} / {bg:?}", theme.document_match);
+                }
+            }
+        }
+        // Widened arithmetic must not overflow on bright themes.
+        assert_eq!(rgb(0xFFFFFF).midpoint(rgb(0xF1A302)), rgb(0xF8D180));
+    }
+
     #[test]
     fn builtins_are_distinct_and_document_colors_are_readable() {
-        fn luminance(c: Rgb) -> f64 {
-            let channel = |v: u8| {
-                let v = f64::from(v) / 255.0;
-                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
-        }
         let mut palettes = Vec::new();
         for name in ThemeName::NAMES {
             let id = ThemeName::parse(name).unwrap();

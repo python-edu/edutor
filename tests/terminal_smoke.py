@@ -1419,6 +1419,42 @@ def counted_help_shortcuts(binary, directory):
     print("counted_help_shortcuts: read-only count search and direct counted modal movements, exact unchanged bytes OK")
 
 
+def edusel_search_selection_contrast(binary, directory):
+    path = directory / "search-contrast.txt"
+    companion = directory / "search-contrast-companion.txt"
+    original = b"prefix needle suffix needle\nneedle outside scope\n"
+    path.write_bytes(original)
+    companion.write_bytes(b"untouched\n")
+    t = Terminal(binary, [path, companion], (36, 124), cwd=directory)
+    # Edu Dark document match and 50% selection blends over ordinary/current row.
+    fg = b"\x1b[38;2;245;195;106m"
+    backgrounds = (b"\x1b[48;2;48;59;72m", b"\x1b[48;2;43;54;67m")
+
+    def assert_visible_matches():
+        t.drain()
+        frame = bytes(t.output).rsplit(b"\x1b[?25l", 1)[-1]
+        assert sum(frame.count(bg + fg + b"needle") for bg in backgrounds) == 2, frame
+
+    try:
+        t.expect((b"Classic", b"prefix needle suffix needle"))
+        t.action(b"\x1bOS", b"EduSel    NORMAL")
+        t.action(b"x", b"prefix needle suffix needle")
+        t.action(b"/needle", (b"Search: needle", b"2 matches"))
+        assert_visible_matches()
+        t.action(b"\r", (b"EduSel", b"2 matches"))
+        assert_visible_matches()
+        t.action(b":w\r", b"Already saved")
+        t.fresh()
+        t.send(b":qa\r")
+        t.close()
+        assert path.read_bytes() == original
+        assert companion.read_bytes() == b"untouched\n"
+    except BaseException:
+        t.dispose()
+        raise
+    print("edusel_search_selection_contrast: scoped matches remain visible; unchanged saved bytes OK")
+
+
 def styled_help_results(binary, directory):
     first = directory / "styled.md"
     second = directory / "styled.py"
@@ -1849,6 +1885,7 @@ def main():
         dirty_buffers(binary, directory)
         counted_lines_and_close(binary, directory)
         edusel_word_regressions(binary, directory)
+        edusel_search_selection_contrast(binary, directory)
         navigation_regressions(binary, directory)
         till_and_save_dialogs(binary, directory)
         palette_and_counted_arrows(binary, directory)
