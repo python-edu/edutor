@@ -33,6 +33,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Edutor build failed.' }
     Copy-Item 'target\package\x86_64-pc-windows-msvc\release\edutor.exe' $stage
     Copy-Item README.md $stage
+    Copy-Item scripts/install-user.ps1 (Join-Path $stage 'INSTALL.ps1')
     foreach ($file in @('LICENSE', 'LICENSE.txt', 'THIRD_PARTY_NOTICES', 'THIRD_PARTY_NOTICES.txt')) {
         if (Test-Path -LiteralPath $file -PathType Leaf) { Copy-Item -LiteralPath $file -Destination $stage }
     }

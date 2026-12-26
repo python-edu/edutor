@@ -56,8 +56,8 @@ fi
 set --
 for platform in linux-x86_64 windows-x86_64; do
     case "$platform" in
-        linux-*) name="edutor-$platform.tar.gz"; folder=linux; binary=edutor ;;
-        windows-*) name="edutor-$platform.zip"; folder=windows; binary=edutor.exe ;;
+        linux-*) name="edutor-$platform.tar.gz"; folder=linux; binary=edutor; installer=INSTALL.sh ;;
+        windows-*) name="edutor-$platform.zip"; folder=windows; binary=edutor.exe; installer=INSTALL.ps1 ;;
     esac
     path="$input/$name"
     [ "$mode" != prepare ] || path="$input/$folder/$name"
@@ -75,6 +75,7 @@ for platform in linux-x86_64 windows-x86_64; do
             ;;
     esac
     printf '%s\n' "$names" | grep -Fxq "$binary" || { echo "Missing binary: $name" >&2; exit 1; }
+    printf '%s\n' "$names" | grep -Fxq "$installer" || { echo "Missing installer: $name" >&2; exit 1; }
     expected=$(printf 'version=%s\ncommit=%s\nplatform=%s' "$version" "$commit" "$platform")
     [ "$info" = "$expected" ] || { echo "Wrong build metadata: $name" >&2; exit 1; }
     if [ "$mode" = prepare ]; then cp -- "$path" "$tmp/$name"; fi

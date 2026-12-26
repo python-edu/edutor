@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.22 (development checkpoint)
+
+- Keep explicit save-failure feedback visible before the persistent file warning.
+- User-local Linux and Windows installation, GUI application-menu entry,
+  terminal command, and repeatable native updates with Just.
+- Include native user installers in the existing debserver binary packages.
+  Native Windows verification and publication remain pending.
+
 ## 0.0.21
 
 - Record explicit frontend independence, host-neutral event normalization,

@@ -2030,7 +2030,19 @@ additional copy/install. Do not overwrite an existing unrelated user
 command or modify system files, shell startup files, or EDITOR implicitly.
 This development convenience is not the final distribution installer.
 
-Distribution archives contain exactly three top-level files:
+Approved two-system development checkpoint: keep a checkout on each native
+builder and use one explicit just sync to pull, test, build and refresh the
+user-local installation. From a console launch TUI by default; the
+application menu/Start menu shortcut explicitly launches GUI. Installed
+settings and documents survive repeated installation. Native debug/testing
+packages also include RELEASE.txt, README and applicable license notices
+for the existing mygit distribution protocol, with a reusable installer
+that can remove only the installed program and launcher. This interim
+format does not claim the final exact three-file layout below, and neither
+the final data-removing uninstaller nor an in-editor self-updater is
+implemented by this checkpoint.
+
+Final distribution archives target exactly three top-level files:
 
 ```text
 Linux/macOS:
@@ -2058,8 +2070,9 @@ Install at user scope without administrator privileges by default:
 - add only intended path entry to PATH;
 - create configuration directory and full commented config.toml template
   without overwriting users' existing settings;
-- provide application-menu launcher/shortcut that opens the editor in a
-  functioning terminal; normal terminal invocation also works;
+- provide application-menu launcher/shortcut that opens the GUI explicitly;
+  normal interactive terminal invocation selects TUI (approved two-system
+  checkpoint);
 - no requirement for installed Rust, Python, Git, LSP or optional system
   dictionaries to run editor.
 

@@ -1446,3 +1446,21 @@ preceded and clipped the actual Save failed message. Prioritize failed
 explicit-save feedback in the shared status bar without changing the save
 transaction, conflict protection or existing PTY assertion. A focused
 status regression covers limited width; rerun the full PTY suite locally.
+
+
+### Two-system installable development checkpoint 0.0.22 (native verification pending)
+
+The user confirmed the mygit repository and GitHub code mirror, and chose GUI
+from the program menu with TUI from the console. Use native source checkouts
+on both hosts; just sync pulls develop, tests, builds and refreshes the user
+installation with one command. Linux retains the checkout-linked ed launcher
+and adds a managed desktop entry; Windows uses a user-local executable,
+user PATH and a Start menu shortcut. Binary packages include the same
+native installer so newer verified packages can be reinstalled without Cargo.
+Final publication requires both native builds of the same promoted commit.
+This is a development version, not a stable-release claim. The Rust package
+version and corresponding existing Cargo.lock entry are now 0.0.22, with
+no added dependencies. No background updater or final data-removing
+uninstaller is claimed; stored configuration and documents are retained.
+Linux launcher regression tests use mock executables; Windows installation
+and Rust test/build verification remain with the user.

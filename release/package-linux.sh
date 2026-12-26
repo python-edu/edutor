@@ -34,6 +34,7 @@ trap 'rm -rf -- "$stage"; rm -f -- "$stage.tar.gz"' EXIT
 cargo build --locked --release --features gui --target-dir target/package --target x86_64-unknown-linux-gnu
 install -m 755 target/package/x86_64-unknown-linux-gnu/release/edutor "$stage/edutor"
 cp README.md "$stage/"
+install -m 755 scripts/install-user.sh "$stage/INSTALL.sh"
 printf 'version=%s\ncommit=%s\nplatform=linux-x86_64\n' "$version" "$commit" > "$stage/RELEASE.txt"
 name=edutor-linux-x86_64.tar.gz
 # If licensing files are supplied, include them in the binary package.

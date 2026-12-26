@@ -54,24 +54,32 @@ The experimental combined binary uses `--features gui` in addition to the
 default TUI feature. A graphical session and a usable system monospace font
 are required for GUI execution (not for automated tests).
 
-## Linux daily-use development launcher
+## Native user installation
 
-Use `sh scripts/install-user.sh` after the combined release build. The link
-is intentionally tied to the checkout's standard Cargo target directory,
-not a copied binary. A custom Cargo target directory or a moved checkout
-requires a new link. The installer does not overwrite unrelated links or
-files, and `--remove` removes only its own link. It leaves shell PATH,
-EDITOR and configuration files untouched. See README for the user-scope
-PATH setup.
+Linux: `just install` builds the combined editor and invokes
+`sh scripts/install-user.sh`. Keep the existing checkout-linked ed
+launcher; it now also creates the managed application menu entry
+(`edutor.desktop`, explicit GUI mode). No unrelated links or menu
+entries are overwritten. To remove the owned launcher and menu entry,
+run `sh scripts/install-user.sh --remove`; source, configuration and
+documents are retained. The isolated test uses a mock executable and
+private HOME/XDG directories, covers spaces, safe install/update/remove,
+desktop entry validation when available, and both installation modes:
 
-```bash
+```sh
 sh tests/install_user.sh
 ```
 
-This test uses an isolated HOME and mock executable. It verifies missing
-build handling, paths with spaces, argument/current-directory preservation,
-repeated installation, replacement of executable at the stable path,
-safe removal and conflict refusal; it does not compile Rust.
+Windows: `just install` builds the combined editor and calls
+`scripts/install-user.ps1`. Its user-scoped destination is
+`%LOCALAPPDATA%\Programs\Edutor\edutor.exe`. The user PATH entry and
+Start menu shortcut are idempotent; GUI opens from the shortcut and
+interactive console launch selects TUI. Close the installed program before
+updating. A pre-existing unmanaged executable or unrelated shortcut is
+not overwritten; inspect older Cargo/manual installations before removing
+anything. The installer does not terminate editor processes. Use a new
+PowerShell to pick up user PATH changes and verify `Get-Command edutor -All`.
+Windows native installer and process/PATH behavior require local validation.
 
 ## Development checks
 
@@ -107,7 +115,7 @@ the existing Selio conventions, not its application-specific feature variants.
 | `just` | List commands |
 | `just patch PATH` | Switch to develop, check and apply patch, test and install |
 | `just test` | Locked default, core-only and combined GUI/TUI tests; Linux also runs the launcher test |
-| `just install` | Linux combined release build and existing local `ed` link; Windows Cargo user installation of `edutor.exe` |
+| `just install` | Combined native release build, user-local executable/launcher and GUI menu entry on both platforms |
 | `just commit "Description"` | Switch to develop, check whitespace, stage tracked changes, commit and push origin/develop |
 | `just sync` | Switch to develop, fast-forward pull, test and install |
 | `just promote` | Clean checkout; update both branches from origin, require matching remote refs, fast-forward main to develop, test and push main |
@@ -117,8 +125,8 @@ the existing Selio conventions, not its application-specific feature variants.
 Use `just --list` and `just --dry-run test` on each host before first use.
 The usual Rust, formatting, Clippy, terminal PTY and performance checks
 below remain available; the ordinary recipe does not run Clippy or benchmarks.
-The local test/build validation of the Just recipes on both target hosts
-is pending.
+Linux test/build validation of the previous Just workflow passed; the
+new native installers still require host acceptance, especially Windows.
 
 Use patch paths relative to the repository root or absolute paths; quote
 paths containing spaces. Keep downloaded patches outside the checkout.
@@ -138,12 +146,15 @@ Promotion and release finish on main; the source commit must be pushed
 before promotion, and the version (Cargo.toml and Cargo.lock) must be
 bumped before preparing a new release. No force pushes are used.
 
-On Linux the standard native Cargo output is `target/release/edutor`; the
-existing launcher links to it from `~/.local/bin/ed`. Avoid a custom Cargo
-build target for this launcher. On Windows Cargo uses the user bin directory
-(usually `%USERPROFILE%\.cargo\bin`); ensure it is on PATH. The command
-is `edutor`, not `ed`. No system settings or desktop shortcuts are added.
-Windows runtime behavior still needs native verification.
+For two-system development, keep a native checkout on develop on each
+host, with origin pointing to mygit (the GitHub remote is a source-only
+copy). Initial install: `just install`. For subsequent updates, close the
+editor and run `just sync` from its checkout. No cross-compilation is
+needed. The stable user launcher and menu entry are refreshed
+automatically after a successful native build. No new release or
+publication is needed to test the newest develop on both machines.
+After committing on the development machine, explicitly mirror source
+to GitHub with `git push github develop`; binary artifacts stay on mygit.
 
 ## Native binary release and publication
 
@@ -155,9 +166,7 @@ to GitHub.
 
 **One-time setup** (as mygit, no sudo): confirm that the actual Edutor bare
 repository is `~/edutor/edutor.git` and that the `origin` remote on both
-builders points to that repository. This path is inferred from Selio's
-layout; adapt the single `repo` assignment in `release/publish.sh` if
-different. Ensure the repository has commit/tag permissions and a Git
+builders points to that repository. This location was confirmed during the user's debserver setup. Ensure the repository has commit/tag permissions and a Git
 tagger identity, the SSH alias works without interactive prompts, and
 `~/.bin/publish-release`, `generate-catalog`, `flock`, `tar`, `unzip`
 and `sha256sum` are already available on debserver.
@@ -203,11 +212,37 @@ available via `sh release/package-linux.sh` or
 from a clean commit. Only the upload workflow runs the full Just test matrix.
 
 Each builder produces an archive under `dist/vVERSION/` (ignored by Git).
-These are portable binary packages, not standalone system installers:
-extract and run `./edutor --help` or `.\edutor.exe --help`. Start in
-an interactive terminal for TUI, use `--gui` for the desktop frontend.
-The Linux development symlink installer is deliberately not included in
-these archives because it requires a source checkout and Cargo target tree.
+In addition to the portable binary, README, RELEASE.txt and applicable
+license files, the native archive now contains the user installer copied
+from the repository. The finalizer also checks that the correct installer
+is present. No Rust, Git or Just is required for installing an extracted
+binary package. Review package integrity using SHA256SUMS before running
+an installer from software.lan.
+
+Linux, from the extracted archive:
+
+```sh
+sh INSTALL.sh
+```
+
+Windows PowerShell, from the extracted archive:
+
+```powershell
+powershell.exe -NoProfile -File ./INSTALL.ps1
+```
+
+If local execution policy blocks a reviewed, verified script, the same
+invocation with `-ExecutionPolicy Bypass` applies only to that child
+process. Do not change global execution policy. To update, repeat the
+installer from the newer verified package. On Linux, remove the
+checkout-linked ed launcher using its original
+`sh scripts/install-user.sh --remove` before installing the binary
+package; the latter creates the ed link to the installed edutor binary
+in ~/.local/bin. Do not mix the two Linux installation modes. Removal
+from binary package is `sh INSTALL.sh --remove` or
+`powershell.exe -NoProfile -File ./INSTALL.ps1 -Remove`; removal leaves
+configuration and documents alone. Final data-removing uninstall and
+in-editor update command remain future work.
 
 The server staging path is
 `~/edutor/releases/.build-vVERSION-COMMIT/{linux,windows}/`.
