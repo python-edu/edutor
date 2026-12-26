@@ -16,6 +16,7 @@ mod paths;
 mod preview;
 mod status;
 mod search_list;
+mod text_search;
 
 use crate::interaction::events::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,

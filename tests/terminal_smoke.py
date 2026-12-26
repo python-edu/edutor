@@ -519,7 +519,7 @@ def profiles_and_buffers(binary, directory):
         terminal.fresh()
         second.write_text("external buffer\nlast row\n")
         terminal.drain(1)
-        terminal.action(b"\x1b[<0;24;1M\x1b[<0;24;1m", b"external buffer")
+        terminal.action(b"\x1b[<0;27;1M\x1b[<0;27;1m", b"external buffer")
         terminal.action(b"\x10", b"Halpha beta gamma")
         terminal.fresh()
         terminal.send(QUIT_ALL)
@@ -1239,7 +1239,7 @@ def palette_arguments_and_status(binary, directory):
         terminal.expect((b"Classic", b"Ln 1/2", b"F1 Help"))
         status = ESCAPE.sub(b"", terminal.output).split(b"F1 Help")[-2].rsplit(b"Classic",1)[-1]
         assert b"Ln 1/2 Col 1" in status and b"byte " not in status and b"|" not in status
-        assert re.search(rb"\b[0-2]\d:[0-5]\d   Classic", ESCAPE.sub(b"", terminal.output))
+        assert re.search(rb"\b[0-2]\d:[0-5]\d    F1 Help", ESCAPE.sub(b"", terminal.output))
         assert b"\x1b[38;2;214;179;139m" in terminal.output
         terminal.action(b"\x1b[C", b"Ln 1/2 Col 2")
         terminal.action(b"\x1b[D", b"Ln 1/2 Col 1")

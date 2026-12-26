@@ -19,6 +19,7 @@ pub struct Screen {
     /// Visible text cells before the darker overflow area; None disables it.
     pub ruler: Option<usize>,
     pub rows: Vec<Row>,
+    pub search_matches: Vec<crate::text::ByteRange>,
     pub overlay: Option<Vec<String>>,
     /// A fixed outer width for overlays that must not resize while searching.
     pub overlay_fixed_width: Option<usize>,
@@ -27,6 +28,7 @@ pub struct Screen {
     pub overlay_input: Option<(usize, usize)>,
     pub overlay_accent: Option<std::ops::Range<usize>>,
     pub overlay_caret: Option<usize>,
+    pub overlay_selected_input: bool,
     pub overlay_mnemonics: bool,
     pub overlay_spans: Vec<Span>,
     pub suppress_cursor: bool,

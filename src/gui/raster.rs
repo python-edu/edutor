@@ -199,23 +199,16 @@ impl Raster {
         paint::draw(&mut canvas, screen, size)?;
         // A physical-pixel accent belongs to the backend, not the shared
         // cell layout. The text area and mouse coordinates stay identical.
-        desktop_accent(pixels, width as usize, size, self.cell_width, self.cell_height, screen.theme);
+        desktop_accent(pixels, width as usize, height as usize, screen.theme);
         Ok(())
     }
 }
 
-/// A short, one-pixel accent below the final (reserved) status cell.
-fn desktop_accent(pixels: &mut [u32], width: usize, size: Size, cell_width: usize, cell_height: usize, theme: Theme) {
-    if width == 0 || size.height < 2 || size.width < 2 {
-        return;
-    }
-    let y = size.height * cell_height - 1;
-    // The painter deliberately reserves the final status cell. Use the
-    // rightmost part of the window, without adding layout or consuming cells.
-    if let Some(row) = pixels.get_mut(y * width..(y + 1) * width) {
-        let start = (size.width - 1) * cell_width;
-        let end = size.width * cell_width;
-        row[start..end].fill(blend(rgb(theme.bar), rgb(theme.insert_mode), 90));
+/// One muted green physical pixel across the bottom window edge.
+fn desktop_accent(pixels: &mut [u32], width: usize, height: usize, theme: Theme) {
+    if width == 0 || height == 0 { return; }
+    if let Some(row) = pixels.get_mut((height - 1) * width..height * width) {
+        row.fill(blend(rgb(theme.bar), 0x78a87c, 160));
     }
 }
 
@@ -351,17 +344,16 @@ mod tests {
     }
 
     #[test]
-    fn desktop_accent_only_changes_reserved_status_cell_edge() {
+    fn desktop_accent_only_changes_bottom_pixel_row() {
         use edutor::presentation::theme::ThemeName;
         for theme in [ThemeName::EduDark.palette(), ThemeName::EduLight.palette()] {
             let width = 32;
-            let size = Size { width: 3, height: 2 };
             let mut pixels = vec![rgb(theme.bar); width * 41];
-            desktop_accent(&mut pixels, width, size, 10, 20, theme);
-            let accent = blend(rgb(theme.bar), rgb(theme.insert_mode), 90);
+            desktop_accent(&mut pixels, width, 41, theme);
+            let accent = blend(rgb(theme.bar), 0x78a87c, 160);
             assert_ne!(accent, rgb(theme.bar));
             for (i, &pixel) in pixels.iter().enumerate() {
-                let expected = if i / width == 39 && (20..30).contains(&(i % width)) {
+                let expected = if i / width == 40 {
                     accent
                 } else {
                     rgb(theme.bar)

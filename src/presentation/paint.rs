@@ -113,6 +113,7 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
         if let Some(row) = row {
             let mut x = 0;
             let mut glyph_bg = bg;
+            let mut glyph_fg = theme.document_text;
             for glyph in &row.glyphs {
                 if screen
                     .gutter
@@ -130,9 +131,18 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                     glyph_bg = next_bg;
                     paint!(canvas, background(glyph_bg))?;
                 }
+                let hits = &screen.search_matches;
+                let hit = !glyph.selected && hits.get(hits.partition_point(|r| r.end().get() <= glyph.start))
+                    .is_some_and(|r| r.start().get() < glyph.end);
+                let next_fg = if hit { theme.menu_match } else { theme.document_text };
+                if next_fg != glyph_fg {
+                    glyph_fg = next_fg;
+                    paint!(canvas, foreground(glyph_fg))?;
+                }
                 paint!(canvas, text(glyph.text.as_str()))?;
                 x = glyph.x + glyph.width;
             }
+            if glyph_fg != theme.document_text { paint!(canvas, foreground(theme.document_text))?; }
             if row.clipped && x < size.width.saturating_sub(screen.gutter) {
                 paint!(
                     canvas,
@@ -235,9 +245,10 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                 }
                 paint!(
                     canvas,
-                    background(theme.current),
+                    background(if screen.overlay_selected_input { theme.selected } else { theme.current }),
                     foreground(theme.text),
                     text(value),
+                    background(theme.current),
                     text(" ".repeat(rest.saturating_sub(padding))),
                     background(theme.widget),
                     text(" ".repeat(rest.min(padding)))

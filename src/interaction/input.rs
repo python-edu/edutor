@@ -25,6 +25,9 @@ pub enum Action {
     Buffer(Direction),
     Palette,
     GoToLine,
+    Search,
+    SearchNext(Direction),
+    SearchAll,
     Notice(&'static str),
     Clipboard(ClipboardOp),
 }
@@ -408,6 +411,9 @@ impl Input {
             Op::SaveAs => Action::SaveAs,
             Op::Close => Action::Close,
             Op::New => Action::New,
+            Op::Search => Action::Search,
+            Op::SearchNext(d) => Action::SearchNext(d),
+            Op::SearchAll => Action::SearchAll,
             Op::Palette => Action::Palette,
             Op::GoToLine => Action::GoToLine,
             Op::Clipboard(op) => Action::Clipboard(op),
@@ -936,12 +942,15 @@ mod tests {
                     action = input.key(key('a'), 20, "\n");
                 }
                 let ok = match (&binding.op, action) {
-                    (Op::Save, Some(Action::Save))
+                    (Op::Search, Some(Action::Search))
+                    | (Op::SearchAll, Some(Action::SearchAll))
+                    | (Op::Save, Some(Action::Save))
                     | (Op::SaveAs, Some(Action::SaveAs))
                     | (Op::Close, Some(Action::Close))
                     | (Op::New, Some(Action::New))
                     | (Op::Palette, Some(Action::Palette))
                     | (Op::GoToLine, Some(Action::GoToLine)) => true,
+                    (Op::SearchNext(a), Some(Action::SearchNext(b))) => *a == b,
                     (Op::Buffer(a), Some(Action::Buffer(b))) => *a == b,
                     (Op::Clipboard(a), Some(Action::Clipboard(b))) => *a == b,
                     (

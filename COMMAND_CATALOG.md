@@ -95,3 +95,16 @@ Clipboard history is retained as a picker, not an ordinary editing command.
 4. Adapt Classic, then Vim. Revisit palette availability where equivalent
    keyboard access cannot reasonably be provided. Use the same operation and
    settings implementations in both frontends.
+
+### EduSel document search checkpoint
+
+| Shortcut | Operation |
+|---|---|
+| / | Search active document or original selection |
+| n / N | Select next / previous match, cycling |
+| s | Select all complete matches, or prompt for a search |
+| c | Change the selected matches using ordinary editing |
+| u | Undo the grouped change |
+
+Search input: Enter accepts, Esc cancels, arrows edit/browse history.
+The palette remains separate; F1 lists the actual registered shortcuts.

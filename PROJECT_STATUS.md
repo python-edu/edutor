@@ -1357,3 +1357,33 @@ jobs and incremental search input, visible-region priority, highlighting,
 and EduSel bindings (/ n N s), then Classic/Vim and other scopes.
 This core checkpoint does not yet expose search in the editor UI.
 Rust build/tests are left to the user's Linux environment.
+
+### EduSel interactive search (pending Linux verification)
+
+The user supplied successful Linux results for the search core: 207
+library, 13 executable, 7 CLI tests. The GUI marker is now a muted green
+one-physical-pixel line along the entire bottom window edge.
+
+EduSel gets registered /, n, N, s bindings and a shared search field.
+Typing launches cancellable literal scans of the original selection or
+active document; only one worker is in flight, newer requests cancel
+rather than queue obsolete scans. Enter accepts once the result is
+available; Esc restores the previous search. Reopening preselects the
+last accepted query; arrows edit and browse session history. Search
+hits have a theme-controlled foreground distinct from actual selection.
+n/N navigate cyclically; s selects complete current matches only, or
+opens search if no query is active. Results are invalidated immediately
+on revision changes, buffer switches and reload; reopen to search again.
+The maximum stored matches is 100,000, with no silent partial select-all.
+
+EduSel change and subsequent typing share an undo group. Touching
+selections must not collapse to duplicate carets before replacement;
+in that case c leaves the selected ranges until first text input
+(or Esc for an empty replacement). Explicit movement/actions cancel
+that pending replacement. Tests exercise search navigation, cancellation,
+scope, replacement/undo, adjacent hits and rapid query changes.
+
+Remaining: visible-region-first progressive results, automatic rescan
+after edits, cross-buffer highlights, regex/options, Classic/Vim
+bindings, directory scope and richer input including multiline queries.
+The current input is single-line. No Rust build/tests here per workflow.

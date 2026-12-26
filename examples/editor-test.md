@@ -1,7 +1,6 @@
 # Edutor — field measurements
 
-This document is a realistic editing fixture. It is safe to modify.
-Open it together with editor-test.py to exercise independent buffers.
+This document is a realistic editing fixture. It is safe to modify.Use repeated word motions on the lines above. Test both directions. For backward find, start near the end. For forward find, start near the beginning. Open it together with editor-test.py to exercise independent buffers.
 
 ## Words and punctuation
 

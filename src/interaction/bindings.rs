@@ -22,6 +22,9 @@ pub enum Op {
     Redo,
     Visual,
     Find(Direction, bool),
+    Search,
+    SearchNext(Direction),
+    SearchAll,
     Buffer(Direction),
     Save,
     SaveAs,
@@ -663,6 +666,10 @@ pub static BINDINGS: &[Binding] = &[
         "Ctrl+r",
         Op::Redo
     ),
+    bind!("search.open", "Navigate / Search", "Search text", "", "/", "", Op::Search),
+    bind!("search.next", "Navigate / Search", "Select next search match", "", "n", "", Op::SearchNext(Fw)),
+    bind!("search.previous", "Navigate / Search", "Select previous search match", "", "N", "", Op::SearchNext(B)),
+    bind!("search.all", "Navigate / Search", "Select all search matches", "", "s", "", Op::SearchAll),
     bind!(
         "ui.palette",
         "Config / Editor",

@@ -2017,3 +2017,13 @@ The present core does not yet schedule jobs or paint highlights.
 Complete valid matches can become existing `SelectionSet` values;
 replacement uses the ordinary document transaction path. Future regex
 and additional scopes should maintain these same safety boundaries.
+
+The shared application `app/text_search.rs` owns the current search,
+previous accepted session, editable input/history and one cancellable
+worker. Worker completion is accepted only if its cancellation flag
+is still clear; a superseding field edit cancels the old job before
+starting the latest. The current snapshot is validated against active
+document identity/revision on dispatch, tick and display. The screen
+copies only matches intersecting displayed rows; the shared painter
+uses existing theme match foreground, leaving real selection styling
+unchanged. No frontend owns a separate search or replacement path.

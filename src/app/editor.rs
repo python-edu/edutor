@@ -5,7 +5,7 @@ use super::{
     clipboard::Clipboard,
     config_file::ConfigFile,
     frame::{Screen, Tab, overlay_capacity, overlay_geometry},
-    help, history, preview, State,
+    help, history, preview, text_search, State,
     input::{Action, Input, Mode, Profile},
     layout::{self, Size},
     palette::{Id, Invocation, Outcome, Palette, Value},
@@ -67,6 +67,10 @@ pub struct Editor {
     screen_buffer: usize,
     clock: super::status::Clock,
     preview: preview::Preview,
+    search: text_search::Search,
+    change_group: Option<crate::document::UndoGroup>,
+    change_group_counter: u64,
+    adjacent_change: Option<crate::document::DocumentVersion>,
 }
 fn same_path(a: &Path, b: &Path) -> bool {
     if a == b
@@ -132,6 +136,10 @@ impl Editor {
             screen_buffer: usize::MAX,
             clock: super::status::Clock::new(),
             preview: preview::Preview::default(),
+            search: text_search::Search::default(),
+            change_group: None,
+            change_group_counter: 0,
+            adjacent_change: None,
         };
         if let Some(result) = editor.config_file.initial() {
             editor.apply_config(result);
@@ -198,6 +206,9 @@ impl Editor {
             return;
         }
         self.active = index;
+        self.search.clear();
+        self.change_group = None;
+        self.adjacent_change = None;
         self.clipboard.break_delete_run();
         self.input.reset_sequence();
         if self.input.profile != Profile::Classic {
@@ -409,6 +420,9 @@ impl Editor {
         self.help = None;
         self.history_picker = None;
         self.key_events = None;
+        self.search.clear();
+        self.change_group = None;
+        self.adjacent_change = None;
         self.input.reset_sequence();
         self.begin_exit(false, false);
     }
@@ -420,6 +434,7 @@ impl Editor {
             && (self.palette.is_some()
                 || self.history_picker.is_some()
                 || self.help.is_some()
+                || self.search.editing()
                 || matches!(self.prompt(), Some(Prompt::SaveAs(_) | Prompt::Recovery(_)))
                 || (self.help.is_none()
                     && self.prompt().is_none()
@@ -441,7 +456,7 @@ impl Editor {
 
     /// The host can sleep this long before checking background work again.
     pub fn poll_interval(&self) -> Duration {
-        let loading = self.preview.loading() || self.palette.as_ref().is_some_and(Palette::loading)
+        let loading = self.search.loading() || self.preview.loading() || self.palette.as_ref().is_some_and(Palette::loading)
             || matches!(self.prompt(), Some(Prompt::SaveAs(p)) if p.loading());
         if !loading && !self.column_pending() && self.buffers.iter().all(Buffer::idle) && self.prefix.is_empty() {
             Duration::from_millis(100)
@@ -498,6 +513,13 @@ impl Editor {
         changed |= self.preview.request(target);
         changed |= self.preview.tick();
         self.advance_exit();
+        let version = self.search_version();
+        changed |= self.search.validate(version);
+        changed |= self.search.tick();
+        if let Some(select) = self.search.ready_to_accept() {
+            if let Err(error) = self.accept_search(select) { self.message(error.to_string()); }
+            changed = true;
+        }
         let pending = self.input.pending();
         if self.prefix != pending {
             self.prefix = pending;
@@ -583,7 +605,32 @@ impl Editor {
         screen.tabs = self.tabs(screen.gutter);
         screen.overlay_fixed_width = None;
         screen.overlay_preview = None;
-        if let Some(events) = &self.key_events {
+        screen.overlay_selected_input = false;
+        screen.search_matches.clear();
+        if let Some(version) = self.search_version() {
+            let hits = self.search.matches(version);
+            // Copy only results intersecting the visible row span, not the
+            // complete result collection. Glyphs retain logical byte ranges.
+            for row in &screen.rows {
+                if let Some((a, b)) = row.glyphs.first().zip(row.glyphs.last()) {
+                    let first = hits.partition_point(|r| r.end().get() <= a.start);
+                    let last = hits.partition_point(|r| r.start().get() < b.end);
+                    for &hit in hits.get(first..last).unwrap_or_default() {
+                        if screen.search_matches.last() != Some(&hit) {
+                            screen.search_matches.push(hit);
+                        }
+                    }
+                }
+            }
+            screen.search_matches.sort_unstable_by_key(|r| r.start());
+            screen.search_matches.dedup();
+        }
+        if self.search.editing() {
+            screen.overlay = Some(self.search.lines());
+            screen.overlay_input = Some((0, text_search::Search::LABEL.len()));
+            screen.overlay_caret = Some(self.search.caret());
+            screen.overlay_selected_input = self.search.field_selected();
+        } else if let Some(events) = &self.key_events {
             let mut rows = vec!["Terminal input test | Esc closes".to_owned()];
             rows.push("Press a shortcut; text and commands are not executed.".into());
             let capacity = overlay_capacity(self.size).saturating_sub(3);
@@ -683,7 +730,86 @@ impl Editor {
         Ok(())
     }
 
-    fn dispatch(&mut self, action: Action) -> layout::Result<()> {
+    fn search_version(&self) -> Option<crate::document::DocumentVersion> {
+        match self.buffers.get(self.active)?.state() {
+            State::Ready(ready) => Some(ready.document.version()),
+            _ => None,
+        }
+    }
+
+    fn open_search(&mut self, select: bool) -> layout::Result<()> {
+        let Some(buffer) = self.buffers.get(self.active) else {
+            self.message("No active document"); return Ok(());
+        };
+        let State::Ready(ready) = buffer.state() else {
+            self.message("Wait until the document is ready"); return Ok(());
+        };
+        self.search.open(&ready.document, ready.view.cursors.selections(), select)?;
+        self.input.reset_sequence();
+        self.prefix.clear();
+        self.hint_visible = false;
+        self.change_group = None;
+        Ok(())
+    }
+
+    fn select_search(&mut self, direction: Option<Direction>) -> layout::Result<()> {
+        let version = self.search_version();
+        self.search.validate(version);
+        if !self.search.active() { return self.open_search(direction.is_none()); }
+        let Some(buffer) = self.buffers.get_mut(self.active) else { return Ok(()); };
+        let State::Ready(ready) = buffer.state.as_mut().unwrap() else { return Ok(()); };
+        if let Some(selections) = self.search.selections(&ready.document, ready.view.cursors.selections(), direction)? {
+            ready.document.break_group();
+            ready.view.cursors.set_selections(selections);
+            ready.view.inclusive_cursor = self.input.profile != Profile::Classic;
+            ready.view.reveal(ready.document.text(), buffer.size)?;
+            buffer.message = self.search.notice();
+        } else {
+            buffer.message = self.search.notice();
+        }
+        Ok(())
+    }
+
+    fn accept_search(&mut self, select: bool) -> layout::Result<()> {
+        let version = self.search_version();
+        if self.search.validate(version) { return Ok(()); }
+        self.search.accept();
+        self.message(self.search.notice());
+        if select && self.search.active() { self.select_search(None)?; }
+        Ok(())
+    }
+
+    fn dispatch(&mut self, mut action: Action) -> layout::Result<()> {
+        if let Some(version) = self.adjacent_change.take() {
+            if Some(version) == self.search_version() {
+                match &action {
+                    Action::Command(Command::InsertText { text, .. }) if !text.is_empty() => {}
+                    Action::Command(Command::NewLine { .. }) => {}
+                    Action::Command(Command::CancelSelection | Command::CancelInclusiveSelection) => {
+                        // Esc before typing completes an empty replacement.
+                        let group = self.change_group;
+                        let buffer = &mut self.buffers[self.active];
+                        buffer.command(Command::Delete { direction: Direction::Forward, count: 1, group },
+                            Some(&mut self.clipboard))?;
+                    }
+                    Action::Command(Command::Delete { .. } | Command::InsertText { .. }) => {
+                        self.adjacent_change = Some(version);
+                        self.message("Type replacement text, or Esc to delete the matches");
+                        return Ok(());
+                    }
+                    _ => self.change_group = None,
+                }
+            } else { self.change_group = None; }
+        }
+        if let Some(change) = self.change_group {
+            match &mut action {
+                Action::Command(Command::Delete { group, .. } | Command::InsertText { group, .. })
+                    if self.input.mode == Mode::Insert => *group = Some(change),
+                _ => self.change_group = None,
+            }
+        }
+        let version = self.search_version();
+        self.search.validate(version);
         if !matches!(&action, Action::Command(Command::Delete { count: 1, .. })) {
             self.clipboard.break_delete_run();
         }
@@ -698,6 +824,12 @@ impl Editor {
         }
         match action {
             Action::Command(command) => {
+                if matches!(command, Command::CancelSelection | Command::CancelInclusiveSelection)
+                    && self.input.mode == Mode::Normal && self.search.active()
+                    && matches!(self.buffer().state(), State::Ready(ready) if ready.view.cursors.selections().as_slice().iter().all(|s| s.is_caret()))
+                {
+                    self.search.clear();
+                }
                 let inclusive =
                     self.input.mode != Mode::Insert && self.input.profile != Profile::Classic;
                 let buffer = &mut self.buffers[self.active];
@@ -716,11 +848,16 @@ impl Editor {
             Action::SaveAs => self.buffer_mut().request_save(true)?,
             Action::New => self.open(None)?,
             Action::Buffer(d) => self.cycle(d),
+            Action::Search => self.open_search(false)?,
+            Action::SearchNext(d) => self.select_search(Some(d))?,
+            Action::SearchAll => self.select_search(None)?,
             Action::Palette => self.palette = Some(Palette::with_settings(self.settings())),
             Action::GoToLine => self.palette = Some(Palette::arguments(Id::Goto)),
             Action::Notice(msg) => self.message(msg),
             Action::Clipboard(op) => self.clipboard_operation(op)?,
         }
+        let version = self.search_version();
+        self.search.validate(version);
         Ok(())
     }
     fn palette_outcome(&mut self, outcome: Outcome) -> layout::Result<()> {
@@ -870,13 +1007,14 @@ impl Editor {
         let event = if self.accepts_text_input()
             && (self.palette.is_some()
                 || self.history_picker.is_some()
+                || self.search.editing()
                 || self.prompt().is_some()
                 || self.input.profile != Profile::Classic && self.input.mode == Mode::Insert)
             && matches!(&event, Event::Key(key) if key.code == KeyCode::Char('v')
                 && key.kind == KeyEventKind::Press && key.modifiers == KeyModifiers::CONTROL)
         {
             let text = self.clipboard.read_system()?;
-            if (self.palette.is_some() || self.history_picker.is_some() || self.prompt().is_some())
+            if (self.palette.is_some() || self.history_picker.is_some() || self.search.editing() || self.prompt().is_some())
                 && text.len() > 16 * 1024
             {
                 return Err("Clipboard text exceeds 16 KiB text-field limit".into());
@@ -890,7 +1028,21 @@ impl Editor {
         if let Event::Paste(text) = &event {
             self.clipboard.observe_system(text);
         }
+        if self.search.editing() && !matches!(&event, Event::Resize(..)) {
+            let version = self.search_version();
+            if self.search.validate(version) { return Ok(()); }
+            match self.search.event(event) {
+                text_search::Outcome::Cancel => self.search.cancel(),
+                text_search::Outcome::Accept { select } => self.accept_search(select)?,
+                text_search::Outcome::Stay => {}
+            }
+            self.search.tick();
+            if let Some(select) = self.search.ready_to_accept() { self.accept_search(select)?; }
+            return Ok(());
+        }
         if matches!(event, Event::FocusLost) {
+            self.change_group = None;
+            self.adjacent_change = None;
             self.clipboard.break_delete_run();
             self.input.reset_sequence();
             return Ok(());
@@ -916,6 +1068,7 @@ impl Editor {
             let allow_hint = self.prompt().is_none()
                 && self.palette.is_none()
                 && self.history_picker.is_none()
+                && !self.search.editing()
                 && self.pending_exit.is_none();
             if self.input.observe_key(logical, allow_hint) {
                 return Ok(());
@@ -995,6 +1148,8 @@ impl Editor {
         {
             self.clipboard.break_delete_run();
             self.input.cycle();
+            self.change_group = None;
+            self.adjacent_change = None;
             return Ok(());
         }
         if self.prompt().is_some() {
@@ -1030,10 +1185,34 @@ impl Editor {
         match event {
             Event::Key(_) => {
                 let newline = self.newline();
+                let before_mode = self.input.mode;
                 if let Some(action) =
                     self.input
                         .key(logical_key.expect("key event"), self.size.rows(), newline)
                 {
+                    // A change is one undo group across its deletion and
+                    // subsequent typing, including multi-selection replacement.
+                    if self.input.profile == Profile::EduSel && before_mode == Mode::Normal
+                        && self.input.mode == Mode::Insert
+                        && matches!(&action, Action::Command(Command::Delete { .. }))
+                    {
+                        self.change_group_counter = self.change_group_counter.wrapping_add(1);
+                        self.change_group = Some(crate::document::UndoGroup(self.change_group_counter));
+                        // Deleting touching ranges before inserting would
+                        // merge their carets. Replace directly on first input
+                        // instead, preserving one replacement per match.
+                        let touching = match self.buffers.get(self.active).map(Buffer::state) {
+                            Some(State::Ready(ready)) => ready.view.cursors.selections().as_slice()
+                                .windows(2).any(|pair| !pair[0].is_caret() && !pair[1].is_caret()
+                                    && pair[0].range().end() == pair[1].range().start()),
+                            _ => false,
+                        };
+                        if touching {
+                            self.adjacent_change = self.search_version();
+                            self.message("Type replacement text, or Esc to delete the matches");
+                            return Ok(());
+                        }
+                    }
                     self.dispatch(action)?;
                 }
                 // A document-specific mode cannot survive in an empty window.
@@ -1046,7 +1225,11 @@ impl Editor {
                     self.dispatch(Action::Command(Command::InsertText { text, group: None }))?;
                 }
             }
+            Event::Paste(text) if self.change_group.is_some() && self.input.mode == Mode::Insert => {
+                self.dispatch(Action::Command(Command::InsertText { text, group: None }))?;
+            }
             other => {
+                if matches!(other, Event::Mouse(_)) { self.change_group = None; self.adjacent_change = None; }
                 if let Some(buffer) = self.buffers.get_mut(self.active) {
                     buffer.event(other, screen, &self.input)?;
                 }
@@ -1054,7 +1237,8 @@ impl Editor {
         }
         Ok(())
     }
-    pub fn shutdown(self) {
+    pub fn shutdown(mut self) {
+        self.search.clear();
         // The host releases its own resources before waiting on background cleanup.
         for b in self.buffers {
             b.shutdown();
@@ -1090,6 +1274,83 @@ mod tests {
 
     fn key(editor: &mut Editor, screen: &mut Screen, code: KeyCode, modifiers: KeyModifiers) {
         send(editor, screen, Event::Key(KeyEvent::new(code, modifiers)));
+    }
+
+    fn wait_search(editor: &mut Editor, screen: &mut Screen) {
+        let start = Instant::now();
+        loop {
+            editor.tick().unwrap();
+            if !editor.search.loading() { break; }
+            assert!(start.elapsed() < Duration::from_secs(5), "search worker timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        editor.screen(screen).unwrap();
+    }
+
+    #[test]
+    fn edusel_search_navigation_scope_cancel_and_replace_undo() {
+        let mut editor = empty_editor();
+        editor.input.set_profile(Profile::EduSel);
+        let mut screen = Screen::default();
+        insert_and_select(&mut editor, "one ONE two one", &mut screen);
+        let press = |editor: &mut Editor, screen: &mut Screen, ch| {
+            key(editor, screen, KeyCode::Char(ch), KeyModifiers::NONE);
+        };
+        press(&mut editor, &mut screen, '/');
+        send(&mut editor, &mut screen, Event::Text("one".into()));
+        wait_search(&mut editor, &mut screen);
+        assert_eq!(screen.search_matches.len(), 3);
+        key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(!editor.search.editing());
+        press(&mut editor, &mut screen, 'n');
+        let State::Ready(ready) = editor.buffer().state() else { panic!("ready") };
+        assert_eq!(ready.view.cursors.selections().primary().range().start().get(), 0);
+        press(&mut editor, &mut screen, 'N');
+        let State::Ready(ready) = editor.buffer().state() else { panic!("ready") };
+        assert_eq!(ready.view.cursors.selections().primary().range().start().get(), 12);
+        // Reopening uses current selection as scope and selects old query
+        // text. Escape restores the prior search and selection.
+        press(&mut editor, &mut screen, '/');
+        assert!(screen.overlay_selected_input);
+        send(&mut editor, &mut screen, Event::Text("two".into()));
+        wait_search(&mut editor, &mut screen);
+        assert!(screen.search_matches.is_empty());
+        key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(screen.search_matches.len(), 3);
+        press(&mut editor, &mut screen, 's');
+        let State::Ready(ready) = editor.buffer().state() else { panic!("ready") };
+        assert_eq!(ready.view.cursors.selections().as_slice().len(), 3);
+        press(&mut editor, &mut screen, 'c');
+        press(&mut editor, &mut screen, 'x');
+        press(&mut editor, &mut screen, 'y');
+        key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(document_text(&editor), "xy xy two xy");
+        press(&mut editor, &mut screen, 'u');
+        assert_eq!(document_text(&editor), "one ONE two one");
+        editor.shutdown();
+    }
+
+    #[test]
+    fn adjacent_search_matches_each_receive_replacement() {
+        let mut editor = empty_editor();
+        editor.input.set_profile(Profile::EduSel);
+        let mut screen = Screen::default();
+        insert_and_select(&mut editor, "aaaa", &mut screen);
+        for ch in ['s', 'a'] {
+            key(&mut editor, &mut screen, KeyCode::Char(ch), KeyModifiers::NONE);
+        }
+        key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+        wait_search(&mut editor, &mut screen);
+        let State::Ready(ready) = editor.buffer().state() else { panic!("ready") };
+        assert_eq!(ready.view.cursors.selections().as_slice().len(), 4);
+        for ch in ['c', 'X', 'Y'] {
+            key(&mut editor, &mut screen, KeyCode::Char(ch), KeyModifiers::NONE);
+        }
+        key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(document_text(&editor), "XYXYXYXY");
+        key(&mut editor, &mut screen, KeyCode::Char('u'), KeyModifiers::NONE);
+        assert_eq!(document_text(&editor), "aaaa");
+        editor.shutdown();
     }
 
     #[test]
