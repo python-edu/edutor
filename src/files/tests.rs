@@ -10,6 +10,23 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[test]
+fn opening_ids_are_unique_and_do_not_wrap() {
+    let counter = AtomicU64::new(1);
+    let mut ids = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..4).map(|_| scope.spawn(|| {
+            (0..32).map(|_| next_opening_id(&counter).unwrap()).collect::<Vec<_>>()
+        })).collect();
+        handles.into_iter().flat_map(|handle| handle.join().unwrap()).collect::<Vec<_>>()
+    });
+    ids.sort_unstable();
+    assert_eq!(ids, (1..=128).collect::<Vec<u64>>());
+    let exhausted = AtomicU64::new(u64::MAX - 1);
+    assert_eq!(next_opening_id(&exhausted).unwrap(), u64::MAX - 1);
+    assert!(matches!(next_opening_id(&exhausted), Err(TextError::TooLarge)));
+    assert_eq!(exhausted.load(Ordering::Relaxed), u64::MAX);
+}
+
 struct Fixture {
     dir: PathBuf,
     source: PathBuf,

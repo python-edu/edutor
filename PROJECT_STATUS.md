@@ -1477,3 +1477,13 @@ Windows cloned the mygit develop repository and reported successful
 native release compilation and user-local installation; the transcript
 omits some native output, so verify the version, test summaries and
 GUI/TUI launch on Windows before publication.
+
+The full Linux PTY suite passed at 60804ec, including external changes,
+Git and IPython callers. Native Windows tests passed (214 library, 12
+combined executable and 7 CLI); installation and GUI/menu plus TUI/console
+launch were confirmed on both hosts. Windows emitted three warnings: one
+deprecated AtomicU64::fetch_update and two unused mutable DirBuilder
+variables. Use a checked relaxed compare-exchange loop and Unix-only
+mutable builders, preserving Rust 1.91.1, unique non-wrapping opening IDs
+and Unix 0700 directory permissions. Add a concurrent and exhaustion
+regression; native compilation and test verification remain pending.

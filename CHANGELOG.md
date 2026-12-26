@@ -6,7 +6,9 @@
 - User-local Linux and Windows installation, GUI application-menu entry,
   terminal command, and repeatable native updates with Just.
 - Include native user installers in the existing debserver binary packages.
-  Native Windows verification and publication remain pending.
+  Native Linux and Windows installation and launch are user-verified; publication pending.
+- Remove cross-platform compiler warnings without raising the minimum Rust
+  version or changing temporary-directory permissions.
 
 ## 0.0.21
 

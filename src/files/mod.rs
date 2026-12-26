@@ -122,14 +122,23 @@ pub struct Opening {
     sender: SyncSender<(u64, Motion)>,
     worker: Option<thread::JoinHandle<()>>,
 }
+// Preserve checked, non-wrapping allocation on the minimum Rust version
+// (AtomicU64::try_update requires a newer compiler).
+fn next_opening_id(counter: &AtomicU64) -> Result<u64> {
+    let mut old = counter.load(Ordering::Relaxed);
+    loop {
+        let next = old.checked_add(1).ok_or(TextError::TooLarge)?;
+        match counter.compare_exchange_weak(old, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(id) => return Ok(id),
+            Err(current) => old = current,
+        }
+    }
+}
+
 impl Opening {
     pub fn start(source: PathBuf, cache_root: PathBuf) -> Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let id = NEXT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
-                old.checked_add(1)
-            })
-            .map_err(|_| TextError::TooLarge)?;
+        let id = next_opening_id(&NEXT)?;
         let shared = Arc::new(Shared::default());
         let (sender, receiver) = mpsc::sync_channel(QUEUE);
         let worker = shared.clone();

@@ -67,12 +67,14 @@ pub(super) struct PrivateSnapshot {
 impl PrivateSnapshot {
     pub(super) fn create(root: &Path) -> Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let mut builder = DirBuilder::new();
+        let builder = DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut builder = builder;
             builder.mode(0o700);
-        }
+            builder
+        };
         let directory = loop {
             let number = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = root.join(format!("edutor-snapshot-{}-{number}", std::process::id()));
