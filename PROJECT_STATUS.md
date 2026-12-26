@@ -1530,3 +1530,20 @@ Replace the initial tutorial shortcut lists with aligned shortcut and task
 columns and profile-specific practical instructions from the same
 template. Add tests for custom keymaps, alignment and real word-selection
 exercises in each profile. Native compilation and execution tests pending.
+
+
+### Windows desktop subsystem (pending native verification)
+
+Linux passed 225 library tests and the full PTY suite at the tutorial-column
+checkpoint. Windows pulled develop through e50ce70, passed all Cargo test
+matrix runs without compiler warnings and installed successfully on retry
+after closing the editor. The Start-menu screenshot confirmed a working GUI
+with an extra automatically allocated console window. Keep `edutor.exe` as
+the console entry and install `edutor-gui.exe` with the native Windows GUI
+subsystem. Both use shared startup and the same editor modules; there is no
+launcher process, new dependency or configuration change. The existing
+installer migrates the owned shortcut, guards both running binaries and
+removes both on uninstall; the existing release workflow packages both.
+The Windows combined Cargo test matrix checks both PE subsystem identifiers.
+Native tests and Start-menu/TUI acceptance remain with the user. This changes
+the interim Windows archive, not the unverified final three-file target.

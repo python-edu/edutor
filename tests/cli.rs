@@ -106,3 +106,21 @@ fn detached_ssh_launch_selects_tui() {
         String::from_utf8_lossy(&output.stderr).contains("Edutor needs an interactive terminal")
     );
 }
+
+// Both installed Windows entry points must have the intended PE subsystem.
+#[cfg(all(windows, feature = "windows-desktop"))]
+#[test]
+fn windows_entry_points_use_console_and_desktop_subsystems() {
+    fn subsystem(path: &str) -> u16 {
+        let bytes = std::fs::read(path).expect("read compiled executable");
+        assert_eq!(&bytes[..2], b"MZ");
+        let pe = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
+        assert_eq!(&bytes[pe..pe + 4], b"PE\0\0");
+        // Signature (4), COFF header (20), subsystem in optional header (68).
+        let offset = pe + 4 + 20 + 68;
+        u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
+    }
+
+    assert_eq!(subsystem(env!("CARGO_BIN_EXE_edutor")), 3); // Windows CUI
+    assert_eq!(subsystem(env!("CARGO_BIN_EXE_edutor-gui")), 2); // Windows GUI
+}

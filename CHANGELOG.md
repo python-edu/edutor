@@ -19,6 +19,9 @@
 - Keep explicit save-failure feedback visible before the persistent file warning.
 - User-local Linux and Windows installation, GUI application-menu entry,
   terminal command, and repeatable native updates with Just.
+- Windows Start menu launches the native GUI subsystem directly, without
+  an extra console window; the console entry remains unchanged. Update
+  both entry points and the managed shortcut in the existing installer.
 - Include native user installers in the existing debserver binary packages.
   Native Linux and Windows installation and launch are user-verified; publication pending.
 - Remove cross-platform compiler warnings without raising the minimum Rust

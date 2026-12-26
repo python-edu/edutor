@@ -75,6 +75,9 @@ for platform in linux-x86_64 windows-x86_64; do
             ;;
     esac
     printf '%s\n' "$names" | grep -Fxq "$binary" || { echo "Missing binary: $name" >&2; exit 1; }
+    if [ "$platform" = windows-x86_64 ]; then
+        printf '%s\n' "$names" | grep -Fxq edutor-gui.exe || { echo "Missing desktop binary: $name" >&2; exit 1; }
+    fi
     printf '%s\n' "$names" | grep -Fxq "$installer" || { echo "Missing installer: $name" >&2; exit 1; }
     expected=$(printf 'version=%s\ncommit=%s\nplatform=%s' "$version" "$commit" "$platform")
     [ "$info" = "$expected" ] || { echo "Wrong build metadata: $name" >&2; exit 1; }

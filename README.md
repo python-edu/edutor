@@ -70,10 +70,14 @@ not an application self-updater; nothing installs in the background.
   in Bash: `export PATH="$HOME/.local/bin:$PATH"`. This intentionally
   shadows system ed for this user; use its absolute path if needed.
   No shell configuration files are modified by the installer.
-- Windows: the installer copies `edutor.exe` to
+- Windows: the installer copies `edutor.exe` (console) and
+  `edutor-gui.exe` (native desktop entry, no extra console) to
   `%LOCALAPPDATA%\Programs\Edutor`, adds that directory to the user
-  PATH if absent, and creates the Edutor Start menu shortcut running
-  `--gui`. Open a new PowerShell after the first installation. An earlier
+  PATH if absent, and creates or updates the Edutor Start menu shortcut
+  to run `edutor-gui.exe --gui`. Both binaries use the same Rust entry
+  logic, editor engine and configuration. Old pinned shortcuts may need
+  to be unpinned and pinned again once. Open a new PowerShell after the
+  first installation. An earlier
   Edutor installation may precede the new one; use `Get-Command edutor -All`
   to inspect resolution. No administrator privileges are required.
 

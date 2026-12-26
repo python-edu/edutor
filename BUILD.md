@@ -52,7 +52,10 @@ verified stable compiler (1.91.1), but the new dependencies and GUI are not
 yet verified on that version. Default builds enable the TUI and optional native text clipboard.
 The experimental combined binary uses `--features gui` in addition to the
 default TUI feature. A graphical session and a usable system monospace font
-are required for GUI execution (not for automated tests).
+are required for GUI execution (not for automated tests). The full Windows
+build uses `--features windows-desktop` (includes `gui`) to build both
+`edutor.exe` and the GUI-subsystem `edutor-gui.exe` from shared entry logic.
+The latter runs directly, not through a resident launcher.
 
 ## Native user installation
 
@@ -70,13 +73,15 @@ desktop entry validation when available, and both installation modes:
 sh tests/install_user.sh
 ```
 
-Windows: `just install` builds the combined editor and calls
+Windows: `just install` builds both native entry points and calls
 `scripts/install-user.ps1`. Its user-scoped destination is
-`%LOCALAPPDATA%\Programs\Edutor\edutor.exe`. The user PATH entry and
-Start menu shortcut are idempotent; GUI opens from the shortcut and
-interactive console launch selects TUI. Close the installed program before
-updating. A pre-existing unmanaged executable or unrelated shortcut is
-not overwritten; inspect older Cargo/manual installations before removing
+`%LOCALAPPDATA%\Programs\Edutor`, containing `edutor.exe` for the console
+and `edutor-gui.exe` for the Start menu without an extra console window.
+The user PATH entry and Start menu shortcut are idempotent; the installer
+migrates its previous shortcut target automatically. Close both GUI and TUI
+before updating. The `just test` Windows combined feature pass asserts both
+PE subsystem values; manually verify the new Start-menu GUI and console TUI.
+A pre-existing unmanaged executable or unrelated shortcut is not overwritten; inspect older Cargo/manual installations before removing
 anything. The installer does not terminate editor processes. Use a new
 PowerShell to pick up user PATH changes and verify `Get-Command edutor -All`.
 Windows native installer and process/PATH behavior require local validation.
@@ -214,11 +219,13 @@ available via `sh release/package-linux.sh` or
 from a clean commit. Only the upload workflow runs the full Just test matrix.
 
 Each builder produces an archive under `dist/vVERSION/` (ignored by Git).
-In addition to the portable binary, README, RELEASE.txt and applicable
-license files, the native archive now contains the user installer copied
-from the repository. The finalizer also checks that the correct installer
-is present. No Rust, Git or Just is required for installing an extracted
-binary package. Review package integrity using SHA256SUMS before running
+In addition to the portable binary (both entry-point binaries on Windows),
+README, RELEASE.txt and applicable license files, the native archive
+contains the user installer copied from the repository. The finalizer also
+checks that the correct installer and both Windows binaries are present.
+Use the updated `release/publish.sh` for the Edutor-specific finalizer
+before publishing; the debserver distribution service is unchanged. No Rust,
+Git or Just is required for installing an extracted binary package. Review package integrity using SHA256SUMS before running
 an installer from software.lan.
 
 Linux, from the extracted archive:

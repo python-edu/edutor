@@ -2047,14 +2047,19 @@ This development convenience is not the final distribution installer.
 Approved two-system development checkpoint: keep a checkout on each native
 builder and use one explicit just sync to pull, test, build and refresh the
 user-local installation. From a console launch TUI by default; the
-application menu/Start menu shortcut explicitly launches GUI. Installed
-settings and documents survive repeated installation. Native debug/testing
-packages also include RELEASE.txt, README and applicable license notices
+application menu/Start menu shortcut explicitly launches GUI without
+allocating an extra console window. On Windows the development checkpoint
+uses two native subsystem entry points (`edutor.exe`, `edutor-gui.exe`)
+sharing one implementation and configuration; no extra launcher process.
+Installed settings and documents survive repeated installation. Native
+debug/testing packages also include RELEASE.txt, README and applicable license notices
 for the existing mygit distribution protocol, with a reusable installer
 that can remove only the installed program and launcher. This interim
 format does not claim the final exact three-file layout below, and neither
 the final data-removing uninstaller nor an in-editor self-updater is
-implemented by this checkpoint.
+implemented by this checkpoint. The final Windows three-file target below
+remains to be reconciled with the two native subsystem binaries before
+claiming the final package layout.
 
 Final distribution archives target exactly three top-level files:
 

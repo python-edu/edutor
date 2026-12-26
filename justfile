@@ -29,7 +29,7 @@ test:
 test:
     cargo test --locked; exit $LASTEXITCODE
     cargo test --locked --no-default-features --lib; exit $LASTEXITCODE
-    cargo test --locked --features gui; exit $LASTEXITCODE
+    cargo test --locked --features windows-desktop; exit $LASTEXITCODE
 
 # Build and install the full native editor for the current user.
 [linux]
@@ -39,7 +39,7 @@ install:
 
 [windows]
 install:
-    cargo build --locked --release --features gui --target-dir target; exit $LASTEXITCODE
+    cargo build --locked --release --features windows-desktop --target-dir target; exit $LASTEXITCODE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/install-user.ps1; exit $LASTEXITCODE
 
 # Review and test first; stage tracked changes and commit explicitly staged new files.

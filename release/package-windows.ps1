@@ -29,9 +29,10 @@ try {
     New-Item -ItemType Directory -Force $out | Out-Null
     $stage = Join-Path $out ('.package-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory $stage | Out-Null
-    cargo build --locked --release --features gui --target-dir target/package --target x86_64-pc-windows-msvc
+    cargo build --locked --release --features windows-desktop --target-dir target/package --target x86_64-pc-windows-msvc
     if ($LASTEXITCODE -ne 0) { throw 'Edutor build failed.' }
     Copy-Item 'target\package\x86_64-pc-windows-msvc\release\edutor.exe' $stage
+    Copy-Item 'target\package\x86_64-pc-windows-msvc\release\edutor-gui.exe' $stage
     Copy-Item README.md $stage
     Copy-Item scripts/install-user.ps1 (Join-Path $stage 'INSTALL.ps1')
     foreach ($file in @('LICENSE', 'LICENSE.txt', 'THIRD_PARTY_NOTICES', 'THIRD_PARTY_NOTICES.txt')) {

@@ -18,7 +18,7 @@ than rewrites of existing components.
 | Decision | Rationale |
 |---|---|
 | One native Rust application | Avoid separate processes, plugin runtimes and unnecessary crates |
-| Library target plus thin executable | Core and application modules can be tested without initializing a terminal |
+| Library target plus thin entry points | Core and application modules can be tested without initializing a terminal; Windows has console and GUI subsystem executables with shared startup logic |
 | One document model and transaction engine | All profiles, mouse, formatting, LSP and CSV use the same edits |
 | Independent view state | Splits and presentation must not duplicate or mutate document text |
 | One command registry and input interpreter | Generate help and menus directly from operational metadata |
@@ -45,8 +45,9 @@ text-access backend.
 
 # 2. Source organization
 
-Initially one Cargo package, with a library target and binary target in that
-package. The following is the intended *growth* layout. Do not create empty
+One Cargo package with a library and the normal binary target. Windows
+additionally builds a native desktop subsystem entry using the same GUI,
+TUI and startup modules; it is not a separate running launcher. The following is the intended *growth* layout. Do not create empty
 modules or files simply to match the diagram.
 
 ```text

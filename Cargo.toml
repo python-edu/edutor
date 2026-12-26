@@ -4,17 +4,26 @@ version = "0.0.22"
 edition = "2024"
 rust-version = "1.91.1"
 description = "An independent terminal text editor"
+default-run = "edutor"
 
 [features]
 default = ["tui", "system-clipboard"]
 system-clipboard = ["dep:arboard"]
 tui = ["dep:crossterm"]
 gui = ["dep:winit", "dep:softbuffer", "dep:cosmic-text"]
+windows-desktop = ["gui"]
 
 [[bin]]
 name = "edutor"
 path = "src/main.rs"
 required-features = ["tui"]
+
+# Native Windows desktop entry, sharing the same application and CLI.
+[[bin]]
+name = "edutor-gui"
+path = "src/desktop.rs"
+required-features = ["tui", "windows-desktop"]
+test = false
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
