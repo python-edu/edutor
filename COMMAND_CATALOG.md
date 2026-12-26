@@ -65,7 +65,10 @@ paste-internal-before, paste-system, paste-system-after, paste-system-before.
 
 The shared editing operations and existing direct bindings remain. In
 particular, Classic Ctrl+g opens a shared numeric argument field, and
-EduSel has counted line jumps and x/X line selections. Missing access
+EduSel has counted line jumps and x/X line selections. After x/X, including
+counts and repeats, gg extends the selected lines to the beginning of the
+document and ge extends them to the end. Esc cancels the selection; counted gg
+remains an absolute line jump. Missing access
 routes, such as Classic counted relative movement, Vim whole-line
 selection (V), modal cut to both clipboards, and any unbound clipboard
 replacement variants, are deliberate temporary gaps pending binding review.

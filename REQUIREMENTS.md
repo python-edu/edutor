@@ -812,7 +812,8 @@ an elaborate lesson engine.
 NORMAL supports both pure movement and movement combined with selection.
 Do not require a separate SELECT-mode prefix for normal selection-producing
 operations. INSERT is text entry. Do not automatically treat plain movement as
-range extension.
+range extension, except document boundary jumps after explicit whole-line
+selection (x/X, including counts and repeats).
 
 | Command | Behavior |
 |---|---|
@@ -851,8 +852,8 @@ range extension.
 | & | Align selections or Markdown table |
 | m i / m a + object | Select inside / around object |
 | mm | Navigate to matching bracket |
-| gg / ge | Beginning / end of document |
-| count + gg | Go to specified 1-based line (e.g. 10gg); plain gg goes to document start |
+| gg / ge | Beginning / end of document; after x/X extend the whole-line range to that boundary |
+| count + gg | Go to specified 1-based line (e.g. 10gg); plain gg goes to document start (extends whole-line selection when active) |
 | gn / gp | Next / previous buffer (cyclic) |
 | gz / gu | Next / previous split (cyclic) |
 | Space b | Buffer picker |

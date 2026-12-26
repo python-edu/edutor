@@ -70,7 +70,9 @@ impl Binding {
             Op::Move(Character(Fw)) if profile == Profile::Classic => "Move right one character",
             Op::Move(Line(B)) if profile == Profile::Classic => "Move up one line",
             Op::Move(Line(Fw)) if profile == Profile::Classic => "Move down one line",
+            Op::Move(DocumentStart) if profile == Profile::EduSel => "Go to first line / extend selected lines",
             Op::Move(DocumentStart) => "Go to first line",
+            Op::Move(DocumentEnd) if profile == Profile::EduSel => "Go to last line / extend selected lines",
             Op::Move(DocumentEnd) => "Go to last line",
             Op::Move(Character(B)) if profile != Profile::Classic => {
                 "Move left 1 or N characters (e.g. 5h)"

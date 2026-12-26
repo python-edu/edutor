@@ -2,7 +2,7 @@
 //! document handoff. No terminal event handling or rendering.
 use super::layout::{self, Row, Size, View};
 use crate::{
-    commands::{Command, CursorState, Direction, Motion, SelectionBehavior},
+    commands::{Command, Direction, Motion, SelectionBehavior},
     document::{Document, DocumentId, HistoryLimits, Selection, SelectionSet, ViewId},
     files::{EarlyEdits, EarlyError, Frame, Motion as FileMotion, Opening, Prepared},
     text::{ByteOffset, LineIndex, SourceStamp, TextBuffer, TextError},
@@ -298,7 +298,11 @@ impl OpeningView {
         if matches!(command, Command::SelectAll | Command::Move { motion: Motion::GoToLine(_), .. }) {
             return Err("Whole-file selection and exact line jumps require a verified document".into());
         }
-        if let Command::Move { motion, behavior: SelectionBehavior::Move | SelectionBehavior::MoveFromActive, count } = command {
+        if let Command::Move { motion, behavior, count } = command
+            && matches!(behavior, SelectionBehavior::Move | SelectionBehavior::MoveFromActive)
+            && !self.read_only_page.as_ref().is_some_and(|page|
+                page.view.cursors.extends_lines_to_boundary(*motion, *behavior))
+        {
             let request = match motion {
                 Motion::DocumentStart => Some(FileMotion::Jump(0)),
                 Motion::DocumentEnd | Motion::LastLineStart => Some(FileMotion::Jump(u64::MAX)),
@@ -451,9 +455,12 @@ impl OpeningView {
         // Raw preview movement uses the original file worker; no full index.
         if let Command::Move {
                 motion,
-                behavior: SelectionBehavior::Move | SelectionBehavior::MoveFromActive,
+                behavior,
                 count,
             } = command
+            && matches!(behavior, SelectionBehavior::Move | SelectionBehavior::MoveFromActive)
+            && !self.active.as_ref().is_some_and(|region|
+                region.view.cursors.extends_lines_to_boundary(*motion, *behavior))
         {
             let motion = match motion {
                 Motion::Line(direction) | Motion::LineCaret(direction) | Motion::LineStartRelative(direction) if self.active.is_none() => Some(FileMotion::Scroll(
@@ -615,7 +622,7 @@ impl OpeningView {
             )?;
             view.top = text.line_of(top)?.get();
             view.left = region.view.left;
-            view.cursors = CursorState::new(selections);
+            view.cursors = region.view.cursors.with_mapped_selections(selections);
             view.reveal(text, size)?;
         } else if let Some(frame) = &self.frame {
             let anchor = self.journal.document_frame_anchor(&document, frame)?;

@@ -840,6 +840,37 @@ def counted_lines_and_close(binary, directory):
     print("repeated_lines_and_close: literal digits, count cancel, held Ctrl, repeated selection, repeat-safe delete, Ctrl+x unassigned, dirty cancel/save, clean immediate close and repeat-safe Ctrl+q OK")
 
 
+def edusel_line_boundary_selection(binary, directory):
+    original = b"one\r\ntwo\r\nthree\r\nfour\r\nlast"
+    companion = directory / "boundary-companion.txt"
+    companion.write_bytes(b"untouched\n")
+    for name, sequence, expected in [
+        ("xge", b"2ggxged", b"one\r\n"),
+        ("xgg", b"3ggxggd", b"four\r\nlast"),
+        ("2Xgg", b"3gg2Xggd", b"four\r\nlast"),
+        ("counted-xge", b"2gg2xged", b"one\r\n"),
+    ]:
+        path = directory / f"boundary-{name}.txt"
+        path.write_bytes(original)
+        terminal = Terminal(binary, [path, companion], (28, 100))
+        try:
+            terminal.expect((b"Classic", b"Ln 1"))
+            terminal.action(b"\x1bOS", b"EduSel    NORMAL")
+            terminal.action(sequence, (b"1 " + expected.splitlines()[0], b"/2"))
+            terminal.action(b":w\r", b"Saved")
+            assert path.read_bytes() == expected, name
+            terminal.action(b"u", b"1 one")
+            terminal.action(b":w\r", b"Saved")
+            assert path.read_bytes() == original, name
+            terminal.fresh()
+            terminal.send(b":qa\r")
+            terminal.close()
+        except BaseException:
+            terminal.dispose()
+            raise
+    print("edusel_line_boundary_selection: x/X, counts, gg/ge, exact saved bytes and undo OK")
+
+
 def edusel_word_regressions(binary, directory):
     companion = directory / "edusel-companion.txt"
     companion.write_text("other\n")
@@ -1889,6 +1920,7 @@ def main():
         buffer_commands_and_numpad(binary, directory)
         dirty_buffers(binary, directory)
         counted_lines_and_close(binary, directory)
+        edusel_line_boundary_selection(binary, directory)
         edusel_word_regressions(binary, directory)
         edusel_search_selection_contrast(binary, directory)
         navigation_regressions(binary, directory)

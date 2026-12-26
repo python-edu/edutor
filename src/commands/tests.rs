@@ -344,6 +344,40 @@ fn whole_line_repeat_count_direction_empty_line_and_eof() {
 }
 
 #[test]
+fn edusel_whole_lines_extend_to_document_boundaries() {
+    let source = "one\r\ntwo\r\nthree\r\nfour\r\nlast";
+    let jump = |motion| movement(motion, SelectionBehavior::MoveFromActive, 1);
+    let (mut doc, mut cursors) = setup(source, vec![caret(5)], 0);
+    run(&mut doc, &mut cursors, select_lines(Direction::Forward, 1));
+    run(&mut doc, &mut cursors, jump(Motion::DocumentEnd));
+    assert_eq!(selected(&doc, &cursors), "two\r\nthree\r\nfour\r\nlast");
+    assert!(!cursors.selections().primary().is_backward());
+    run(&mut doc, &mut cursors, delete(Direction::Forward, 1));
+    assert_eq!(contents(&doc), "one\r\n");
+
+    let (mut doc, mut cursors) = setup(source, vec![caret(10)], 0);
+    run(&mut doc, &mut cursors, select_lines(Direction::Backward, 2));
+    run(&mut doc, &mut cursors, jump(Motion::DocumentStart));
+    assert_eq!(selected(&doc, &cursors), "one\r\ntwo\r\nthree\r\n");
+    assert!(cursors.selections().primary().is_backward());
+    run(&mut doc, &mut cursors, jump(Motion::DocumentEnd));
+    assert_eq!(selected(&doc, &cursors), source);
+    run(&mut doc, &mut cursors, Command::CancelSelection);
+    run(&mut doc, &mut cursors, jump(Motion::DocumentStart));
+    assert_eq!(cursors.selections().primary(), caret(0));
+
+    // An ordinary character range does not turn a document jump into a selection.
+    cursors.set_selections(SelectionSet::single(doc.text(), sel(5, 6)).unwrap());
+    run(&mut doc, &mut cursors, jump(Motion::DocumentEnd));
+    assert_eq!(cursors.selections().primary(), caret(source.len() as u64));
+
+    // Counted gg remains an absolute line jump, even after x/X.
+    run(&mut doc, &mut cursors, select_lines(Direction::Backward, 1));
+    run(&mut doc, &mut cursors, jump(Motion::GoToLine(1)));
+    assert_eq!(cursors.selections().primary(), caret(5));
+}
+
+#[test]
 fn find_through_until_count_direction_and_no_cross_line() {
     let (mut doc, mut cursors) = setup("ax🙂x!\nx", vec![caret(0)], 0);
     let find = |target, direction, through, count| {

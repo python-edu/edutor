@@ -2,6 +2,9 @@
 
 ## 0.0.22 (development checkpoint)
 
+- Extend EduSel whole-line selections to document boundaries with gg/ge.
+  Ordinary jumps and counted gg retain their existing behavior.
+
 - Keep explicit save-failure feedback visible before the persistent file warning.
 - User-local Linux and Windows installation, GUI application-menu entry,
   terminal command, and repeatable native updates with Just.

@@ -35,7 +35,8 @@ pub enum SelectionBehavior {
     FromHead,
     /// Selection from the active displayed grapheme, with half-open storage.
     FromActive,
-    /// Move from the active displayed grapheme without selecting.
+    /// Move from the active displayed grapheme; document boundary motions
+    /// also extend an existing whole-line selection.
     MoveFromActive,
     /// Retain the old anchor and move the active endpoint.
     Extend,
@@ -288,6 +289,7 @@ pub struct CursorState {
     preferred: Vec<Option<u64>>,
     last_till: Option<Motion>,
     inclusive_selection: bool,
+    linewise_selection: bool,
 }
 
 impl CursorState {
@@ -298,6 +300,7 @@ impl CursorState {
             preferred,
             last_till: None,
             inclusive_selection: false,
+            linewise_selection: false,
         }
     }
     pub fn selections(&self) -> &SelectionSet {
@@ -321,6 +324,21 @@ impl CursorState {
     }
     pub fn set_selections(&mut self, selections: SelectionSet) {
         *self = Self::new(selections);
+    }
+    /// A document jump from a whole-line selection needs stable full-document
+    /// coordinates, not only the currently loaded page.
+    pub fn extends_lines_to_boundary(&self, motion: Motion, behavior: SelectionBehavior) -> bool {
+        self.linewise_selection
+            && behavior == SelectionBehavior::MoveFromActive
+            && matches!(motion, Motion::DocumentStart | Motion::DocumentEnd)
+    }
+
+    /// Transfer selections to the same document after progressive loading.
+    pub fn with_mapped_selections(&self, selections: SelectionSet) -> Self {
+        let mut mapped = Self::new(selections);
+        mapped.inclusive_selection = self.inclusive_selection;
+        mapped.linewise_selection = self.linewise_selection;
+        mapped
     }
 }
 
@@ -485,6 +503,26 @@ pub fn execute(
             behavior,
             count,
         } => {
+            if cursors.extends_lines_to_boundary(motion, behavior) {
+                let selections = cursors.selections.as_slice().iter().map(|selection| {
+                    let range = selection.range();
+                    match motion {
+                        Motion::DocumentStart => Selection::new(range.end(), ByteOffset::new(0)),
+                        Motion::DocumentEnd => Selection::new(
+                            range.start(), ByteOffset::new(doc.text().byte_len()),
+                        ),
+                        _ => unreachable!(),
+                    }
+                }).collect();
+                let normalized = SelectionSet::new(
+                    doc.text(), selections, cursors.selections.primary_index(),
+                )?;
+                cursors.set_selections(normalized);
+                cursors.inclusive_selection = true;
+                cursors.linewise_selection = true;
+                doc.break_group();
+                return Ok(CommandOutcome::default());
+            }
             let mut g = Graphemes::new(doc.text())?;
             let mut selections = Vec::new();
             let mut columns = BTreeMap::new();
@@ -632,6 +670,7 @@ pub fn execute(
                     None
                 },
                 inclusive_selection: behavior == SelectionBehavior::FromActive,
+                linewise_selection: false,
             };
             doc.break_group();
             return Ok(CommandOutcome {
@@ -681,6 +720,7 @@ pub fn execute(
             // Whole-line selection has the same active grapheme and Escape
             // semantics in Classic as in the selection-first profile.
             cursors.inclusive_selection = matches!(command, Command::SelectLines { .. });
+            cursors.linewise_selection = cursors.inclusive_selection;
             doc.break_group();
             None
         }
