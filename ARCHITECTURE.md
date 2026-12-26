@@ -2030,3 +2030,30 @@ Real selection and search can overlap: matching selected glyphs retain
 the document match foreground and blend the selection background equally
 with the underlying normal/current/ruler background. Other selected
 glyphs are unchanged. No frontend owns a separate search or replacement path.
+
+### Zero-document start screen and tutorial
+
+The Editor owns home focus only when no document exists. Its frame carries
+a Home model distinct from document rows and overlays. Common cell-grid
+geometry handles focus visibility, clipping and mouse hit testing; the
+shared painter renders the same actions in GUI and TUI. A theme panel
+offset from center (20% of its width left, 25% of its height up, 15% wider
+than the first design) separates action labels from right-aligned effective
+shortcuts;
+one full-row focus band, generous spacing and a compact small-window
+fallback share the same click geometry. Decorative rows are not actions.
+Standard global key dispatch and palette handling remain active. The five home actions
+invoke existing document creation, path argument picker, F1 Help, profile
+cycling or the new tutorial command.
+
+The tutorial template lives at runtime/tutorial/tutorial.txt and is embedded
+at compile time. Each template row contains a shortcut column and an
+instruction/practice column separated by a pipe. Optional profile selectors
+choose only the steps appropriate to the active editor behavior. The app
+expands operation-ID placeholders using effective keymap bindings and
+palette invocations, aligns both columns with display-cell padding, then
+opens a fresh ordinary editable scratch document using the regular
+document/undo/view path and no filesystem source path. It does not
+write or read a separate runtime copy, simulate edits, or silently regenerate
+existing exercises when settings change. Exercise metadata and extended
+lessons are future stages.

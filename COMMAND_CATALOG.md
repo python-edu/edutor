@@ -8,7 +8,7 @@ Both routes invoke the same Save operation.
 
 EduSel is the reference profile for this review. All three profiles
 initially share the reduced palette defined in src/interaction/palette.rs
-(14 names, 15 usage rows, counting the two forms of w). Later, adapt Classic
+(15 names, 16 usage rows, counting the two forms of w). Later, adapt Classic
 and Vim with the same operation IDs, and review profile-specific command
 availability only where necessary. Do not retain ordinary editing names
 merely because a direct binding is still missing.
@@ -27,6 +27,7 @@ without creating duplicate rows.
 | Quit | `qa`, `qa!` | editor, discard, changes |
 | Clipboard | `history` | history, clipboard |
 | Inspect | `keys` | terminal, key, events |
+| Practice | `tutorial` | tutorial, editing |
 | Set | `set` | configuration, hints, numbers, profile, wrap, wrap-width, ruler |
 | Switch | `bn`, `bp` | buffer, next, previous |
 
@@ -76,7 +77,7 @@ Clipboard history is retained as a picker, not an ordinary editing command.
 
 ## Search and interaction checks
 
-- Empty input: all 15 rows; search always retains the full command list.
+- Empty input: all 16 rows; search always retains the full command list.
 - w or save: four Save rows first. close: q, q!, wq, wqa first.
 - file: eight strong file results, then the incidental substring in profile
   in the set description. open: open file/new file.
@@ -111,3 +112,17 @@ Clipboard history is retained as a picker, not an ordinary editing command.
 
 Search input: Enter accepts, Esc cancels, arrows edit/browse history.
 The palette remains separate; F1 lists the actual registered shortcuts.
+
+### Start screen and tutorial
+
+The zero-document window offers Open file, New file, Tutorial, Help and
+Change profile. It shows the effective bindings, including the configured
+palette shortcut (Classic defaults to Ctrl+:; EduSel and Vim default to :).
+Tab/Shift+Tab and Up/Down move focus; Enter or a mouse click runs the action.
+Open file reuses the ordinary path picker; F1 remains read-only. The tutorial
+command creates a new editable, initially clean buffer with no backing path.
+It can also be opened from an ordinary editing session. Save As is available;
+the included template is never a save target. A fresh copy uses the current
+profile/map; existing copies are not silently rewritten. The tutorial pairs
+effective shortcuts in a fixed left text column with instructions and practice
+text in the right column, and includes only applicable profile-specific steps.

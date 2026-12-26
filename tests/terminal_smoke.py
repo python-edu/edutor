@@ -206,6 +206,28 @@ def normal_edit(binary, directory):
     print("normal_edit: keyboard, selection, Undo/Redo, mouse, CRLF, F1, resize, overlay/filter, Save As, ordinary save, quit, TTY restore OK")
 
 
+def start_screen_tutorial(binary, directory):
+    for profile, switch, shortcut in [
+        (b"Classic", b"", b"Ctrl+: tutorial Enter"),
+        (b"EduSel", b"\x1bOS", b":tutorial Enter"),
+        (b"Vim", b"\x1bOS\x1bOS", b":tutorial Enter"),
+    ]:
+        terminal = Terminal(binary, [], (28, 100), cwd=directory)
+        try:
+            terminal.expect((b"Open file", b"New file", b"Tutorial", b"Change profile"))
+            if switch:
+                terminal.action(switch, (profile + b"    NORMAL", shortcut))
+            else:
+                terminal.expect(shortcut)
+            terminal.action(b"\t\t\r", (b"[Tutorial]", b"EDUTOR TUTORIAL", b"Profile: " + profile))
+            terminal.send(QUIT_ALL if not switch else b":qa\r")
+            terminal.close()
+        except BaseException:
+            terminal.dispose()
+            raise
+    print("start_screen_tutorial: all profiles, effective shortcuts, keyboard focus, clean editable tutorial OK")
+
+
 def empty_window(binary, directory):
     path = directory / "empty-start-open.txt"
     path.write_text("existing document\n")
@@ -1935,6 +1957,7 @@ def main():
         key_diagnostic(binary, directory)
         keymap_startup(binary, directory)
         custom_keymaps(binary, directory)
+        start_screen_tutorial(binary, directory)
         empty_window(binary, directory)
         new_file(binary, directory)
         external_changes(binary, directory)

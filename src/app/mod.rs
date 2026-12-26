@@ -17,6 +17,7 @@ mod preview;
 mod status;
 mod search_list;
 mod text_search;
+mod tutorial;
 
 use crate::interaction::events::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -111,6 +112,7 @@ struct Buffer {
     state: Option<State>,
     timing: Option<Timing>,
     path: Option<PathBuf>,
+    tutorial: bool,
     size: Size,
     numbers: Numbers,
     wrap: WrapPolicy,
@@ -148,6 +150,7 @@ impl Buffer {
             state: Some(state),
             timing,
             path,
+            tutorial: false,
             size,
             numbers: Numbers::default(),
             wrap: WrapPolicy::default(),
@@ -172,6 +175,18 @@ impl Buffer {
         })
     }
 
+    fn set_tutorial(&mut self, text: &str) {
+        let Some(State::Ready(ready)) = &mut self.state else {
+            unreachable!("new scratch document is ready");
+        };
+        ready.document = crate::document::Document::new(
+            ready.document.version().document,
+            TextBuffer::from(text),
+            crate::document::HistoryLimits::default(),
+        );
+        self.tutorial = true;
+    }
+
     fn state(&self) -> &State {
         self.state.as_ref().expect("active app state")
     }
@@ -190,7 +205,7 @@ impl Buffer {
 
     fn name(&self) -> String {
         self.path.as_ref().map_or_else(
-            || "[New file]".into(),
+            || if self.tutorial { "[Tutorial]".into() } else { "[New file]".into() },
             |path| {
                 path.file_name()
                     .unwrap_or(path.as_os_str())

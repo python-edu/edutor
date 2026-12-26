@@ -2,6 +2,17 @@
 
 ## 0.0.22 (development checkpoint)
 
+- Add a keyboard-first zero-document start screen with effective shortcuts
+  across the three profiles; reuse the ordinary Help, file picker and palette.
+  Use a centered, theme-aware panel with a full-width focus band, separate
+  shortcut column and adaptive spacing. Widen it by 15% and shift it
+  left/up by fractions of its own dimensions.
+- Add an original, bundled editable tutorial template, accessible from the
+  start screen and palette. Each copy uses the current profile/keymap and
+  normal document history. Use two aligned text columns and precise
+  profile-specific exercise steps. Extended lessons and exercise gutter markers
+  remain separate checkpoints.
+
 - Extend EduSel whole-line selections to document boundaries with gg/ge.
   Ordinary jumps and counted gg retain their existing behavior.
 

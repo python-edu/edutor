@@ -1,6 +1,6 @@
 //! One shared cell painter. The hosts implement only drawing primitives.
 use super::{
-    frame::{OverlayGeometry, Screen, overlay_geometry},
+    frame::{Home, OverlayGeometry, Screen, overlay_geometry},
     layout::{Size, fit, input_window},
     menu::{row_background, text_color},
     theme::Rgb,
@@ -50,6 +50,63 @@ macro_rules! paint {
             Ok(())
         })()
     }};
+}
+
+fn draw_home(canvas: &mut impl Canvas, home: &Home, size: Size, theme: &super::theme::Theme) -> io::Result<()> {
+    let g = home.geometry(size);
+    let base = if g.panel.is_some() { theme.widget } else { theme.background };
+    if let Some(panel) = g.panel {
+        let middle = " ".repeat(panel.width - 2);
+        let edge = "─".repeat(panel.width - 2);
+        paint!(canvas, Op::Position(panel.x, panel.y), background(base),
+            foreground(theme.border), text(format!("┌{edge}┐")))?;
+        for row in panel.y + 1..panel.y + panel.height - 1 {
+            paint!(canvas, Op::Position(panel.x, row), text(format!("│{middle}│")))?;
+        }
+        paint!(canvas, Op::Position(panel.x, panel.y + panel.height - 1),
+            text(format!("└{edge}┘")))?;
+    }
+
+    // Center heading and guidance independently of the action columns.
+    let centered = |value: &str| {
+        let value = fit(value, g.width);
+        (g.x + (g.width - UnicodeWidthStr::width(value.as_str())) / 2, value)
+    };
+    if let Some(row) = g.title_row {
+        let (x, title) = centered(Home::TITLE);
+        paint!(canvas, Op::Position(x, row), background(base), foreground(theme.active_filename),
+            Op::Bold(true), text(title), Op::Bold(false))?;
+    }
+
+    let padding = usize::from(g.panel.is_some());
+    let inner = g.width.saturating_sub(2 * padding);
+    for (i, item) in home.items.iter().enumerate().skip(g.first).take(g.count) {
+        let row = g.item_row(i).expect("visible home item");
+        let focused = i == home.focused;
+        let bg = if focused { theme.picker_focus } else { base };
+        let label_fg = if focused { theme.menu_selected } else { theme.text };
+        let key_fg = if focused { theme.menu_selected } else { theme.command };
+        let label = fit(&format!("{} {}", if focused { "›" } else { " " }, item.label), inner);
+        let label_width = UnicodeWidthStr::width(label.as_str());
+        let shortcut = fit(item.shortcut.as_str(), inner.saturating_sub(label_width + 2));
+        let shortcut_width = UnicodeWidthStr::width(shortcut.as_str());
+
+        // Paint the whole action row, including its padding, before the
+        // columns. Focus has the same width for every action and profile.
+        paint!(canvas, Op::Position(g.x, row), background(bg),
+            foreground(label_fg), text(" ".repeat(g.width)),
+            Op::Position(g.x + padding, row), text(label))?;
+        if !shortcut.is_empty() {
+            paint!(canvas, Op::Position(g.x + g.width - padding - shortcut_width, row),
+                foreground(key_fg), text(shortcut))?;
+        }
+    }
+    if let Some(row) = g.hint_row {
+        let (x, hint) = centered(Home::HINT);
+        paint!(canvas, Op::Position(x, row), background(base),
+            foreground(theme.widget_text), text(hint))?;
+    }
+    Ok(())
 }
 
 pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result<()> {
@@ -166,6 +223,9 @@ pub fn draw(canvas: &mut impl Canvas, screen: &Screen, size: Size) -> io::Result
                 cursor = Some((screen.gutter + x, y));
             }
         }
+    }
+    if screen.overlay.is_none() && let Some(home) = &screen.home {
+        draw_home(canvas, home, size, theme)?;
     }
     let mut input_cursor = None;
     if let (Some(lines), Some(geometry)) = (&screen.overlay, overlay_geometry(screen, size)) {
@@ -439,6 +499,38 @@ mod tests {
                 _ => {}
             }
             Ok(())
+        }
+    }
+
+    #[test]
+    fn home_uses_theme_colors_and_a_full_width_focus_band() {
+        use crate::presentation::frame::HomeItem;
+        for name in ThemeName::NAMES {
+            let theme = ThemeName::parse(name).unwrap().palette();
+            let home = Home {
+                items: [
+                    HomeItem::new("Open file", ":o Tab"),
+                    HomeItem::new("New file", ":new Enter"),
+                    HomeItem::new("Tutorial", ":tutorial Enter"),
+                    HomeItem::new("Help", "F1"),
+                    HomeItem::new("Change profile", "F4"),
+                ],
+                focused: 2,
+            };
+            let size = Size { width: 80, height: 24 };
+            let width = home.geometry(size).width;
+            let screen = Screen { home: Some(home), theme, suppress_cursor: true, ..Screen::default() };
+            let mut canvas = Recording::default();
+            draw(&mut canvas, &screen, size).unwrap();
+            let band = " ".repeat(width);
+            assert_eq!(canvas.runs.iter().filter(|(t, _, bg)| t == &band && *bg == theme.picker_focus).count(), 1);
+            assert!(canvas.runs.iter().any(|(t, fg, bg)| t == Home::TITLE
+                && *fg == theme.active_filename && *bg == theme.widget));
+            assert!(canvas.runs.iter().any(|(t, fg, bg)| t == ":o Tab"
+                && *fg == theme.command && *bg == theme.widget));
+            assert!(canvas.runs.iter().any(|(t, fg, bg)| t == ":tutorial Enter"
+                && *fg == theme.menu_selected && *bg == theme.picker_focus));
+            assert!(!canvas.shown);
         }
     }
 

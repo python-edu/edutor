@@ -1,0 +1,227 @@
+|EDUTOR TUTORIAL
+|Profile: {{profile}}
+|
+KEYS|STEP-BY-STEP PRACTICE
+|Use the shortcut in the left column to perform
+|the action described in the right column.
+|Move the cursor to each indicated practice line.
+|Only edit the text in the practice areas.
+|
+F1|Read the Help if you need more commands.
+F4|Change the active profile.
+{{tutorial}}|Open a fresh tutorial for the current profile.
+|This copy keeps the keymap used when opened.
+|It is editable and has no path to the original.
+|
+|=== 01. MOVE THE CURSOR ========================
+|
+|Practice:
+|mountain  river  forest
+|1234567890
+|Zażółć gęślą jaźń — café — 日本語
+|
+@modal {{navigate.selection.cancel}}|Return to Normal mode.
+|Place the cursor on the "r" in river.
+{{navigate.character.left}}|Move one character to the left.
+{{navigate.character.right}}|Move back to the "r".
+{{navigate.line.down}}|Move down one line.
+{{navigate.line.up}}|Move back to the first practice line.
+@modal 5 {{navigate.character.right}}|Move five characters to the right.
+{{navigate.page.down}}|Move down one screen.
+{{navigate.page.up}}|Move back up one screen.
+|
+|Try moving through the Unicode practice text.
+|Do not change any text in this lesson.
+|
+|=== 02. INSERT AND DELETE ======================
+|
+|Practice:
+|I readd every day.
+|
+|Place the cursor on the second "d" in readd.
+@modal {{navigate.selection.cancel}}|Make sure you are in Normal mode.
+{{edit.text.delete_forward}}|Delete that extra character.
+|Move to the space before "every".
+@modal {{mode.insert.before}}|Enter Insert mode before the space.
+|Type " slowly", including the leading space.
+@modal {{navigate.selection.cancel}}|Return to Normal mode.
+|
+|Expected:
+|I read slowly every day.
+|
+{{edit.history.undo}}|Undo the last edit.
+{{edit.history.redo}}|Redo the last edit.
+|
+|=== 03. WORDS AND SELECTIONS ===================
+|
+|Practice:
+|A small garden grows beside the house.
+|
+@modal {{navigate.selection.cancel}}|Return to Normal mode.
+|Place the cursor on the "s" in small.
+@classic {{navigate.word.next}}|Select small and the following space.
+@edusel {{navigate.word.next}}|Select small and the following space.
+@vim {{mode.visual}}|Enter characterwise Visual mode.
+@vim 5 {{navigate.character.right}}|Extend the selection through the next space.
+@vim {{delete_visual}}|Delete the selected text.
+@nonvim {{edit.text.delete_forward}}|Delete the selected text.
+|
+|Expected:
+|A garden grows beside the house.
+|
+{{edit.history.undo}}|Undo the deletion.
+{{navigate.selection.cancel}}|Cancel the restored selection.
+|Place the cursor on the "s" again.
+@edusel {{navigate.word.end}}|Select just small, without the next space.
+@classic Shift+Right ×5|Select the five letters of small.
+@vim {{mode.visual}}|Enter Visual mode.
+@vim 4 {{navigate.character.right}}|Select just the five letters of small.
+{{navigate.selection.cancel}}|Cancel selection without deleting anything.
+|
+|=== 04. LINES AND COUNTS =======================
+|
+|Practice:
+|north
+|east
+|west
+|south
+|
+@modal {{navigate.selection.cancel}}|Return to Normal mode.
+|Place the cursor anywhere on the east line.
+@classic {{input.count}} 2 {{navigate.line.down}}|Select two whole lines.
+@classic {{edit.text.delete_forward}}|Delete the selected lines.
+@edusel 2 {{navigate.selection.line_forward}}|Select east and west, including line endings.
+@edusel {{edit.text.delete_forward}}|Delete both selected lines.
+@vim 2 {{edit.lines.delete}}|Delete two physical lines: east and west.
+|
+|Expected:
+|north
+|south
+|
+{{edit.history.undo}}|Undo the deletion.
+{{navigate.selection.cancel}}|Cancel the selection if one remains.
+@edusel |Place the cursor on west.
+@edusel 2 {{navigate.selection.line_backward}}|Select two whole lines upward.
+@edusel {{navigate.selection.cancel}}|Cancel the selection.
+@edusel |Place the cursor on east.
+@edusel {{navigate.selection.line_forward}}|Select east.
+@edusel {{navigate.document.end}}|Extend to the end of the document.
+@edusel {{navigate.selection.cancel}}|Cancel selection; do not delete the tutorial.
+@edusel |Return to the east line.
+@edusel {{navigate.selection.line_forward}}|Select east.
+@edusel {{navigate.document.start}}|Extend to the start of the document.
+@edusel {{navigate.selection.cancel}}|Cancel selection without changing text.
+|
+|=== 05. CLIPBOARD ==============================
+|
+|Practice:
+|green blue red
+|Colors:
+|
+|Place the cursor on the "b" in blue.
+@modal {{navigate.selection.cancel}}|Return to Normal mode.
+@classic Shift+Right ×4|Select the four characters of blue.
+@edusel {{navigate.word.end}}|Select blue without spaces.
+@vim {{mode.visual}}|Enter Visual mode.
+@vim 3 {{navigate.character.right}}|Select all four letters.
+{{edit.clipboard.copy}}|Copy the selection.
+{{navigate.selection.cancel}}|Cancel selection or return to Normal.
+@classic |Place the caret immediately after the colon.
+@modal |Place the cursor on the colon.
+@classic {{edit.clipboard.system_replace}}|Paste using the system clipboard.
+@modal {{edit.clipboard.internal_after}}|Paste using the internal clipboard.
+|
+|Expected:
+|Colors:blue
+|
+{{edit.history.undo}}|Undo the paste.
+{{history}}|Inspect the clipboard history.
+Esc|Close the picker.
+|
+|=== 06. FIND AND REPLACE =======================
+|
+|Practice:
+|pear apple pear
+|banana apple
+|pear orange
+|
+@edusel {{navigate.selection.cancel}}|Return to Normal mode.
+@edusel |Place the cursor on the first pear line.
+@edusel 3 {{navigate.selection.line_forward}}|Select the three practice lines only.
+@edusel {{search.open}}|Open the search field.
+@edusel |Type pear.
+@edusel Enter|Accept the search query.
+@edusel {{search.next}}|Select the next match.
+@edusel {{search.previous}}|Select the previous match.
+@edusel {{search.all}}|Select all matches in the original range.
+@edusel {{edit.text.change}}|Change all selected matches.
+@edusel |Type plum in Insert mode.
+@edusel {{navigate.selection.cancel}}|Return to Normal mode.
+@edusel |
+@edusel |Expected:
+@edusel |plum apple plum
+@edusel |banana apple
+@edusel |plum orange
+@nonedusel |Practice manual replacement in this profile.
+@nonedusel |Place the cursor on the first "p" in pear.
+@classic Shift+Right ×4|Select the word pear.
+@classic |Type plum to replace the selection.
+@vim {{mode.visual}}|Enter Visual mode.
+@vim 3 {{navigate.character.right}}|Select the four letters of pear.
+@vim {{edit.text.change}}|Change the selected word.
+@vim |Type plum in Insert mode.
+@vim {{navigate.selection.cancel}}|Return to Normal mode.
+@nonedusel |
+@nonedusel |Expected:
+@nonedusel |plum apple pear
+@nonedusel |banana apple
+@nonedusel |pear orange
+|
+{{edit.history.undo}}|Undo the replacement.
+|
+|=== 07. FILES AND BUFFERS ======================
+|
+{{new}}|Create a new document.
+@modal {{mode.insert.before}}|Enter Insert mode.
+|Type a short note.
+@modal {{navigate.selection.cancel}}|Return to Normal mode.
+{{save}}|Open the Save As prompt for the new document.
+|Type a new filename in a folder you choose.
+Enter|Confirm the filename.
+{{previous}}|Return to this tutorial.
+{{next}}|Switch to the second document again.
+{{open}}|Open the file picker when you need another file.
+Esc|Cancel the picker.
+{{previous}}|Return to the tutorial.
+|
+|=== 08. PRACTICAL TEXT AND CODE =================
+|
+|Practice: correct punctuation and whitespace
+|using the editing operations learned above.
+|
+|The  quick brown fox jumps, over the fence .
+|It  rests in the shade.
+|
+|fn sum(a: i32, b: i32) -> i32 {
+|    a  +  b
+|}
+|
+|Practice: align the values manually with spaces.
+|
+|name,quantity,price
+|tea,2,4.50
+|coffee,12,8.00
+|water,3,1.20
+|
+|=== 09. FURTHER PRACTICE — RESERVED =============
+|
+|Planned extensions (not all implemented yet):
+|  Text objects, brackets, multiple selections
+|  Search options and search across files
+|  Indent, duplicate/move lines, comments, case
+|  Splits, views, sessions, workspace operations
+|  Syntax highlighting, completion and snippets
+|  CSV columns, Markdown tables and alignment
+|  Spelling, diagnostics and optional LSP
+|
+{{tutorial}}|Restart with a fresh practice copy.

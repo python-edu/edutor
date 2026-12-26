@@ -337,6 +337,28 @@ mod tests {
     }
 
     #[test]
+    fn home_labels_and_shortcuts_have_contrast_in_all_themes() {
+        for name in ThemeName::NAMES {
+            let theme = ThemeName::parse(name).unwrap().palette();
+            for (fg, bg) in [
+                (theme.text, theme.widget),
+                (theme.command, theme.widget),
+                (theme.active_filename, theme.widget),
+                (theme.widget_text, theme.widget),
+                (theme.menu_selected, theme.picker_focus),
+                (theme.text, theme.background),
+                (theme.command, theme.background),
+                (theme.active_filename, theme.background),
+                (theme.widget_text, theme.background),
+            ] {
+                let (a, b) = (luminance(fg), luminance(bg));
+                assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+                    "{name}: {fg:?} / {bg:?}");
+            }
+        }
+    }
+
+    #[test]
     fn document_matches_have_contrast_in_all_themes() {
         for name in ThemeName::NAMES {
             let theme = ThemeName::parse(name).unwrap().palette();

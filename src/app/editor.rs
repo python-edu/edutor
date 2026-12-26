@@ -4,7 +4,7 @@ use super::{
     Buffer, Prompt,
     clipboard::Clipboard,
     config_file::ConfigFile,
-    frame::{Screen, Tab, overlay_capacity, overlay_geometry},
+    frame::{Home, HomeItem, Screen, Tab, overlay_capacity, overlay_geometry},
     help, history, preview, text_search, State,
     input::{Action, Input, Mode, Profile},
     layout::{self, Size},
@@ -51,6 +51,7 @@ pub struct Editor {
     palette: Option<Palette>,
     help: Option<help::Help>,
     empty_message: String,
+    home_focus: usize,
     key_events: Option<VecDeque<String>>,
     pending_exit: Option<PendingExit>,
     cleanup: Vec<thread::JoinHandle<()>>,
@@ -120,6 +121,7 @@ impl Editor {
             palette: None,
             help: None,
             empty_message: String::new(),
+            home_focus: 0,
             key_events: None,
             pending_exit: None,
             cleanup: Vec::new(),
@@ -175,6 +177,54 @@ impl Editor {
         self.switch(self.buffers.len() - 1);
         Ok(())
     }
+    fn open_tutorial(&mut self) -> layout::Result<()> {
+        let text = super::tutorial::render(self.input.profile, &self.input.keymap);
+        self.open(None)?;
+        self.buffer_mut().set_tutorial(&text);
+        Ok(())
+    }
+
+    fn home(&self) -> Home {
+        let profile = self.input.profile;
+        let keymap = &self.input.keymap;
+        let invoke = |id, arg| super::tutorial::invocation(profile, keymap, id, arg);
+        let new = super::tutorial::file_action(profile, keymap, Id::New, false);
+        Home {
+            items: [
+                HomeItem::new("Open file", invoke(Id::Open, true)),
+                HomeItem::new("New file", new),
+                HomeItem::new("Tutorial", invoke(Id::Tutorial, false)),
+                HomeItem::new("Help", "F1"),
+                HomeItem::new("Change profile", "F4"),
+            ],
+            focused: self.home_focus,
+        }
+    }
+
+    fn cycle_profile(&mut self) {
+        self.clipboard.break_delete_run();
+        self.input.cycle();
+        self.change_group = None;
+        self.adjacent_change = None;
+        self.prefix.clear();
+        self.hint_visible = false;
+    }
+
+    fn activate_home(&mut self) -> layout::Result<()> {
+        self.input.reset_sequence();
+        self.prefix.clear();
+        self.hint_visible = false;
+        match self.home_focus {
+            0 => self.palette = Some(Palette::arguments(Id::Open)),
+            1 => self.dispatch(Action::New)?,
+            2 => self.open_tutorial()?,
+            3 => self.dispatch(Action::Help)?,
+            4 => self.cycle_profile(),
+            _ => unreachable!("home item"),
+        }
+        Ok(())
+    }
+
     fn buffer(&self) -> &Buffer {
         &self.buffers[self.active]
     }
@@ -436,7 +486,8 @@ impl Editor {
                 || self.help.is_some()
                 || self.search.editing()
                 || matches!(self.prompt(), Some(Prompt::SaveAs(_) | Prompt::Recovery(_)))
-                || (self.help.is_none()
+                || (!self.buffers.is_empty()
+                    && self.help.is_none()
                     && self.prompt().is_none()
                     && (self.input.profile == Profile::Classic || self.input.mode == Mode::Insert)))
     }
@@ -589,7 +640,9 @@ impl Editor {
             screen.clock_span = status.clock_span;
             screen.help_start = status.help_start;
             screen.suppress_cursor = true;
+            screen.home = Some(self.home());
         } else {
+            screen.home = None;
             let errors = [&self.keymap_error, &self.config_error].into_iter()
                 .filter(|s| !s.is_empty()).map(String::as_str).collect::<Vec<_>>().join("    ");
             self.buffers[self.active].screen(
@@ -920,6 +973,7 @@ impl Editor {
             (Id::Close, _) => self.dispatch(Action::Close)?,
             (Id::Quit, _) => self.dispatch(Action::Quit)?,
             (Id::New, _) => self.dispatch(Action::New)?,
+            (Id::Tutorial, Value::None) => self.open_tutorial()?,
             (Id::Open, Value::Path(path)) => self.open(Some(path))?,
             (Id::Open, Value::Paths(paths)) => {
                 for path in paths {
@@ -1146,10 +1200,7 @@ impl Editor {
             && self.prompt().is_none()
             && self.pending_exit.is_none()
         {
-            self.clipboard.break_delete_run();
-            self.input.cycle();
-            self.change_group = None;
-            self.adjacent_change = None;
+            self.cycle_profile();
             return Ok(());
         }
         if self.prompt().is_some() {
@@ -1160,6 +1211,43 @@ impl Editor {
         }
         if self.pending_exit.is_some() {
             return Ok(());
+        }
+        if self.buffers.is_empty() {
+            if let Some(key) = logical_key
+                && key.kind != KeyEventKind::Release
+            {
+                let backwards = match (key.code, key.modifiers) {
+                    (KeyCode::Up, KeyModifiers::NONE)
+                    | (KeyCode::BackTab, KeyModifiers::NONE | KeyModifiers::SHIFT)
+                    | (KeyCode::Tab, KeyModifiers::SHIFT) => Some(true),
+                    (KeyCode::Down | KeyCode::Tab, KeyModifiers::NONE) => Some(false),
+                    _ => None,
+                };
+                if let Some(backwards) = backwards {
+                    self.input.reset_sequence();
+                    self.prefix.clear();
+                    self.hint_visible = false;
+                    self.home_focus = crate::interaction::selection::cycle_index(
+                        Some(self.home_focus), 5, backwards,
+                    ).unwrap();
+                    return Ok(());
+                }
+                if key.code == KeyCode::Enter && key.modifiers == KeyModifiers::NONE {
+                    if key.kind == KeyEventKind::Press {
+                        self.activate_home()?;
+                    }
+                    return Ok(());
+                }
+            }
+            if let Event::Mouse(mouse) = &event
+                && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                && let Some(index) = screen.home.as_ref().and_then(|home|
+                    home.hit(self.size, mouse.column, mouse.row))
+            {
+                self.home_focus = index;
+                self.activate_home()?;
+                return Ok(());
+            }
         }
         if let Event::Mouse(mouse) = event
             && mouse.row == 0
@@ -1285,6 +1373,142 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         editor.screen(screen).unwrap();
+    }
+
+    #[test]
+    fn start_screen_is_keyboard_first_and_tutorial_is_a_clean_scratch_copy() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            let mut screen = Screen::default();
+            editor.screen(&mut screen).unwrap();
+            assert!(screen.rows.is_empty() && screen.tabs.is_empty());
+            assert!(screen.suppress_cursor);
+            let home = screen.home.as_ref().unwrap();
+            let palette = if profile == Profile::Classic { "Ctrl+: " } else { ":" };
+            assert!(home.items[0].shortcut.contains(&format!("{palette}o Tab")));
+            assert!(home.items[2].shortcut.contains(&format!("{palette}tutorial Enter")));
+            assert_eq!(home.focused, 0);
+
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert!(editor.palette.is_some());
+            assert!(editor.buffers.is_empty());
+            key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            assert!(editor.palette.is_none());
+
+            key(&mut editor, &mut screen, KeyCode::Tab, KeyModifiers::NONE);
+            assert_eq!(screen.home.as_ref().unwrap().focused, 1);
+            key(&mut editor, &mut screen, KeyCode::BackTab, KeyModifiers::SHIFT);
+            assert_eq!(screen.home.as_ref().unwrap().focused, 0);
+            key(&mut editor, &mut screen, KeyCode::Down, KeyModifiers::NONE);
+            key(&mut editor, &mut screen, KeyCode::Down, KeyModifiers::NONE);
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert!(screen.home.is_none());
+            assert_eq!(editor.buffer().name(), "[Tutorial]");
+            assert!(editor.buffer().path.is_none());
+            assert!(!editor.buffer().dirty());
+            let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+            let text = ready.document.text();
+            let original = text.read(crate::text::ByteRange::from_bytes(0, text.byte_len()).unwrap()).unwrap();
+            assert!(original.contains(&format!("Profile: {}", profile.name())));
+
+            if profile != Profile::Classic {
+                key(&mut editor, &mut screen, KeyCode::Char('i'), KeyModifiers::NONE);
+            }
+            send(&mut editor, &mut screen, Event::Paste("EDITED ".into()));
+            assert!(editor.buffer().dirty());
+            key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            let modifiers = if profile == Profile::Classic { KeyModifiers::CONTROL } else { KeyModifiers::NONE };
+            key(&mut editor, &mut screen, KeyCode::Char(':'), modifiers);
+            for ch in "tutorial".chars() {
+                key(&mut editor, &mut screen, KeyCode::Char(ch), KeyModifiers::NONE);
+            }
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            assert_eq!(editor.buffers.len(), 2);
+            assert!(!editor.buffer().dirty());
+            assert!(editor.buffers[0].dirty());
+            let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+            let text = ready.document.text();
+            assert_eq!(text.read(crate::text::ByteRange::from_bytes(0, text.byte_len()).unwrap()).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn tutorial_word_exercise_uses_real_editor_commands_in_all_profiles() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            editor.open_tutorial().unwrap();
+            let contents = |editor: &Editor| {
+                let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+                let text = ready.document.text();
+                text.read(crate::text::ByteRange::from_bytes(0, text.byte_len()).unwrap()).unwrap()
+            };
+            let original = contents(&editor);
+            let offset = original.find("A small garden grows beside the house.").unwrap() as u64 + 2;
+            let Some(State::Ready(ready)) = &mut editor.buffer_mut().state else { panic!("ready tutorial"); };
+            ready.view.set_caret(ready.document.text(), offset, false).unwrap();
+            let mut screen = Screen::default();
+            editor.screen(&mut screen).unwrap();
+            match profile {
+                Profile::Classic => {
+                    key(&mut editor, &mut screen, KeyCode::Right, KeyModifiers::CONTROL);
+                    key(&mut editor, &mut screen, KeyCode::Delete, KeyModifiers::NONE);
+                }
+                Profile::EduSel => {
+                    key(&mut editor, &mut screen, KeyCode::Char('w'), KeyModifiers::NONE);
+                    key(&mut editor, &mut screen, KeyCode::Char('d'), KeyModifiers::NONE);
+                }
+                Profile::Vim => {
+                    for ch in ['v', '5', 'l', 'd'] {
+                        key(&mut editor, &mut screen, KeyCode::Char(ch), KeyModifiers::NONE);
+                    }
+                }
+            }
+            assert_eq!(contents(&editor), original.replacen("A small garden", "A garden", 1));
+            if profile == Profile::Classic {
+                key(&mut editor, &mut screen, KeyCode::Char('z'), KeyModifiers::CONTROL);
+            } else {
+                key(&mut editor, &mut screen, KeyCode::Char('u'), KeyModifiers::NONE);
+            }
+            assert_eq!(contents(&editor), original);
+        }
+    }
+
+    #[test]
+    fn home_updates_keys_and_supports_mouse_and_small_windows() {
+        let mut editor = empty_editor();
+        editor.input.set_profile(Profile::EduSel);
+        editor.input.keymap = crate::interaction::keymap::Keymap::parse(
+            "[edusel.normal]\n\"ui.palette\" = \";\"\n",
+        ).unwrap();
+        let mut screen = Screen::default();
+        editor.screen(&mut screen).unwrap();
+        assert!(screen.home.as_ref().unwrap().items[0].shortcut.contains("; o Tab"));
+        assert!(screen.home.as_ref().unwrap().items[2].shortcut.contains("; tutorial Enter"));
+        let size = editor.size();
+        let geometry = screen.home.as_ref().unwrap().geometry(size);
+        send(&mut editor, &mut screen, Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            row: geometry.item_row(4).unwrap(), column: geometry.x, modifiers: KeyModifiers::NONE,
+        }));
+        assert_eq!(editor.input.profile, Profile::Vim);
+        assert!(screen.home.as_ref().unwrap().items[2].shortcut.contains(":tutorial Enter"));
+        send(&mut editor, &mut screen, Event::Resize(20, 4));
+        let geometry = screen.home.as_ref().unwrap().geometry(editor.size());
+        assert_eq!(geometry.count, 2);
+        assert_eq!(geometry.first, 3);
+        key(&mut editor, &mut screen, KeyCode::Up, KeyModifiers::NONE);
+        key(&mut editor, &mut screen, KeyCode::Up, KeyModifiers::NONE);
+        key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(editor.buffer().name(), "[Tutorial]");
+        assert!(screen.home.is_none());
+
+        let mut editor = empty_editor();
+        editor.screen(&mut screen).unwrap();
+        key(&mut editor, &mut screen, KeyCode::Down, KeyModifiers::NONE);
+        key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(editor.buffer().name(), "[New file]");
     }
 
     #[test]

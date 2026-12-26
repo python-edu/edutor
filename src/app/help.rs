@@ -58,6 +58,7 @@ fn catalog(profile: Profile, keymap: &Keymap) -> Vec<Entry> {
         (Id::Next, false),
         (Id::Previous, false),
         (Id::History, false),
+        (Id::Tutorial, false),
     ];
     if profile != Profile::Classic {
         let id = if profile == Profile::EduSel {
@@ -444,11 +445,11 @@ mod tests {
             assert_eq!(labels.len(), expected.len());
             assert!(expected.iter().all(|label| labels.contains(label)));
             if profile == Profile::EduSel {
-                assert_eq!(labels, [":", ":q", ":q!", ":o", ":new", ":qa", ":qa!",
+                assert_eq!(labels, [":", ":q", ":q!", ":o", ":new", ":tutorial", ":qa", ":qa!",
                     ":w", ":w filename", ":wq", ":wqa"]);
             } else if profile == Profile::Classic {
                 assert_eq!(labels, ["Ctrl+:", "Ctrl+: history", "Ctrl+: q!", "Ctrl+: o",
-                    "Ctrl+: qa", "Ctrl+: qa!", "Ctrl+: wq", "Ctrl+: wqa"]);
+                    "Ctrl+: tutorial", "Ctrl+: qa", "Ctrl+: qa!", "Ctrl+: wq", "Ctrl+: wqa"]);
             }
             let painted = h.lines(profile, SIZE);
             for index in 1..=labels.len() {

@@ -861,8 +861,8 @@ mod tests {
     #[test]
     fn every_search_preserves_all_catalog_rows_and_default_tail() {
         let default = labels("");
-        assert_eq!(ENTRIES.len(), 14);
-        assert_eq!(default.len(), 15);
+        assert_eq!(ENTRIES.len(), 15);
+        assert_eq!(default.len(), 16);
         for e in ENTRIES {
             assert_eq!(default.iter().filter(|s| s.as_str() == e.syntax).count(), 1);
             for alias in e.aliases {
@@ -889,7 +889,7 @@ mod tests {
     #[test]
     fn editing_and_old_configuration_names_are_not_executable_palette_commands() {
         let expected = ["o <path>", "new", "w", "w <path>", "wq", "wqa", "q", "q!",
-            "qa", "qa!", "history", "keys", "set", "bn", "bp"];
+            "qa", "qa!", "history", "keys", "tutorial", "set", "bn", "bp"];
         assert_eq!(labels(""), expected);
         for removed in ["copy", "cut", "delete-lines", "select-lines",
             "first-nonblank", "goto", "line-above", "line-below", "move-up", "move-down",

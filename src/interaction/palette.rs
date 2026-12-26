@@ -17,6 +17,7 @@ pub enum Id {
     Set,
     Keys,
     History,
+    Tutorial,
 }
 impl Id {
     /// Stable operation ID shared with the binding catalog where applicable.
@@ -39,6 +40,7 @@ impl Id {
             Self::Keys => "ui.key_events",
             Self::Set => "config.set",
             Self::History => ClipboardOp::History.id(),
+            Self::Tutorial => "ui.tutorial",
         }
     }
 }
@@ -117,6 +119,7 @@ pub const ENTRIES: &[Entry] = &[
     command(Next, "bn", "bn", Arg::None, "Switch to next buffer", &["bnext"]),
     command(Previous, "bp", "bp", Arg::None, "Switch to previous buffer", &["bprevious"]),
     command(Keys, "keys", "keys", Arg::None, "Inspect terminal key events", &[]),
+    command(Tutorial, "tutorial", "tutorial", Arg::None, "Practice editing (tutorial)", &[]),
     command(Set, "set", "set", Arg::Settings, "Set configuration: hints, numbers, profile, wrap, wrap-width", &[]),
 ];
 

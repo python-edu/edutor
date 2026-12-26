@@ -1496,3 +1496,37 @@ text in the crate; the standard text is indexed with its provenance.
 Nested Wayland Plasma protocol license documents are preserved; review
 protocol-specific XML notices and application licensing before public
 redistribution. The inventory is not a legal compliance certification.
+
+### Start screen and tutorial, first stage
+
+The user confirmed Linux tests/install and full PTY regression after the
+EduSel x/X + gg/ge extension (216 library tests, 13 combined executable,
+7 combined CLI; no failures), including manual xge/xgg.
+
+Add the shared zero-document home screen and an initial English tutorial
+template for all profiles. Keyboard navigation and visible effective
+shortcuts are primary; clicking uses the identical action handlers.
+The tutorial is an editable fresh scratch copy with a normal editing
+history and no path; the palette offers tutorial within any editing session.
+The current template covers working operations and reserves later topics
+without promising unsupported shortcuts. A subsequent stage must add
+tracked, edit-mapped exercise gutter markers and refine/extend the lessons
+against the full requirements. Native compilation and execution tests of
+this stage remain with the user.
+
+The first start-screen/tutorial stage passed all Linux tests (219 library
+tests, 13 combined executable and 7 combined CLI), installation and the
+full PTY suite. In response to the user's visual review, refine only the
+start screen presentation: a centered theme panel, separate right-aligned
+shortcuts, full-width focus, spacing and compact fallback. Keep the
+existing input handlers and tutorial behavior. Add geometry, shared
+painter and six-theme contrast regressions; native verification pending.
+
+The user confirmed the panel appearance and the Linux test transcript
+passed 223 library tests, 13 combined executable and 7 combined CLI,
+installation and the full PTY suite. Widen the panel by 15%, offset it
+left/up by 20%/25% of its own dimensions, and clamp to the window bounds.
+Replace the initial tutorial shortcut lists with aligned shortcut and task
+columns and profile-specific practical instructions from the same
+template. Add tests for custom keymaps, alignment and real word-selection
+exercises in each profile. Native compilation and execution tests pending.

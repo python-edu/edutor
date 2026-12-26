@@ -763,8 +763,9 @@ in English, inspired by the idea of learning an editor by editing a practice
 document, not copied from another editor. It is an essential teaching feature,
 not supplementary external documentation.
 
-- Open with `:tutorial` (via the command palette in every profile) or a
-  informational Tutorial reference in F1 Help. No network connection, external program or
+- Open from the start screen or by entering `tutorial` in the command
+  palette in every profile. F1 includes an informational reference only.
+  No startup tutorial option, network connection, external program or
   manually downloaded file is required.
 - Provide the same carefully structured learning objectives for Classic,
   EduSel and Vim. Instructions and shown shortcuts must match the selected
@@ -777,6 +778,12 @@ not supplementary external documentation.
   completion and practical text, code and CSV examples. Teach the actual
   behavior of Edutor, using its conventions rather than those of another
   editor. Include relevant mouse interaction for beginners.
+- The generated tutorial is a two-column editable text document. Put
+  effective shortcuts in a single left column, and step-by-step directions,
+  practice text and expected results in the right column. Common exercises
+  share text across profiles; use profile-specific steps where semantics differ.
+  Identify practice positions by their local text, not fixed line numbers
+  that change when the user edits.
 - Each lesson contains a concise explanation, a precise task, editable
   practice text and a clearly stated expected result where applicable.
   The user performs real editing operations with the normal editing engine;
@@ -1552,9 +1559,15 @@ split closing must leave a usable editor or follow explicit quit semantics.
   dimensions on creation by default.
 - No restoration of previous editor sessions on application start. Open
   explicitly supplied filenames; without filenames start with no documents,
-  no file tab, line numbers or document caret. New documents require an
-  explicit command. Global commands and menus work without a document.
-  Persistent
+  no file tab, line numbers or document caret. The shared start screen
+  offers Open file, New file, Tutorial, Help (F1) and Change profile (F4).
+  Display actual effective shortcuts for all five actions; named operations
+  use the effective palette chord followed by the command and Tab/Enter.
+  Up/Down, Tab/Shift+Tab and Enter select/activate actions without a mouse;
+  clicking uses the same actions. A profile change or keymap reload updates
+  the shortcuts immediately. The screen is not a document or an overlay.
+  New documents require an explicit action. Global commands and menus
+  work without a document. Persistent
   configuration is independent of session state.
 
 ---
