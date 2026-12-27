@@ -23,7 +23,7 @@ INTRODUCTION
  Most movements in EduSel select text as you move.
  Esc clears the selection and keeps the cursor in place.
 
- Follow the steps on the practice text, not the instructions.
+ Edit practice text only. If it differs, reopen Tutorial to reset.
  Press j to reach the first lesson.
 
 
@@ -37,14 +37,18 @@ CHAPTER 1: MOVEMENT AND SELECTION
         Both include the current line.
  Ngg    Go to line N without selecting.
  gb     Go back to the place before the last jump.
-        Repeat gb to return through the last five jumps.
+        Repeat gb through five jumps, including mouse clicks and scrolling.
+ gf     Go forward again after using gb.
  PageUp / PageDown  Move by a screen.
 
- 1. Press 51gg to jump to the practice line below.
+ 1. Press 55gg to jump to the practice line below.
  2. Press gg. See the selection up to the start.
     Press gb to return without selection.
- 3. Press ge. See the selection to the end.
+    Press gf to go to the start again, now without selection.
     Press gb to return.
+ 3. Press ge. See the selection to the end.
+    Press gb, then gf. You are at the end again.
+    Press gb to return to the practice line.
  4. Press 5j to start the next lesson.
 
  [ PRACTICE ]
@@ -59,7 +63,7 @@ The road is long. Keep going.
            j       j/k and the arrows move without selecting.
            ↓       Use a count: 10j, 5l, 2h.
 
- 1. Press 69gg to go to 'A calm cat...'.
+ 1. Press 73gg to go to 'A calm cat...'.
  2. Press 5l. Look at the selected text: A calm
     Press 2h. Now only alm is selected.
  3. Press 10j. You are at the start of 'A blue boat...'.
@@ -87,10 +91,10 @@ A blue boat is on the lake.
  f / F  Select through a character, forward / backward.
  t / T  Select before a character, forward / backward.
 
- 1. Press 102gg, then 8l and gh. Press Esc.
+ 1. Press 106gg, then 8l and gh. Press Esc.
     The cursor is now at the first space.
  2. Press 8l, then gs and Esc. The cursor is on A.
- 3. Press gl, then Esc. The cursor is on the period.
+ 3. Press gl, then Esc. The cursor is on the last character of the line.
  4. Press gh, Esc, then f:. The colon is selected too.
     Press gh, Esc, then t:. The colon is not selected.
  5. Press gl, Esc, then F:. The colon is selected.
@@ -111,16 +115,16 @@ A blue boat is on the lake.
  e / E  Select forward, without the following spaces.
  b / B  Select backward to the start of the unit.
 
- 1. Press 128gg, then w. See red.
+ 1. Press 132gg, then w. See red.
     Press w again. Only the hyphen (-) is selected.
     Press w once more. See blue and the next space.
- 2. Press gh, then W. See red-blue and the space.
- 3. Press gh, then e. See red.
-    Press gh, then E. See red-blue without the space.
- 4. Press gh, then 7l and b. See blue.
-    Press gh, then 7l and B. See red-blue.
+ 2. Press gh, Esc, then W. See red-blue and the space.
+ 3. Press gh, Esc, then e. See red.
+    Press gh, Esc, then E. See red-blue without the space.
+ 4. Press gh, Esc, then 7l, Esc and b. See blue.
+    Press gh, Esc, then 7l, Esc and B. See red-blue.
  5. Press j, then w. See cat.
-    Press gh, then W. See cat/dog and the spaces.
+    Press gh, Esc, then W. See cat/dog and the spaces.
     Press w twice, then W to compare the quotes.
  6. Press 5j to reach the next lesson.
 
@@ -137,19 +141,61 @@ cat/dog  "hi!"  x=10  file.txt  a_b  end.
  %      Select the whole document.
  Esc    Clear the selection at the cursor.
 
- 1. Press 150gg, then v. See O.
+ 1. Press 154gg, then v. See O.
     Press v twice more. See On, then One.
  2. Press gh, Esc, then 3v. See the same three letters.
  3. Press x. Press x again: two lines.
     Press k, then 2x. See the same two lines.
  4. Press j, then 2X. Select two lines upward.
     Press Esc to clear.
- 5. Press 9j to start editing.
+ 5. Press 6j to reach the next lesson.
 
  [ PRACTICE ]
 One apple on the table.
 Two cups by the window.
 Three books on the shelf.
+
+
+ 1.6 TEXT OBJECTS: INSIDE AND AROUND
+
+ mi     Select inside a text object.
+ ma     Select the whole object, including its delimiters.
+ w / W  Word / WORD. ma also includes nearby spaces.
+ ( [ { < " ' `   Choose the enclosing pair.
+
+ 1. Press 189gg, then 2l, Esc and miw. See apple.
+    Press Esc, then maw. See apple and the space.
+ 2. Press j, then miW. See red-blue.
+    Press Esc, then maW. See red-blue and the space.
+ 3. Press j, then mi". See red fox.
+    Press Esc, then ma". See "red fox".
+ 4. Press j, then mi'. See blue sky.
+    Press Esc, then ma'. See 'blue sky'.
+ 5. Press j, then mi[. See small box.
+    Press Esc, then ma[. See [small box].
+ 6. Press j, then mi(. See quiet cat.
+    Press Esc, then ma(. See (quiet cat).
+ 7. Press j, then mi{. See green leaf.
+    Press Esc, then ma{. See {green leaf}.
+ 8. Press j, then mi<. See small bird.
+    Press Esc, then ma<. See <small bird>.
+ 9. Press j, then mi`. See fresh bread.
+    Press Esc, then ma`. See `fresh bread`.
+10. Press j, then mi[. See inner.
+    Press mi[ again. See outer [inner] tail.
+11. Press 8j to start editing.
+
+ [ PRACTICE ]
+apple tree
+red-blue green
+"red fox"
+'blue sky'
+[small box]
+(quiet cat)
+{green leaf}
+<small bird>
+`fresh bread`
+[outer [inner] tail]
 
 
 CHAPTER 2: EDITING TEXT AND CODE
@@ -161,7 +207,7 @@ CHAPTER 2: EDITING TEXT AND CODE
  u      Undo the last edit.
  U      Redo the last undone edit.
 
- 1. Press 175gg to reach the practice line.
+ 1. Move to the first practice line below. Press gh, Esc.
  2. Press fx, Esc, then rt. Change cax to cat.
     Press fx, Esc, then rt. Change max to mat.
     Press fx, Esc, then ra. Change grxss to grass.
@@ -183,7 +229,7 @@ A cat naps on a warm mat. The dog runs in the grass.
  d      Delete the selection or the character at the cursor.
  D      Delete from the cursor to the end of the line.
 
- 1. Press 194gg to reach the practice line.
+ 1. Move to the first practice line below. Press gh, Esc.
  2. Press fq, Esc, then d. Remove the extra q from cqat.
     Press fb, Esc, then d. Remove the extra b from mbat.
  3. Press j, gh, then fW, Esc and D. Remove WRONG.
@@ -205,17 +251,40 @@ The dog is here.
  I / A  Start typing at the first nonblank character /
         the end of the line.
  c      Delete the selection and start typing.
+ o / O  Insert a new line below / above.
  Esc    Return to Normal mode.
 
- 1. Press 218gg, then 2l and Esc.
-    Press a, type a space, then Esc.
+ 1. Move to the first practice line. Press gh, Esc, then 2l and Esc.
+    Press a once, Space once, then Esc. See The cat sleeps.
  2. Press gh, then w twice to select cat and its space.
     Press c, type bird and a space, then Esc.
  3. Press A. Type a period and press Esc.
- 4. Press 5j to continue.
+    Press gh, then i. Type Look: and a space, then Esc.
+    See Look: The bird sleeps.
+ 4. Press j, then x and d. Delete one line.
+    Press u to bring it back.
+ 5. Press j, then 2x and d. Delete two lines.
+    Press u to bring both lines back.
+ 6. Press j, then x and c. Type A clear sky.
+    Press Enter, then Esc. The next line is still separate.
+ 7. Press 2x and c. Type New town. and press Enter.
+    Type New road. and press Enter, then Esc.
+    Two old lines are now two new lines.
+ 8. Press o, type Below., then Esc. A new line is below.
+    Press x and d to remove it, then k.
+ 9. Press O, type Above., then Esc. A new line is above.
+    Press x and d to remove it.
+10. Press 5j to continue.
 
  [ PRACTICE ]
 Thecat sleeps
+Remove this line.
+Remove both lines A.
+Remove both lines B.
+The sky is grey.
+Old town.
+Old road.
+Keep this line.
 
 
  2.4 COPYING AND PASTING
@@ -225,15 +294,30 @@ Thecat sleeps
  Space p/P  Paste from the system clipboard after / before.
  Space h    Open clipboard history.
 
- 1. Press 236gg, then e and y. Copy the first word.
- 2. Press gl, then p. See the copied word at the end.
-    Press u to undo the paste.
- 3. Select a word with the mouse in Normal mode and press y.
-    Try pasting it in another application.
- 4. Press 8j to start searching.
+ 1. Move to the first practice line. Press gh, Esc, then e and y. Copy red.
+    Press gl, Esc, then miw. Select blue.
+ 2. Press p. See red bluered. Press u.
+    Press P. See red redblue. Press u.
+ 3. Press j, gh, Esc, then 2l and Esc.
+    Press ma" and y. Copy "red fox", including the quotes.
+    Press P. See the two copies. Press u.
+ 4. Press j, then 2x and y. Copy two whole lines.
+    Press p. See the copy below the two lines. Press u.
+    Press P. See the copy above them. Press u.
+ 5. Press Space p. Paste the system copy below. Press u.
+    Press Space P. Paste it above. Press u.
+ 6. Press j, gh, Esc, then f( and Esc.
+    Press Space h to open your earlier copies.
+    Type red fox. Select the entry "red fox" and press Enter.
+    See Animal: ("red fox"). Press u to undo the paste.
+ 7. Press 8j to start searching.
 
  [ PRACTICE ]
-apple and orange
+red blue
+"red fox" and a cat
+A small box.
+A blue pen.
+Animal: ()
 
 
 CHAPTER 3: SEARCH AND EDIT
@@ -246,23 +330,96 @@ CHAPTER 3: SEARCH AND EDIT
  s      Select all matches.
  c      Change the selected text.
 
- 1. Press 258gg, then 2x to select only the two lines.
+ 1. Move to the first practice line. Press gh, Esc, then 5x. Select four lines
+    and the blank line between them.
  2. Press /, type pear, then Enter.
- 3. Press n, then N to visit the matches.
- 4. Press s. All matches in the two lines are selected.
- 5. Press c, type plum, then Esc. All pears change to plums.
-    Press u to undo the change in one step.
- 6. Press 267gg to learn how to save your work.
+    Press n, then N to visit the matches.
+ 3. Press s. All pears in the block are selected.
+    Press c, type plum, then Esc. Check all four lines.
+    Press u to undo and return to one cursor.
+ 4. Press 5x again. Press /, type Edge, then Enter.
+    Press s, then x. Only the first and last lines are selected.
+ 5. Press /, type banana, then Enter. Press s.
+    Press c, type peach, then Esc.
+    Only bananas in the first and last lines change.
+    Press u to restore the text.
+ 6. Press 12j to continue.
 
  [ PRACTICE ]
-A pear and a banana.
-A pear and another pear.
+Edge: a pear and a banana.
+A pear, a banana and another pear.
+
+A green pear and a banana.
+Edge: a banana and a pear.
 
 
-CHAPTER 4: FILE COMMANDS
+CHAPTER 4: MULTILINE EDITING
 ─────────────────────────────────────────────────────────────────
 
- 4.1 SAVING AND EXITING
+ 4.1 ADD TEXT TO SEVERAL LINES
+
+ N,Mx   Select lines N to M. Read the current number in the status bar.
+ I      Start typing at the beginning of each selected line.
+ A      Start typing at the end of each selected line.
+ Esc    Return to Normal mode. Undo keeps one cursor after I/A.
+
+ 1. Move to the first practice line. If it is line 378, type 378,381x.
+    Press /, type task, then Enter. Press s.
+ 2. Press I, type #, then Esc.
+    Every line now starts with #.
+    Press u to undo.
+ 3. Press 4x, then /, type task, then Enter. Press s.
+    Press A, type a period, then Esc.
+    Every line now ends with a period.
+    Press u to undo.
+ 4. Press 8j to continue.
+
+ [ PRACTICE ]
+task: wash the cups
+task: open the door
+task: feed the cat
+task: read a book
+
+
+ 4.2 EDIT MATCHES IN DIFFERENT COLUMNS
+
+ a      Start typing after each selection.
+
+ 1. Move to the first practice line. Press gh, Esc, then 3x.
+    Press /, type cat, then Enter. Press s.
+ 2. Press a, type s, then Esc.
+    Every cat is now cats, even in different columns.
+    Press u to undo.
+ 3. Press 7j to continue.
+
+ [ PRACTICE ]
+Two cat sleep.
+Three red cat wait.
+Look at the small cat.
+
+
+ 4.3 COMMENT AND UNCOMMENT LINES
+
+ Space c  Toggle line comments. Blank lines are skipped.
+
+ 1. Move to the first practice line. Press Space c.
+    See # before the first line. Press Space c to remove it.
+ 2. If the first line is 414, type 416,414x. Select backwards.
+    Press Space c. Both lines are commented.
+    Press Space c again. Both lines are uncommented.
+    Press Esc.
+ 3. Press 10j to continue.
+
+ [ PRACTICE ]
+print("Hello")
+
+print("Goodbye")
+
+
+CHAPTER 5: FILE COMMANDS
+─────────────────────────────────────────────────────────────────
+
+ 5.1 SAVING AND EXITING
 
  Press : to open the command palette. Press Esc to close it.
 

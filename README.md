@@ -187,6 +187,10 @@ uninstaller and in-editor update command are not yet implemented.
   exactly like EduSel gh/gl/gs. Esc cancels at the active character.
   No separate
   Home/End keys are required. Ctrl+Shift+N creates a new document.
+- EduSel text objects: mi/ma followed by w/W select the entire word/WORD
+  or include nearby spaces; followed by a bracket or quote they select inside
+  or around the pair. Both bracket keys work. Basic objects are lexical
+  (no language analysis); quotes are line-local.
 - EduSel j/k keeps the column for a single step, counted jumps of multiple
   lines go to the line start. 10gg goes to line 10; gg goes to document start.
   w/W selects a word/WORD plus following horizontal spaces; e/E selects
@@ -250,8 +254,9 @@ uninstaller and in-editor update command are not yet implemented.
   immediately and persists them. F4 still cycles profiles for the run only.
   Use `:set scrolloff 10` for context above and below the cursor,
   `:set scrolloff center` for a centered cursor, or `:set scrolloff lower-third`
-  for one third of the screen below it (default). EduSel gb returns to up to five
-  previous jump origins, preserving their visible row when possible.
+  for one third of the screen below it (default). EduSel gb/gf move backward
+  and forward through up to five jump positions, preserving the visible row
+  when possible. A new jump clears the forward path.
 
 For Kitty, add these conditional mappings to `~/.config/kitty/kitty.conf`
 to give Edutor the shifted shortcuts only while it is active:

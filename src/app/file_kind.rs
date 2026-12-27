@@ -19,6 +19,28 @@ pub(super) enum FileKind {
     Unknown,
 }
 
+/// Line comments depend on the language, not its generic wrapping category.
+pub(super) fn line_comment(path: Option<&Path>) -> Option<&'static str> {
+    let Some(path) = path else { return Some("#"); }; // untitled / tutorial
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+    if matches!(name.as_str(), "makefile" | "gnumakefile" | "dockerfile" | "containerfile") {
+        return Some("#");
+    }
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "txt" | "text" | "py" | "pyi" | "pyw" | "toml" | "yaml" | "yml" | "sh" |
+        "bash" | "zsh" | "fish" | "ps1" | "rb" | "r" | "jl" => "#",
+        "rs" | "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "java" | "js" |
+        "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "cs" | "kt" | "kts" | "scala" |
+        "go" | "swift" | "php" | "scss" => "//",
+        "sql" | "lua" => "--",
+        "ini" => ";",
+        "tex" => "%",
+        // JSON, HTML, CSS and unknown formats have no assumed line marker.
+        _ => return None,
+    })
+}
+
 impl FileKind {
     pub fn detect(path: Option<&Path>) -> Self {
         let Some(path) = path else { return Self::Unknown; };
@@ -75,6 +97,17 @@ impl FileKind {
             _ => (WrapMode::Off, 0),
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn comment_markers_follow_file_extensions_not_wrap_categories() {
+    assert_eq!(line_comment(None), Some("#"));
+    assert_eq!(line_comment(Some(Path::new("test.py"))), Some("#"));
+    assert_eq!(line_comment(Some(Path::new("test.RS"))), Some("//"));
+    assert_eq!(line_comment(Some(Path::new("query.sql"))), Some("--"));
+    assert_eq!(line_comment(Some(Path::new("test.json"))), None);
+    assert_eq!(line_comment(Some(Path::new("page.html"))), None);
 }
 
 #[cfg(test)]

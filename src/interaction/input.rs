@@ -5,7 +5,7 @@ use super::clipboard::ClipboardOp;
 use super::events::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
 use super::keymap::Keymap;
 use super::{Mode, Profile};
-use crate::commands::{Command, Direction, IndentLanguage, LinePlacement, Motion, SelectionBehavior, WordKind};
+use crate::commands::{Command, Direction, IndentLanguage, LinePlacement, Motion, SelectionBehavior, TextObject, WordKind};
 use Direction::{Backward as B, Forward as Fw};
 use Motion::{
     Character, DocumentEnd, DocumentStart, FirstNonWhitespace, Line, LineEnd, LineStart, Word,
@@ -38,10 +38,13 @@ pub struct Input {
     pub keymap: Keymap,
     prefix: String,
     count: u32,
+    line_number: u64,
+    range_start: Option<u64>,
     count_entry: bool,
     operator: Option<(bool, u32)>, // true = change
     find: Option<(Direction, bool, u32)>,
     replace: Option<u32>,
+    object: Option<bool>,
     ctrl_hint: bool,
 }
 impl Input {
@@ -55,10 +58,13 @@ impl Input {
     pub fn reset_sequence(&mut self) {
         self.prefix.clear();
         self.count = 0;
+        self.line_number = 0;
+        self.range_start = None;
         self.count_entry = false;
         self.operator = None;
         self.find = None;
         self.replace = None;
+        self.object = None;
         self.ctrl_hint = false;
     }
     pub fn cycle(&mut self) {
@@ -73,6 +79,7 @@ impl Input {
     }
     fn take_count(&mut self) -> u32 {
         self.count_entry = false;
+        self.line_number = 0;
         std::mem::take(&mut self.count).max(1)
     }
     /// Standalone modifiers are not text or commands. Only an unconsumed Ctrl
@@ -98,6 +105,10 @@ impl Input {
         false
     }
     pub fn pending(&self) -> String {
+        if let Some(first) = self.range_start {
+            let last = if self.line_number == 0 { String::new() } else { self.line_number.to_string() };
+            return format!("{first},{last} {}", self.prefix).trim_end().to_owned();
+        }
         if self.ctrl_hint && self.prefix.is_empty() {
             return "Ctrl".to_owned();
         }
@@ -115,7 +126,9 @@ impl Input {
         let op = self
             .operator
             .map_or("", |(change, _)| if change { "c " } else { "d " });
-        let find = if self.find.is_some() || self.replace.is_some() {
+        let find = if self.object.is_some() {
+            "text object…"
+        } else if self.find.is_some() || self.replace.is_some() {
             "character…"
         } else {
             ""
@@ -125,6 +138,14 @@ impl Input {
             .to_owned()
     }
     pub fn continuations(&self) -> Vec<(String, String)> {
+        if self.object.is_some() {
+            return [
+                ("w", "Word"), ("W", "WORD"), ("( / )", "Parentheses"),
+                ("[ / ]", "Square brackets"), ("{ / }", "Braces"),
+                ("< / >", "Angle brackets"), ("\"", "Double quotes"),
+                ("'", "Single quotes"), ("`", "Backticks"),
+            ].into_iter().map(|(key, label)| (key.to_owned(), label.to_owned())).collect();
+        }
         let prefix = format!("{} ", self.prefix);
         let mut items: Vec<_> = BINDINGS
             .iter()
@@ -256,6 +277,7 @@ impl Input {
                     | Op::Change
                     | Op::Palette
                     | Op::Clipboard(_)
+                    | Op::ToggleComment
             )
         {
             return None;
@@ -295,6 +317,11 @@ impl Input {
                 self.motion(m, count, shifted)
             }
             Op::JumpBack => cmds(Command::JumpBack),
+            Op::JumpForward => cmds(Command::JumpForward),
+            Op::SelectObject(around) => {
+                self.object = Some(around);
+                return None;
+            }
             Op::Page(d) => self.motion(Line(d), count.saturating_mul(page.max(1) as u32), shifted),
             Op::SelectLines(direction) => cmds(Command::SelectLines { direction, count }),
             Op::SelectChar => cmds(Command::Move {
@@ -303,6 +330,7 @@ impl Input {
                 count,
             }),
             Op::SelectAll => cmds(Command::SelectAll),
+            Op::ToggleComment => cmds(Command::ToggleComment { prefix: "#" }),
             Op::Cancel => {
                 let inclusive = self.mode == Mode::Visual || self.profile == Profile::EduSel;
                 self.mode = Mode::Normal;
@@ -403,8 +431,12 @@ impl Input {
                 self.mode = Mode::Insert;
                 cmds(Command::DeleteToLineEnd)
             }
-            Op::Undo => cmds(Command::Undo { count }),
-            Op::Redo => cmds(Command::Redo { count }),
+            Op::Undo => cmds(Command::Undo {
+                count, primary_caret: self.profile == Profile::EduSel && self.mode == Mode::Normal,
+            }),
+            Op::Redo => cmds(Command::Redo {
+                count, primary_caret: self.profile == Profile::EduSel && self.mode == Mode::Normal,
+            }),
             Op::Visual => {
                 if self.mode == Mode::Visual {
                     self.mode = Mode::Normal;
@@ -473,11 +505,41 @@ impl Input {
                 || self.operator.is_some()
                 || self.find.is_some()
                 || self.replace.is_some()
+                || self.object.is_some()
                 || self.count != 0
-                || self.count_entry)
+                || self.count_entry
+                || self.range_start.is_some())
         {
             self.reset_sequence();
             return None;
+        }
+        // A comma after an EduSel count starts an absolute line range.
+        // Consume an invalid continuation instead of executing it as a
+        // normal editing command. Endpoints are not repeat counts.
+        if let Some(first) = self.range_start {
+            if self.prefix.is_empty() && event.modifiers.is_empty()
+                && let Char(c) = event.code && c.is_ascii_digit()
+            {
+                self.line_number = self.line_number.saturating_mul(10)
+                    .saturating_add(u64::from(c.to_digit(10).unwrap()));
+                return None;
+            }
+            if let Some(token) = key_name(event) {
+                let seq = if self.prefix.is_empty() { token } else { format!("{} {token}", self.prefix) };
+                if self.keymap.binding(self.profile, &seq).is_some_and(|b| matches!(b.op, Op::SelectLines(Fw))) {
+                    let last = self.line_number;
+                    self.reset_sequence();
+                    return Some(if first != 0 && last != 0 {
+                        cmds(Command::SelectLineRange { first, last })
+                    } else { Action::Notice("Invalid line range: both numbers must be positive") });
+                }
+                if self.keymap.has_prefix(self.profile, &seq) {
+                    self.prefix = seq;
+                    return None;
+                }
+            }
+            self.reset_sequence();
+            return Some(Action::Notice("Invalid line range: use N,Mx or Esc"));
         }
         // The next printable key belongs to r, even if it is ':' or a
         // digit. It must not be reinterpreted as a palette or count command.
@@ -507,6 +569,22 @@ impl Input {
                     self.reset_sequence();
                     None
                 }
+            };
+        }
+        if self.object.is_some() && event.kind == KeyEventKind::Repeat {
+            return None;
+        }
+        if let Some(around) = self.object.take() {
+            return match event.code {
+                Char(c) if event.kind == KeyEventKind::Press
+                    && !event.modifiers.intersects(
+                        KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER
+                            | KeyModifiers::META | KeyModifiers::HYPER
+                    ) => Some(match TextObject::from_key(c) {
+                        Some(object) => cmds(Command::SelectObject { object, around }),
+                        None => Action::Notice("Unknown text object"),
+                    }),
+                _ => None,
             };
         }
         // Classic digits are ordinary text unless a count has been explicitly
@@ -674,7 +752,19 @@ impl Input {
             && !ctrl
             && let Char(c) = event.code
         {
+            if self.profile == Profile::EduSel && self.mode == Mode::Normal
+                && c == ',' && self.count > 0 && event.modifiers.is_empty()
+            {
+                self.range_start = Some(self.line_number);
+                self.count = 0;
+                self.line_number = 0;
+                return None;
+            }
             if c.is_ascii_digit() && (c != '0' || self.count > 0) {
+                if self.profile == Profile::EduSel && self.mode == Mode::Normal {
+                    self.line_number = self.line_number.saturating_mul(10)
+                        .saturating_add(u64::from(c.to_digit(10).unwrap()));
+                }
                 self.count = self
                     .count
                     .saturating_mul(10)
@@ -966,6 +1056,44 @@ mod tests {
     }
 
     #[test]
+    fn edusel_absolute_line_range_consumes_only_its_selection_command() {
+        let mut i = Input::default();
+        i.set_profile(Profile::EduSel);
+        for c in "25,40".chars() {
+            assert!(i.key(key(c), 20, "\n").is_none());
+        }
+        assert_eq!(i.pending(), "25,40");
+        assert!(matches!(i.key(key('x'), 20, "\n"),
+            Some(Action::Command(Command::SelectLineRange { first: 25, last: 40 }))));
+        assert!(i.pending().is_empty());
+
+        for c in "100001,100003".chars() {
+            assert!(i.key(key(c), 20, "\n").is_none());
+        }
+        assert!(matches!(i.key(key('x'), 20, "\n"),
+            Some(Action::Command(Command::SelectLineRange { first: 100001, last: 100003 }))));
+        for c in "40,25".chars() { assert!(i.key(key(c), 20, "\n").is_none()); }
+        assert!(matches!(i.key(key('x'), 20, "\n"),
+            Some(Action::Command(Command::SelectLineRange { first: 40, last: 25 }))));
+        for invalid in ["25,", "25,0"] {
+            for c in invalid.chars() { assert!(i.key(key(c), 20, "\n").is_none()); }
+            assert!(matches!(i.key(key('x'), 20, "\n"), Some(Action::Notice(_))));
+        }
+        for c in "25,40".chars() { i.key(key(c), 20, "\n"); }
+        assert!(matches!(i.key(key('d'), 20, "\n"), Some(Action::Notice(_))));
+        for c in "25,".chars() { i.key(key(c), 20, "\n"); }
+        assert!(i.key(event_from_token("Esc"), 20, "\n").is_none());
+        assert!(matches!(i.key(key('x'), 20, "\n"),
+            Some(Action::Command(Command::SelectLines { count: 1, .. }))));
+        i.key(key('5'), 20, "\n");
+        assert!(matches!(i.key(key('x'), 20, "\n"),
+            Some(Action::Command(Command::SelectLines { count: 5, .. }))));
+        i.key(key('f'), 20, "\n");
+        assert!(matches!(i.key(key(','), 20, "\n"),
+            Some(Action::Command(Command::Move { motion: Motion::Find { target: ',', .. }, .. }))));
+    }
+
+    #[test]
     fn profile_and_counts() {
         let mut i = Input::default();
         assert!(
@@ -991,6 +1119,24 @@ mod tests {
         );
         i.cycle();
         assert_eq!(i.profile, Profile::Classic);
+    }
+
+    #[test]
+    fn edusel_text_object_prefix_accepts_closing_bracket_and_esc_cancels() {
+        let mut input = Input::default();
+        input.set_profile(Profile::EduSel);
+        assert!(input.key(key('m'), 20, "\n").is_none());
+        assert!(input.key(key('i'), 20, "\n").is_none());
+        assert!(matches!(input.key(key(')'), 20, "\n"),
+            Some(Action::Command(Command::SelectObject {
+                object: TextObject::Pair('(', ')'), around: false
+            }))));
+        assert!(input.key(key('m'), 20, "\n").is_none());
+        assert!(input.key(key('a'), 20, "\n").is_none());
+        assert!(input.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), 20, "\n").is_none());
+        assert!(input.pending().is_empty());
+        assert!(matches!(input.key(key('i'), 20, "\n"), Some(Action::Command(Command::BeforeSelection))));
+        assert_eq!(input.mode, Mode::Insert);
     }
 
     #[test]
@@ -1020,6 +1166,10 @@ mod tests {
                         "{profile:?} {sequence}"
                     );
                     action = input.key(key('a'), 20, "\n");
+                }
+                if matches!(binding.op, Op::SelectObject(_)) {
+                    assert!(action.is_none() && input.object.is_some());
+                    action = input.key(key('w'), 20, "\n");
                 }
                 if matches!(binding.op, Op::ReplaceChar) {
                     assert!(action.is_none() && input.replace.is_some());
@@ -1071,9 +1221,12 @@ mod tests {
                         Some(Action::Command(Command::DeleteToLineEnd)),
                     )
                     | (Op::DeleteLines, Some(Action::Command(Command::DeleteLines { .. })))
+                    | (Op::ToggleComment, Some(Action::Command(Command::ToggleComment { .. })))
                     | (Op::Undo, Some(Action::Command(Command::Undo { .. })))
                     | (Op::Redo, Some(Action::Command(Command::Redo { .. })))
-                    | (Op::JumpBack, Some(Action::Command(Command::JumpBack))) => true,
+                    | (Op::JumpBack, Some(Action::Command(Command::JumpBack)))
+                    | (Op::JumpForward, Some(Action::Command(Command::JumpForward))) => true,
+                    (Op::SelectObject(a), Some(Action::Command(Command::SelectObject { around: b, .. }))) => *a == b,
                     _ => false,
                 };
                 assert!(ok, "binding {profile:?} {sequence}: {}", binding.desc);

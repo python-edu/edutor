@@ -462,6 +462,10 @@ not a later add-on.
   appropriate.
 - Navigation, selection, copying and searches alone do not add edit history.
 - Restore appropriate cursor/selection positions in the initiating/active view.
+  In EduSel Normal, Undo/Redo keep only the primary cursor when history
+  restores multiple selections (empty carets or selected text), at the
+  primary active endpoint. Keep a single restored selection and the
+  full history unchanged.
 - Saving and profile changes do not clear history. Return to the saved revision
   removes the modified indicator when contents match the saved state.
 - Do not change clipboard history when undoing deletion.
@@ -781,14 +785,17 @@ and implementation remain independent of other editors.
   Save As is available; opening the tutorial never overwrites its source.
 - The adapted EduSel lessons are organized sequentially: movement and
   selection (document jumps, characters/lines, line boundaries, character
-  finding, word/WORD and counted selection); editing text and code
+  finding, word/WORD, counted selection and basic text objects); editing text and code
   (replacement, Undo/Redo, deletion, insertion/change, clipboard);
-  scoped search and replacement; then optional file saving and exiting.
+  scoped search and replacement; multiline insertion and editing; then
+  optional file saving and exiting. Teach alignment only when implemented.
   Use short, simple English, original practice text and clear separation
   between instructions and exercises. Transitions into lessons move two
   lines below their heading. Absolute line numbers and counted routes must
   match the real text. After introducing a movement, prefer the shortest
-  familiar local command over another absolute jump. Show each editing
+  familiar local command over another absolute jump. Use Esc to make a new
+  movement or selection comparison unambiguous; avoid redundant Esc in
+  later exercises using familiar commands. Show each editing
   exercise with an explicit target or expected result.
   The introduction describes automatic TUI/GUI selection. More advanced
   lessons should be adapted incrementally after verifying implemented commands.
@@ -815,20 +822,24 @@ through a document boundary. These semantics are specific to EduSel NORMAL.
 | count + h/l | Same selection behavior, moving by N graphemes (up to N+1 selected graphemes including the origin); stop at the physical line boundary |
 | j, k | Move without selection; single j/k retains the preferred column |
 | count + j/k (N > 1) | Move by N lines, to the beginning of the destination line; record the source position |
-| gb | Return to the preceding jump position without selection; repeated gb walks backward through up to five previous positions in this document, restoring the original visible row and horizontal scroll where possible. Record gg/ge, Ngg and counted j/k, not single ordinary movements. Remap positions through edits and Undo/Redo; discard history after an external reload. No previous position means no movement. |
+| gb / gf | Return backward / forward through up to five document-local jump positions, without selection. Restore the column, visible row and horizontal scroll where possible. Record gg/ge, Ngg, counted j/k, mouse clicks/drag selections and wheel-scroll gestures, not single ordinary keyboard movements. Consecutive wheel events within 350 ms form one jump; a drag forms one jump. Restore the viewport even when the caret was offscreen. A new jump after gb discards the forward path. Remap both directions through edits and Undo/Redo; discard history after an external reload. No position means no movement. |
 | gh, gl | Move and select to beginning/end of line |
 | gs | Select to first nonblank character |
 | w, W | Select current word/WORD and following horizontal whitespace up to, but excluding, the next unit |
 | e, E | Select through the end of the word/WORD itself, without preceding or following whitespace |
 | b, B | Select backward to word/WORD start, including intervening spaces but not the first character of the unit to its right |
 | count + w/W/b/B/e/E | Select specified number of units |
+| miw / miW | Select the complete word/WORD under the active character |
+| maw / maW | Select the complete word/WORD and adjacent horizontal whitespace (following, or preceding if none follows) |
+| mi / ma + delimiter | Select inside / around the matching pair: (), [], {}, <>, double/single quotes or backticks. Opening and closing bracket keys are equivalent. |
 | x, X | Select whole line(s) forward/downward or backward/upward |
 | xx, xxx, XX, XXX | Each repeat extends by one additional whole line in its direction |
 | count + x/X | Select the specified number of lines |
+| N,Mx | Select absolute physical lines N through M inclusive, 1-based; replace existing selections, record jump origin. Accept either order, with the active end on line M; reject invalid bounds. Esc cancels pending range. |
 | v, count + v | Select one or N graphemes forward; repeated v/COUNT+v extends an existing forward character selection by one/N. From a backward or whole-line selection, start a new forward selection at its active boundary. |
 | f / F + character | Select through the specified character, forward/backward |
 | t / T + character | Select up to before the specified character, forward/backward |
-| Esc | Cancel selection without changing text; retain cursor at active endpoint |
+| Esc | In NORMAL, clear selections and keep only the primary cursor at its active endpoint; leaving INSERT preserves edit carets |
 | i / a | Clear selection and enter INSERT before/after selected range, independent of direction; on a bare caret, a advances over the occupied grapheme but not the newline |
 | c | Delete selected range and enter INSERT; without selection, change character at cursor |
 | d | Delete selected range; without selection, delete character at cursor |
@@ -1032,7 +1043,7 @@ snake_case and camelCase are not split (configurable). Allow language-appropriat
 word settings. Keep word movement identical in CSV, do not redefine w as
 movement between fields.
 
-Text objects available via shared inside/around operations:
+Text objects available or planned via shared inside/around operations:
 - word, WORD, paragraph;
 - round, square and curly brackets;
 - single/double quotes and backtick;
@@ -1041,13 +1052,22 @@ Text objects available via shared inside/around operations:
 - CSV field and Markdown section when semantic structure is available.
 
 Select default grammar of object commands: miw/maw, miW/maW, mi(/ma(,
-mi[/ma[, mi{/ma{, mi"/ma", mi'/ma', backtick equivalents, mip/map,
+mi[/ma[, mi{/ma{, mi</ma<, mi"/ma", mi'/ma', backtick equivalents, mip/map,
 mit/mat, mia/maa (argument), mif/maf, mic/mac, mib/mab. Opening and closing
 bracket keys can identify the same object. Match nesting and support expansion
 to parent objects. Basic objects work without LSP or Tree-sitter; structural
 ones may depend on syntax parsing. Automatic nearest surrounding object
 (e.g. mii/maa was suggested) remains optional; resolve collisions before any
 binding, not a first release requirement.
+
+Basic EduSel checkpoint: word/WORD and the seven lexical delimiter pairs
+are available via mi/ma, with same-type bracket nesting across lines and
+repeated same-pair selection expanding to a containing same-type pair.
+Quote and backtick matching is line-local and respects backslash escapes.
+Object lookup uses bounded grapheme scanning (1 MiB); without a match keep
+the selection unchanged. Angle brackets are lexical delimiters, not
+HTML/XML element parsing. Paragraphs, tags, arguments and other semantic
+objects remain planned.
 
 ## 6.2 Editing, indentation and completion keys
 
@@ -1060,6 +1080,13 @@ binding, not a first release requirement.
 - Preserve selection after moving line blocks, allow repeat. Join lines using
   language-appropriate simple whitespace handling. Toggle line comments for
   selected lines; skip blank lines by default.
+- In EduSel and Vim, Space c toggles complete affected lines (including
+  disjoint selections) using the file type's line comment marker. Retain
+  indentation and line endings, skip an initial shebang, and use one Undo
+  step. If all affected nonblank lines are commented, remove a marker and
+  its optional following space; otherwise prepend a marker and one space
+  to each affected line. Use # in untitled and plain-text buffers for
+  practice; report unsupported syntax without editing other file types.
 - Auto-pair brackets and quotes and surround selected text by a typed pair
   where appropriate. Configure this by language. Pair insertion is one Undo.
 - Tab and Shift+Tab behave the same in all profiles by context:
@@ -2230,7 +2257,7 @@ Important acceptance cases:
   word and line selection with shared exact byte ranges, absolute vs relative line
   navigation, Ctrl+n/p buffer cycle; Ctrl/Shift arrows and keypad equivalence;
 - f/F/t/T active grapheme endpoints, reverse selections, single vs counted j/k;
-- selecting h/l and counts/repeats/reversal, pure j/k and ordinary arrows, whole-line gg/ge vs Ngg, gb return to the exact source position including column, remapping through edits and external reload, Esc/i/a/c/d/D semantics;
+- selecting h/l and counts/repeats/reversal, pure j/k and ordinary arrows, whole-line gg/ge vs Ngg, gb/gf return to exact positions including column, basic inside/around objects, remapping through edits and external reload, Esc/i/a/c/d/D semantics;
 - multi-cursor, rectangular selections, mouse coordinate mapping, overlap,
   one undo for multi-edit and search/c/replace;
 - numpad counts, Ctrl+prefix choices, Kitty detection, legacy fallback and

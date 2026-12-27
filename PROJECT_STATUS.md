@@ -1748,3 +1748,100 @@ forward by grapheme, including counts, without changing Classic/Vim
 bindings. Tests cover Unicode, the adapted tutorial's exact routes and
 operations, and transient clipboard write recovery. Await user Cargo tests
 and native cross-platform verification.
+
+### Bidirectional jumps and basic text objects
+
+Linux and Windows both passed the preceding 239-library-test checkpoint,
+including release installation. Windows required staging the existing
+LICENSE, UPSTREAM.txt and .gitattributes files and restoring the tutorial
+and license with their original LF line endings. No changes to the earlier
+runtime clipboard behavior are made here.
+
+Add gf as forward traversal of the same five-position gb history, restoring
+column, visible row and horizontal viewport; a new jump branches the history.
+Add lexical mi/ma word/WORD and bracket/quote text objects with Unicode-aware
+word boundaries, nested brackets, line-local escaped quotes and multiple
+selections. Semantic objects remain planned. Teach these in lesson 1.6,
+correct the gl wording, and restore Esc specifically in word comparisons.
+Keep the other lessons except for calculated line and transition references.
+Add regression cases for forward history, object selection and tutorial
+sequences; Cargo testing and native GUI/TUI validation remain pending.
+
+
+### Tutorial editing exercises and multi-selection cancellation
+
+Extend the previously adapted lessons with one/multiple whole-line deletes
+and changes, above/below line insertion, both clipboard paste directions
+and sources, history, scoped search across a blank line and a disjoint
+first/last-line scope. Add a chapter for simultaneous I/A editing before
+file commands; alignment remains unimplemented. For EduSel NORMAL, Escape keeps one primary cursor; leaving
+INSERT preserves multiple edit carets. A regression checks single-line
+selection at a chapter heading, including the following rule's glyphs,
+and repeated x after primary-cursor cancellation. Extend the tutorial
+command-sequence regression. Await local Cargo and GUI/TUI verification.
+
+
+### Absolute line ranges
+
+EduSel N,Mx selects the inclusive, 1-based physical line range and replaces
+existing selections, without editing or copying. Ordinary counts (Nx) are
+unchanged; absolute endpoints are not limited by the repeat count cap.
+Reject invalid/reversed ranges and defer exact ranges until the document
+is fully indexed. The tutorial now practices the range directly; regression
+tests cover parsing, cancellation, CRLF and end of file. Cargo and native
+acceptance remain pending.
+
+### Reversed ranges, line comments and multiline match append
+
+The preceding Linux line-range checkpoint passed 245 library, 13 program
+and 7 CLI tests and the local installation. A modified tutorial screenshot
+shows joined instruction lines and shifted absolute row numbers; the
+cause of those edits is not yet established. Reopening the bundled
+tutorial restores its original numbering.
+
+Accept descending absolute ranges with the active end on the second
+endpoint. Add language-specific line-comment toggling (Space c) in EduSel
+and Vim, preserving line endings and indentation with one Undo transaction.
+Teach comment toggling and appending to matches in different columns
+in chapter 4; keep earlier lessons unchanged. Add regression cases for
+both range directions, comment handling and tutorial command sequences.
+New Cargo tests and native verification remain pending.
+
+### Undo after multiline typing
+
+Two native Linux tutorial traces confirmed that Undo of multiline I/A
+typing restored four empty carets; without Escape the following 4x
+selected seven lines (378–384) instead of four (378–381). Neither trace
+changed the document line count (1737); the earlier joined lines did not
+recur and their cause remains unconfirmed. Keep the primary cursor on
+EduSel Normal Undo/Redo when only carets are restored, preserving real
+text selections and the complete underlying undo history. Cover
+counted selection after Undo, Redo, and the tutorial exercises with
+regression tests. Cargo and native verification remain pending.
+
+### Mouse navigation and tutorial resilience
+
+The supplied Linux source snapshot contains the expected original practice
+text (Thecat sleeps; "red fox" and a cat). The reported modified tutorial
+has joined instruction rows and changed practice text; the exact operation
+causing those edits has not been reproduced. From Chapter 2 onward, use the
+local practice block instead of static line addresses; teach explicit
+absolute ranges using the currently displayed line number. Keep the
+movement exercises and the previously validated editing commands.
+Extend the continuous regression to inspect intermediate text and
+unchanged instructional rows. Mouse jump history now records a single
+click/drag or wheel gesture, including the viewport with an offscreen
+caret. Add end-to-end regression for scrolling, dragging, backward/forward
+navigation and branching. Cargo and native testing are pending.
+
+### Undo after deleting several search matches
+
+The user reproduced excess line selection after deleting matches, deleting
+their lines, then undoing both edits. Restored nonempty multi-selections
+bypassed the earlier caret-only rule and remained active during movement.
+EduSel Normal Undo/Redo now retain one caret at the primary active endpoint
+whenever history restores multiple selections, including in progressive
+documents. Single restored selections and stored history remain unchanged.
+Regression cases cover the reported sequence followed by 5x or 10j3x,
+without Escape. The preceding mouse-history patch passed Linux tests
+(251 library, 13 program, 7 CLI); new Cargo and native tests are pending.

@@ -1478,11 +1478,17 @@ mod tests {
     fn edusel_tutorial_first_lessons_follow_real_editor_commands() {
         let mut editor = empty_editor();
         editor.input.set_profile(Profile::EduSel);
+        let clipboard = FakeClipboard::default();
+        editor.set_system_clipboard(Box::new(clipboard.clone()));
         editor.open_tutorial().unwrap();
         let mut screen = Screen::default();
         let run = |editor: &mut Editor, screen: &mut Screen, sequence: &str| {
             for ch in sequence.chars() {
-                let code = if ch == '\u{1b}' { KeyCode::Esc } else { KeyCode::Char(ch) };
+                let code = match ch {
+                    '\u{1b}' => KeyCode::Esc,
+                    '\n' => KeyCode::Enter,
+                    _ => KeyCode::Char(ch),
+                };
                 key(editor, screen, code, KeyModifiers::NONE);
             }
         };
@@ -1506,8 +1512,14 @@ mod tests {
             run(editor, screen, &keys);
             assert_eq!(position(editor), (destination, String::new()));
         };
+        let go_local = |editor: &mut Editor, screen: &mut Screen, destination: u64| {
+            let from = position(editor).0;
+            assert!(destination > from);
+            run(editor, screen, &format!("{}jgh\u{1b}", destination - from));
+            assert_eq!(position(editor), (destination, String::new()));
+        };
         let next = |editor: &mut Editor, screen: &mut Screen, heading: &str, count: u64| {
-            let destination = row(heading) + 2;
+            let destination = document_text(editor).lines().position(|line| line.contains(heading)).unwrap() as u64 + 3;
             assert_eq!(destination - position(editor).0, count, "{heading}");
             let keys = format!("{count}j");
             assert!(tutorial.contains(&keys));
@@ -1530,9 +1542,18 @@ mod tests {
         assert_eq!(position(&editor), (1, prefix));
         run(&mut editor, &mut screen, "gb");
         assert_eq!(position(&editor), (doc, String::new()));
+        run(&mut editor, &mut screen, "gf");
+        assert_eq!(position(&editor), (1, String::new()));
+        run(&mut editor, &mut screen, "gb");
+        assert_eq!(position(&editor), (doc, String::new()));
         run(&mut editor, &mut screen, "ge");
+        let end_row = position(&editor).0;
         let suffix: String = tutorial.split_inclusive('\n').skip(doc as usize - 1).collect();
         assert_eq!(position(&editor).1, suffix);
+        run(&mut editor, &mut screen, "gb");
+        assert_eq!(position(&editor), (doc, String::new()));
+        run(&mut editor, &mut screen, "gf");
+        assert_eq!(position(&editor), (end_row, String::new()));
         run(&mut editor, &mut screen, "gb");
         assert_eq!(position(&editor), (doc, String::new()));
         next(&mut editor, &mut screen, "1.2 BASIC CURSOR MOVEMENT", 5);
@@ -1575,9 +1596,9 @@ mod tests {
         go(&mut editor, &mut screen, word);
         for (keys, range) in [
             ("w", "red"), ("w", "-"), ("w", "blue "),
-            ("ghW", "red-blue "), ("ghe", "red"),
-            ("ghE", "red-blue"), ("gh7lb", "blue"),
-            ("gh7lB", "red-blue"),
+            ("gh\u{1b}W", "red-blue "), ("gh\u{1b}e", "red"),
+            ("gh\u{1b}E", "red-blue"), ("gh\u{1b}7l\u{1b}b", "blue"),
+            ("gh\u{1b}7l\u{1b}B", "red-blue"),
         ] {
             run(&mut editor, &mut screen, keys);
             assert_eq!(position(&editor), (word, range.to_owned()), "{keys}");
@@ -1585,7 +1606,7 @@ mod tests {
         let second_word = row("cat/dog  \"hi!\"");
         run(&mut editor, &mut screen, "jw");
         assert_eq!(position(&editor), (second_word, "cat".into()));
-        run(&mut editor, &mut screen, "ghW");
+        run(&mut editor, &mut screen, "gh\u{1b}W");
         assert_eq!(position(&editor), (second_word, "cat/dog  ".into()));
         run(&mut editor, &mut screen, "wwW");
         assert_eq!(position(&editor), (second_word, "!\"  ".into()));
@@ -1605,10 +1626,39 @@ mod tests {
         run(&mut editor, &mut screen, "j2X");
         assert_eq!(position(&editor).1, "Two cups by the window.\nThree books on the shelf.\n");
         run(&mut editor, &mut screen, "\u{1b}");
-        next(&mut editor, &mut screen, "2.1 REPLACING, UNDO AND REDO", 9);
+        next(&mut editor, &mut screen, "1.6 TEXT OBJECTS: INSIDE AND AROUND", 6);
+
+        let objects = row("apple tree");
+        go(&mut editor, &mut screen, objects);
+        run(&mut editor, &mut screen, "2l\u{1b}miw");
+        assert_eq!(position(&editor), (objects, "apple".into()));
+        run(&mut editor, &mut screen, "\u{1b}maw");
+        assert_eq!(position(&editor), (objects, "apple ".into()));
+        for (index, (inside_keys, around_keys, inside, around)) in [
+            ("jmiW", "maW", "red-blue", "red-blue "),
+            ("jmi\"", "ma\"", "red fox", "\"red fox\""),
+            ("jmi'", "ma'", "blue sky", "'blue sky'"),
+            ("jmi[", "ma[", "small box", "[small box]"),
+            ("jmi(", "ma(", "quiet cat", "(quiet cat)"),
+            ("jmi{", "ma{", "green leaf", "{green leaf}"),
+            ("jmi<", "ma<", "small bird", "<small bird>"),
+            ("jmi`", "ma`", "fresh bread", "`fresh bread`"),
+        ].into_iter().enumerate() {
+            let line = objects + index as u64 + 1;
+            run(&mut editor, &mut screen, inside_keys);
+            assert_eq!(position(&editor), (line, inside.to_owned()), "{inside_keys}");
+            run(&mut editor, &mut screen, "\u{1b}");
+            run(&mut editor, &mut screen, around_keys);
+            assert_eq!(position(&editor), (line, around.to_owned()), "{around_keys}");
+        }
+        run(&mut editor, &mut screen, "jmi[");
+        assert_eq!(position(&editor), (objects + 9, "inner".into()));
+        run(&mut editor, &mut screen, "mi[");
+        assert_eq!(position(&editor), (objects + 9, "outer [inner] tail".into()));
+        next(&mut editor, &mut screen, "2.1 REPLACING, UNDO AND REDO", 8);
         assert!(!editor.buffer().dirty());
 
-        go(&mut editor, &mut screen, row("A cax naps on a warm max."));
+        go_local(&mut editor, &mut screen, row("A cax naps on a warm max."));
         run(&mut editor, &mut screen, "fx\u{1b}rtfx\u{1b}rtfx\u{1b}ra");
         let practice_text = |editor: &Editor, line: u64| {
             document_text(editor).lines().nth(line as usize - 1).unwrap().to_owned()
@@ -1628,7 +1678,7 @@ mod tests {
         next(&mut editor, &mut screen, "2.2 DELETION", 8);
 
         let deletion = row("A small cqat sits on a mbat.");
-        go(&mut editor, &mut screen, deletion);
+        go_local(&mut editor, &mut screen, deletion);
         run(&mut editor, &mut screen, "fq\u{1b}dfb\u{1b}d");
         assert_eq!(practice_text(&editor, deletion), "A small cat sits on a mat.");
         run(&mut editor, &mut screen, "jghfW\u{1b}D");
@@ -1636,34 +1686,271 @@ mod tests {
         next(&mut editor, &mut screen, "2.3 INSERTING AND CHANGING TEXT", 9);
 
         let insert = row("Thecat sleeps");
-        go(&mut editor, &mut screen, insert);
+        go_local(&mut editor, &mut screen, insert);
         run(&mut editor, &mut screen, "2l\u{1b}a \u{1b}");
-        run(&mut editor, &mut screen, "ghwwcbird \u{1b}A.\u{1b}");
+        assert_eq!(practice_text(&editor, insert), "The cat sleeps");
+        run(&mut editor, &mut screen, "ghwwcbird \u{1b}");
+        assert_eq!(practice_text(&editor, insert), "The bird sleeps");
+        run(&mut editor, &mut screen, "A.\u{1b}");
         assert_eq!(practice_text(&editor, insert), "The bird sleeps.");
+        run(&mut editor, &mut screen, "ghiLook: \u{1b}");
+        assert_eq!(practice_text(&editor, insert), "Look: The bird sleeps.");
+        let before = document_text(&editor);
+        run(&mut editor, &mut screen, "jxd");
+        assert_eq!(practice_text(&editor, insert + 1), "Remove both lines A.");
+        run(&mut editor, &mut screen, "u");
+        assert_eq!(document_text(&editor), before);
+        run(&mut editor, &mut screen, "j2xd");
+        assert_eq!(practice_text(&editor, insert + 2), "The sky is grey.");
+        run(&mut editor, &mut screen, "u");
+        assert_eq!(document_text(&editor), before);
+        run(&mut editor, &mut screen, "jxcA clear sky.\n\u{1b}");
+        assert_eq!(practice_text(&editor, insert + 4), "A clear sky.");
+        assert_eq!(position(&editor).0, insert + 5);
+        run(&mut editor, &mut screen, "2xcNew town.\nNew road.\n\u{1b}");
+        assert_eq!(practice_text(&editor, insert + 5), "New town.");
+        assert_eq!(practice_text(&editor, insert + 6), "New road.");
+        assert_eq!(position(&editor).0, insert + 7);
+        let before = document_text(&editor);
+        run(&mut editor, &mut screen, "oBelow.\u{1b}");
+        assert_eq!(position(&editor).0, insert + 8);
+        assert_eq!(document_text(&editor).lines().count(), before.lines().count() + 1);
+        assert_eq!(practice_text(&editor, insert + 8), "Below.");
+        run(&mut editor, &mut screen, "xdk");
+        assert_eq!(document_text(&editor), before);
+        assert_eq!(position(&editor).0, insert + 7);
+        run(&mut editor, &mut screen, "OAbove.\u{1b}");
+        assert_eq!(practice_text(&editor, insert + 7), "Above.");
+        assert_eq!(practice_text(&editor, insert + 8), "Keep this line.");
+        run(&mut editor, &mut screen, "xd");
+        assert_eq!(document_text(&editor), before);
         next(&mut editor, &mut screen, "2.4 COPYING AND PASTING", 5);
 
-        let copy = row("apple and orange");
-        go(&mut editor, &mut screen, copy);
-        run(&mut editor, &mut screen, "eyglpu");
-        assert_eq!(practice_text(&editor, copy), "apple and orange");
+        let copy = tutorial.lines().position(|line| line == "red blue").unwrap() as u64 + 1;
+        go_local(&mut editor, &mut screen, copy);
+        run(&mut editor, &mut screen, "eygl\u{1b}miw");
+        assert_eq!(clipboard.0.borrow().as_str(), "red");
+        assert_eq!(position(&editor).1, "blue");
+        run(&mut editor, &mut screen, "p");
+        assert_eq!(practice_text(&editor, copy), "red bluered");
+        run(&mut editor, &mut screen, "uP");
+        assert_eq!(practice_text(&editor, copy), "red redblue");
+        run(&mut editor, &mut screen, "u");
+        assert_eq!(practice_text(&editor, copy), "red blue");
+        run(&mut editor, &mut screen, "jgh\u{1b}2l\u{1b}ma\"yP");
+        assert_eq!(clipboard.0.borrow().as_str(), "\"red fox\"");
+        assert_eq!(practice_text(&editor, copy + 1), "\"red fox\"\"red fox\" and a cat");
+        run(&mut editor, &mut screen, "u");
+        let before = document_text(&editor);
+        run(&mut editor, &mut screen, "j2xy");
+        assert_eq!(clipboard.0.borrow().as_str(), "A small box.\nA blue pen.\n");
+        for paste in ["p", "P", " p", " P"] {
+            run(&mut editor, &mut screen, paste);
+            assert_eq!(practice_text(&editor, copy + 2), "A small box.");
+            assert_eq!(practice_text(&editor, copy + 3), "A blue pen.");
+            assert_eq!(practice_text(&editor, copy + 4), "A small box.");
+            assert_eq!(practice_text(&editor, copy + 5), "A blue pen.");
+            run(&mut editor, &mut screen, "u");
+            assert_eq!(document_text(&editor), before, "{paste}");
+        }
+        run(&mut editor, &mut screen, "jgh\u{1b}f(\u{1b} h");
+        assert!(editor.history_picker.is_some());
+        assert!(editor.clipboard.history.texts().contains(&"red"));
+        assert!(editor.clipboard.history.texts().contains(&"\"red fox\""));
+        run(&mut editor, &mut screen, "red fox\n");
+        assert!(editor.history_picker.is_none());
+        assert_eq!(practice_text(&editor, copy + 4), "Animal: (\"red fox\")");
+        assert_eq!(clipboard.0.borrow().as_str(), "A small box.\nA blue pen.\n");
+        run(&mut editor, &mut screen, "u");
+        assert_eq!(practice_text(&editor, copy + 4), "Animal: ()");
         next(&mut editor, &mut screen, "3.1 FINDING AND CHANGING MATCHES", 8);
 
-        let search = row("A pear and a banana.");
-        go(&mut editor, &mut screen, search);
-        run(&mut editor, &mut screen, "2x/pear");
-        wait_search(&mut editor, &mut screen);
-        key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+        let search = row("Edge: a pear and a banana.");
+        let find = |editor: &mut Editor, screen: &mut Screen, query: &str| {
+            run(editor, screen, &format!("/{query}"));
+            wait_search(editor, screen);
+            key(editor, screen, KeyCode::Enter, KeyModifiers::NONE);
+        };
+        go_local(&mut editor, &mut screen, search);
+        let before = document_text(&editor);
+        run(&mut editor, &mut screen, "5x");
+        find(&mut editor, &mut screen, "pear");
         run(&mut editor, &mut screen, "nNscplum\u{1b}");
-        assert_eq!(practice_text(&editor, search), "A plum and a banana.");
-        assert_eq!(practice_text(&editor, search + 1), "A plum and another plum.");
+        assert_eq!(practice_text(&editor, search), "Edge: a plum and a banana.");
+        assert_eq!(practice_text(&editor, search + 1), "A plum, a banana and another plum.");
+        assert_eq!(practice_text(&editor, search + 2), "");
+        assert_eq!(practice_text(&editor, search + 3), "A green plum and a banana.");
+        assert_eq!(practice_text(&editor, search + 4), "Edge: a banana and a plum.");
         run(&mut editor, &mut screen, "u");
-        assert_eq!(practice_text(&editor, search), "A pear and a banana.");
-        assert_eq!(practice_text(&editor, search + 1), "A pear and another pear.");
-        go(&mut editor, &mut screen, row("4.1 SAVING AND EXITING") + 2);
+        assert_eq!(document_text(&editor), before);
+        assert_eq!(position(&editor), (search, String::new()));
+
+        run(&mut editor, &mut screen, "5x");
+        find(&mut editor, &mut screen, "Edge");
+        run(&mut editor, &mut screen, "sx");
+        let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+        let selected = ready.view.cursors.selections().as_slice();
+        assert_eq!(selected.len(), 2);
+        assert_eq!(ready.document.text().read(selected[0].range()).unwrap(), "Edge: a pear and a banana.\n");
+        assert_eq!(ready.document.text().read(selected[1].range()).unwrap(), "Edge: a banana and a pear.\n");
+        find(&mut editor, &mut screen, "banana");
+        run(&mut editor, &mut screen, "scpeach\u{1b}");
+        assert_eq!(practice_text(&editor, search), "Edge: a pear and a peach.");
+        assert_eq!(practice_text(&editor, search + 1), "A pear, a banana and another pear.");
+        assert_eq!(practice_text(&editor, search + 2), "");
+        assert_eq!(practice_text(&editor, search + 3), "A green pear and a banana.");
+        assert_eq!(practice_text(&editor, search + 4), "Edge: a peach and a pear.");
+        run(&mut editor, &mut screen, "u");
+        assert_eq!(document_text(&editor), before);
+        next(&mut editor, &mut screen, "4.1 ADD TEXT TO SEVERAL LINES", 12);
+
+        let multi = row("task: wash the cups");
+        let before = document_text(&editor);
+        go_local(&mut editor, &mut screen, multi);
+        let range = format!("{},{}x", position(&editor).0, position(&editor).0 + 3);
+        run(&mut editor, &mut screen, &range);
+        assert_eq!(position(&editor), (multi + 3,
+            "task: wash the cups\ntask: open the door\ntask: feed the cat\ntask: read a book\n".into()));
+        find(&mut editor, &mut screen, "task");
+        run(&mut editor, &mut screen, "sI#\u{1b}");
+        for line in multi..multi + 4 {
+            assert!(practice_text(&editor, line).starts_with("#task:"));
+        }
+        assert_eq!(document_text(&editor).lines().count(), before.lines().count());
+        run(&mut editor, &mut screen, "u");
+        assert_eq!(document_text(&editor), before);
+        let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+        assert_eq!(ready.view.cursors.selections().as_slice().len(), 1);
+        assert_eq!(position(&editor), (multi, String::new()));
+        run(&mut editor, &mut screen, "4x");
+        assert_eq!(position(&editor), (multi + 3,
+            "task: wash the cups\ntask: open the door\ntask: feed the cat\ntask: read a book\n".into()));
+        find(&mut editor, &mut screen, "task");
+        run(&mut editor, &mut screen, "sA.\u{1b}");
+        for line in multi..multi + 4 {
+            assert!(practice_text(&editor, line).ends_with('.'));
+        }
+        assert_eq!(document_text(&editor).lines().count(), before.lines().count());
+        run(&mut editor, &mut screen, "u");
+        assert_eq!(document_text(&editor), before);
+        let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+        assert_eq!(ready.view.cursors.selections().as_slice().len(), 1);
+        next(&mut editor, &mut screen, "4.2 EDIT MATCHES IN DIFFERENT COLUMNS", 8);
+
+        let cats = row("Two cat sleep.");
+        go_local(&mut editor, &mut screen, cats);
+        let before = document_text(&editor);
+        run(&mut editor, &mut screen, "3x");
+        find(&mut editor, &mut screen, "cat");
+        run(&mut editor, &mut screen, "sas\u{1b}");
+        assert_eq!(practice_text(&editor, cats), "Two cats sleep.");
+        assert_eq!(practice_text(&editor, cats + 1), "Three red cats wait.");
+        assert_eq!(practice_text(&editor, cats + 2), "Look at the small cats.");
+        assert_eq!(document_text(&editor).lines().count(), before.lines().count());
+        run(&mut editor, &mut screen, "u");
+        assert_eq!(document_text(&editor), before);
+        let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+        assert_eq!(ready.view.cursors.selections().as_slice().len(), 1);
+        next(&mut editor, &mut screen, "4.3 COMMENT AND UNCOMMENT LINES", 7);
+
+        let comment = row("print(\"Hello\")");
+        go_local(&mut editor, &mut screen, comment);
+        let before = document_text(&editor);
+        run(&mut editor, &mut screen, " c");
+        assert_eq!(practice_text(&editor, comment), "# print(\"Hello\")");
+        assert_eq!(practice_text(&editor, comment + 2), "print(\"Goodbye\")");
+        run(&mut editor, &mut screen, " c");
+        assert_eq!(document_text(&editor), before);
+        let first = position(&editor).0;
+        let reverse = format!("{},{first}x", first + 2);
+        run(&mut editor, &mut screen, &reverse);
+        assert_eq!(position(&editor), (comment, "print(\"Hello\")\n\nprint(\"Goodbye\")\n".into()));
+        run(&mut editor, &mut screen, " c");
+        assert_eq!(practice_text(&editor, comment), "# print(\"Hello\")");
+        assert_eq!(practice_text(&editor, comment + 1), "");
+        assert_eq!(practice_text(&editor, comment + 2), "# print(\"Goodbye\")");
+        run(&mut editor, &mut screen, " c\u{1b}");
+        assert_eq!(document_text(&editor), before);
+        next(&mut editor, &mut screen, "5.1 SAVING AND EXITING", 10);
+
+        let final_text = document_text(&editor);
+        assert_eq!(final_text.lines().count(), tutorial.lines().count());
+        for (index, (line, actual)) in tutorial.lines().zip(final_text.lines()).enumerate() {
+            if line == " You have finished the adapted lessons." { break; }
+            if line.starts_with(' ') || line.is_empty() || line.starts_with("CHAPTER ") {
+                // Instruction rows and separators are not practice text.
+                // The only indented practice line is the unchanged line-motion drill.
+                assert_eq!(actual, line, "instruction row {}", index + 1);
+            }
+        }
+
+        // A single x on a heading selects its LF, not the following
+        // Unicode separator. Verify both logical range and painted glyphs.
+        let chapter = row("CHAPTER 5: FILE COMMANDS");
+        run(&mut editor, &mut screen, &format!("{chapter}gggl\u{1b}x"));
+        assert_eq!(position(&editor), (chapter, "CHAPTER 5: FILE COMMANDS\n".into()));
+        let current = screen.rows.iter().position(|line| line.current).unwrap();
+        assert!(screen.rows[current].glyphs.iter().all(|glyph| glyph.selected));
+        let rule = &screen.rows[current + 1];
+        assert!(!rule.glyphs.is_empty());
+        assert!(rule.glyphs.iter().all(|glyph| !glyph.selected));
     }
 
     #[test]
-    fn edusel_jump_back_restores_five_viewport_origins() {
+    fn edusel_undo_after_search_delete_leaves_one_caret_for_line_commands() {
+        for (movement, count) in [(0, 5), (10, 3)] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(Profile::EduSel);
+            editor.open_tutorial().unwrap();
+            let original = document_text(&editor);
+            let start = original.lines().position(|line| line == "Edge: a pear and a banana.").unwrap();
+            let mut screen = Screen::default();
+            let run = |editor: &mut Editor, screen: &mut Screen, sequence: &str| {
+                for ch in sequence.chars() {
+                    key(editor, screen, KeyCode::Char(ch), KeyModifiers::NONE);
+                }
+            };
+            run(&mut editor, &mut screen, &format!("{}gg5x/Edge", start + 1));
+            wait_search(&mut editor, &mut screen);
+            key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+            run(&mut editor, &mut screen, "sd");
+            assert_eq!(document_text(&editor).lines().count(), original.lines().count());
+            let without_matches = document_text(&editor);
+            assert_eq!(without_matches.lines().nth(start), Some(": a pear and a banana."));
+            assert_eq!(without_matches.lines().nth(start + 4), Some(": a banana and a pear."));
+            run(&mut editor, &mut screen, "xd");
+            assert_eq!(document_text(&editor).lines().count(), original.lines().count() - 2);
+
+            run(&mut editor, &mut screen, "u");
+            assert_eq!(document_text(&editor), without_matches);
+            let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+            assert_eq!(ready.view.cursors.selections().as_slice().len(), 1);
+            assert!(ready.view.cursors.selections().primary().is_caret());
+
+            run(&mut editor, &mut screen, "u");
+            assert_eq!(document_text(&editor), original);
+            let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+            let selections = ready.view.cursors.selections();
+            assert_eq!(selections.as_slice().len(), 1);
+            assert!(selections.primary().is_caret());
+            assert_eq!(ready.document.text().line_of(selections.primary().head).unwrap().get(), start as u64);
+
+            if movement != 0 {
+                run(&mut editor, &mut screen, &format!("{movement}j"));
+            }
+            run(&mut editor, &mut screen, &format!("{count}x"));
+            let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+            let selections = ready.view.cursors.selections();
+            assert_eq!(selections.as_slice().len(), 1);
+            let expected: String = original.split_inclusive('\n').skip(start + movement).take(count).collect();
+            assert_eq!(ready.document.text().read(selections.primary().range()).unwrap(), expected);
+            assert_eq!(document_text(&editor), original);
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn edusel_jump_history_restores_five_viewport_origins_in_both_directions() {
         let mut editor = empty_editor();
         editor.input.set_profile(Profile::EduSel);
         editor.open_tutorial().unwrap();
@@ -1687,14 +1974,100 @@ mod tests {
             let top = line - 1 - (5 + line / 30);
             let State::Ready(ready) = editor.buffer_mut().state.as_mut().unwrap() else { panic!("ready"); };
             ready.view.top = top;
-            if line < 210 { expected.push((line, top)); }
+            expected.push((line, top));
         }
-        for origin in expected.iter().rev().take(5) {
+        for origin in expected[..expected.len()-1].iter().rev().take(5) {
             run(&mut editor, &mut screen, "gb");
             assert_eq!(position(&editor), *origin);
         }
         run(&mut editor, &mut screen, "gb");
         assert_eq!(position(&editor), expected[1]);
+        for origin in &expected[2..] {
+            run(&mut editor, &mut screen, "gf");
+            assert_eq!(position(&editor), *origin);
+        }
+        run(&mut editor, &mut screen, "gf");
+        assert_eq!(position(&editor), *expected.last().unwrap());
+        run(&mut editor, &mut screen, "gbgb45gg");
+        let branch = position(&editor);
+        run(&mut editor, &mut screen, "gf");
+        assert_eq!(position(&editor), branch);
+    }
+
+    #[test]
+    fn edusel_mouse_scroll_and_drag_share_jump_history_without_extra_entries() {
+        let mut editor = empty_editor();
+        editor.input.set_profile(Profile::EduSel);
+        editor.open_tutorial().unwrap();
+        let mut screen = Screen::default();
+        let run = |editor: &mut Editor, screen: &mut Screen, keys: &str| {
+            for ch in keys.chars() {
+                key(editor, screen, KeyCode::Char(ch), KeyModifiers::NONE);
+            }
+        };
+        let position = |editor: &Editor| {
+            let State::Ready(ready) = editor.buffer().state() else { panic!("ready"); };
+            (ready.view.head(ready.document.text()).unwrap(), ready.view.top, ready.view.wrap_offset, ready.view.left)
+        };
+        run(&mut editor, &mut screen, "100gg");
+        let initial = position(&editor);
+        let before = document_text(&editor);
+        for _ in 0..10 {
+            send(&mut editor, &mut screen, Event::Mouse(MouseEvent {
+                kind: MouseEventKind::ScrollDown, column: 0, row: 1, modifiers: KeyModifiers::NONE,
+            }));
+        }
+        let scrolled = position(&editor);
+        assert_eq!(initial.0, scrolled.0);
+        assert!(scrolled.1 > initial.1);
+        run(&mut editor, &mut screen, "gb");
+        assert_eq!(position(&editor), initial);
+        run(&mut editor, &mut screen, "gf");
+        assert_eq!(position(&editor), scrolled);
+        let x = screen.gutter + 1;
+        for (kind, row) in [
+            (MouseEventKind::Down(MouseButton::Left), 3),
+            (MouseEventKind::Drag(MouseButton::Left), 4),
+            (MouseEventKind::Drag(MouseButton::Left), 5),
+            (MouseEventKind::Up(MouseButton::Left), 5),
+        ] {
+            send(&mut editor, &mut screen, Event::Mouse(MouseEvent {
+                kind, column: x, row, modifiers: KeyModifiers::NONE,
+            }));
+        }
+        let selected = position(&editor);
+        assert_ne!(selected.0, scrolled.0);
+        assert!(editor.buffer().selected_text().unwrap().is_some_and(|text| !text.is_empty()));
+        run(&mut editor, &mut screen, "gb");
+        assert_eq!(position(&editor), scrolled);
+        run(&mut editor, &mut screen, "gb");
+        assert_eq!(position(&editor), initial);
+        run(&mut editor, &mut screen, "gf");
+        assert_eq!(position(&editor), scrolled);
+        run(&mut editor, &mut screen, "gf");
+        assert_eq!(position(&editor), selected);
+        assert!(editor.buffer().selected_text().unwrap().is_none());
+        run(&mut editor, &mut screen, "gb");
+        assert_eq!(position(&editor), scrolled);
+        send(&mut editor, &mut screen, Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp, column: 0, row: 1, modifiers: KeyModifiers::NONE,
+        }));
+        let branch = position(&editor);
+        run(&mut editor, &mut screen, "gf");
+        assert_eq!(position(&editor), branch);
+        let x = screen.gutter + 1;
+        for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+            send(&mut editor, &mut screen, Event::Mouse(MouseEvent {
+                kind, column: x, row: 3, modifiers: KeyModifiers::NONE,
+            }));
+        }
+        let clicked = position(&editor);
+        assert_ne!(clicked.0, branch.0);
+        run(&mut editor, &mut screen, "gb");
+        assert_eq!(position(&editor), branch);
+        run(&mut editor, &mut screen, "gf");
+        assert_eq!(position(&editor), clicked);
+        assert_eq!(document_text(&editor), before);
     }
 
     #[test]
@@ -2241,7 +2614,7 @@ mod tests {
             }
             assert_eq!(editor.clipboard.internal.as_deref(), Some("ąβ"));
             editor
-                .dispatch(Action::Command(Command::Undo { count: 1 }))
+                .dispatch(Action::Command(Command::Undo { count: 1, primary_caret: false }))
                 .unwrap();
             assert_eq!(document_text(&editor), "ąβ");
             editor.shutdown();
@@ -2337,11 +2710,11 @@ mod tests {
         );
         assert_eq!(document_text(&editor), "selected");
         editor
-            .dispatch(Action::Command(Command::Undo { count: 1 }))
+            .dispatch(Action::Command(Command::Undo { count: 1, primary_caret: false }))
             .unwrap();
         assert_eq!(document_text(&editor), "");
         editor
-            .dispatch(Action::Command(Command::Undo { count: 1 }))
+            .dispatch(Action::Command(Command::Undo { count: 1, primary_caret: false }))
             .unwrap();
         assert_eq!(document_text(&editor), "selected");
         assert_eq!(editor.clipboard.internal.as_deref(), Some("selected"));
@@ -2362,7 +2735,7 @@ mod tests {
             .unwrap();
         assert_eq!(document_text(&editor), "a\u{301}Xb");
         editor
-            .dispatch(Action::Command(Command::Undo { count: 1 }))
+            .dispatch(Action::Command(Command::Undo { count: 1, primary_caret: false }))
             .unwrap();
         assert_eq!(document_text(&editor), "a\u{301}b");
         editor
@@ -2557,7 +2930,7 @@ mod tests {
         assert_eq!(editor.clipboard.internal.as_deref(), Some("C"));
         assert_eq!(fake.0.borrow().as_str(), "B");
         assert_eq!(editor.clipboard.history.texts(), vec!["C", "A"]);
-        editor.dispatch(Action::Command(Command::Undo { count: 1 })).unwrap();
+        editor.dispatch(Action::Command(Command::Undo { count: 1, primary_caret: false })).unwrap();
         assert_eq!(document_text(&editor), "C");
         assert_eq!(editor.clipboard.history.texts(), vec!["C", "A"]);
         editor.dispatch(Action::Clipboard(ClipboardOp::SystemReplace)).unwrap();
@@ -2591,7 +2964,7 @@ mod tests {
             assert_eq!(fake.0.borrow().as_str(), "external");
             // Undo is not coalesced with clipboard history, nor does it
             // allow a later delete to extend the former run.
-            editor.dispatch(Action::Command(Command::Undo { count: 1 })).unwrap();
+            editor.dispatch(Action::Command(Command::Undo { count: 1, primary_caret: false })).unwrap();
             editor.dispatch(Action::Command(Command::Delete {
                 direction, count: 1, group: None,
             })).unwrap();
@@ -2651,7 +3024,7 @@ mod tests {
             key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
             assert!(editor.history_picker.is_none());
             assert_eq!(document_text(&editor), "old\n界");
-            editor.dispatch(Action::Command(Command::Undo { count: 1 })).unwrap();
+            editor.dispatch(Action::Command(Command::Undo { count: 1, primary_caret: false })).unwrap();
             assert_eq!(document_text(&editor), "");
             assert_eq!(editor.clipboard.history.texts(), vec!["old\n界"]);
             editor.shutdown();

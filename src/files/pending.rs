@@ -220,7 +220,11 @@ impl EarlyEdits {
             Command::Undo { .. }
                 | Command::Redo { .. }
                 | Command::JumpBack
+                | Command::JumpForward
+                | Command::SelectObject { .. }
                 | Command::SelectAll
+                | Command::SelectLineRange { .. }
+                | Command::ToggleComment { .. }
                 | Command::DeleteLines { .. }
                 | Command::DeleteMotion { .. }
                 | Command::ReplaceChars { .. }

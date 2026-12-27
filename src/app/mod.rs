@@ -56,7 +56,7 @@ enum State {
 }
 
 fn navigation_only(command: &Command) -> bool {
-    matches!(command, Command::Move { .. } | Command::JumpBack | Command::SelectLines { .. } | Command::SelectAll |
+    matches!(command, Command::Move { .. } | Command::JumpBack | Command::JumpForward | Command::SelectObject { .. } | Command::SelectLines { .. } | Command::SelectLineRange { .. } | Command::SelectAll |
         Command::CancelSelection | Command::CancelInclusiveSelection | Command::BeforeSelection | Command::AfterSelection)
 }
 
@@ -134,6 +134,8 @@ struct Buffer {
     orphaned: bool,
     quit_after_save: bool,
     dragging: bool,
+    drag_jump_recorded: bool,
+    last_mouse_scroll: Option<Instant>,
     running: bool,
 }
 
@@ -173,6 +175,8 @@ impl Buffer {
             orphaned: false,
             quit_after_save: false,
             dragging: false,
+            drag_jump_recorded: false,
+            last_mouse_scroll: None,
             running: true,
         })
     }
@@ -262,8 +266,9 @@ impl Buffer {
         }
         let before = (clipboard.is_some() && clipboard::records_deletion(&command))
             .then(|| ready.document.text().clone());
-        let returning = matches!(command, Command::JumpBack);
-        let placement = if command.records_jump() {
+        let returning = matches!(command, Command::JumpBack | Command::JumpForward);
+        let selecting_object = matches!(command, Command::SelectObject { .. });
+        let placement = if command.records_jump() || returning {
             ready.view.jump_placement(ready.document.text(), size).ok().flatten()
         } else { None };
         let version = ready.document.version();
@@ -282,12 +287,22 @@ impl Buffer {
         if returning && outcome.jump.is_none() { return Ok(message); }
         let reveal = ready.view.reveal_after_command(ready.document.text(), size, outcome.jump, placement).err()
             .map(|error| format!("Edit applied; cursor reveal failed: {error}"));
-        Ok(message.or(reveal))
+        let object_notice = (selecting_object && outcome.unmatched != 0)
+            .then(|| format!("No matching text object at {} selection(s)", outcome.unmatched));
+        Ok(message.or(reveal).or(object_notice))
     }
 
     fn command(&mut self, mut command: Command, clipboard: Option<&mut clipboard::Clipboard>) -> layout::Result<()> {
+        self.last_mouse_scroll = None;
         if let Command::NewLine { language, .. } = &mut command {
             *language = file_kind::FileKind::detect(self.path.as_deref()).indentation();
+        }
+        if let Command::ToggleComment { prefix } = &mut command {
+            let Some(marker) = file_kind::line_comment(self.path.as_deref()) else {
+                self.message = "No line comment syntax for this file type".into();
+                return Ok(());
+            };
+            *prefix = marker;
         }
         let record = clipboard.is_some();
         if !self.deferred.is_empty() && !self.opening_failed() {
@@ -314,7 +329,22 @@ impl Buffer {
             return Ok(());
         }
         match self.state.as_mut().unwrap() {
-            State::Ready(ready) => ready.view.scroll(ready.document.text(), delta, self.size)?,
+            State::Ready(ready) => {
+                let text = ready.document.text();
+                let origin = ready.view.head(text)?;
+                let placement = ready.view.raw_jump_placement();
+                ready.view.scroll(text, delta, self.size)?;
+                if placement != ready.view.raw_jump_placement() {
+                    let now = Instant::now();
+                    let continuing = self.last_mouse_scroll.is_some_and(|last|
+                        now.duration_since(last) < Duration::from_millis(350));
+                    if !continuing {
+                        let event = ready.view.cursors.record_mouse_jump(ready.document.version(), origin);
+                        ready.view.record_jump_placement(event, Some(placement));
+                    }
+                    self.last_mouse_scroll = Some(now);
+                }
+            }
             State::Opening(opening) => {
                 if let Err(error) = opening.scroll(delta) {
                     if error.downcast_ref::<crate::text::TextError>().is_some_and(|e|
@@ -1000,8 +1030,16 @@ impl Buffer {
         match event.kind {
             MouseEventKind::ScrollUp => self.scroll(-3)?,
             MouseEventKind::ScrollDown => self.scroll(3)?,
-            MouseEventKind::Up(MouseButton::Left) => self.dragging = false,
+            MouseEventKind::Up(MouseButton::Left) => {
+                self.dragging = false;
+                self.drag_jump_recorded = false;
+                self.last_mouse_scroll = None;
+            }
             MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left) => {
+                self.last_mouse_scroll = None;
+                if matches!(event.kind, MouseEventKind::Down(_)) || !self.dragging {
+                    self.drag_jump_recorded = false;
+                }
                 if matches!(self.state(), State::Handoff(_)) || (!self.deferred.is_empty() && !self.opening_failed()) {
                     self.message = "Wait for opening before selecting with the mouse".into();
                     return Ok(());
@@ -1018,7 +1056,20 @@ impl Buffer {
                 let byte = row.hit(x);
                 match self.state.as_mut().unwrap() {
                     State::Ready(ready) => {
-                        ready.view.set_caret(ready.document.text(), byte, extend)?;
+                        let text = ready.document.text();
+                        let origin = ready.view.head(text)?;
+                        let placement = ready.view.raw_jump_placement();
+                        let before = ready.view.cursors.selections();
+                        // A mouse selection replaces the old selection set with one range.
+                        let previous = before.primary();
+                        let count = before.as_slice().len();
+                        ready.view.set_caret(text, byte, extend)?;
+                        if !self.drag_jump_recorded && (count != 1
+                            || previous != ready.view.cursors.selections().primary()) {
+                            let event = ready.view.cursors.record_mouse_jump(ready.document.version(), origin);
+                            ready.view.record_jump_placement(event, Some(placement));
+                            self.drag_jump_recorded = true;
+                        }
                         ready.document.break_group();
                     }
                     State::Opening(opening) => opening.click(

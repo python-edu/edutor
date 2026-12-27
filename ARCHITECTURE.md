@@ -472,7 +472,11 @@ whole document. The file layer must serialize save completion; path ownership,
 watch/reload and conflict decisions are not implemented here.
 
 Undo/Redo restore the initiating history entry's selections in the active
-view and return ordered forward/inverse maps for the other views. A group
+view and return ordered forward/inverse maps for the other views. EduSel
+Normal history commands collapse multiple restored selections (carets
+or text ranges) to the primary active endpoint, without changing history
+entries or a single restored selection. Both complete and progressive
+documents use the same cursor-state rule. A group
 token is supplied by the eventual command layer; only contiguous edits from
 the same view and selection state can join. Movement, save and command
 boundaries break groups; timing policy is deferred. The proposed internal
@@ -1187,23 +1191,41 @@ across unavailable pages. Both frontends consume the same resulting ranges.
 
 ### Jump history
 
-The shared cursor state retains a bounded, revision-tagged stack of up to
-five source positions for successful document and counted line jumps.
-Binding gb invokes JumpBack in EduSel Normal mode: pop the last distinct
-position, restore a single caret at that byte offset and clear selection.
+The shared cursor state retains two revision-tagged stacks with a combined
+limit of five positions for successful document and counted line jumps,
+mouse clicks/drag selections and wheel-scroll gestures.
+gb and gf traverse backward and forward in EduSel Normal mode, restoring a
+single caret without selection and moving the departure position to the
+opposite stack. A new jump clears the forward path; ordinary movement does
+not add entries. Both directions are separate from edit Undo/Redo.
 Opaque jump identities associate logical history entries with the shared
-view's bounded history of visible row and horizontal scroll. Ordinary edits
-remap the byte position without changing the saved row. On return, reveal
-uses the recorded row rather than the automatic scroll policy, clamped
-for viewport size and document boundaries. Wrapped views count visual rows.
-Invisible origins have no saved placement and use ordinary reveal.
-Ordinary arrow/letter movements do not create history entries; a return
-does not create another jump. This is separate from edit Undo/Redo.
-Accepted transactions and clipboard insertion map positions through the
-existing change sequence; external revision replacement clears the stack
-on its next use. The stack is view-local and not serialized. Progressive
-opening defers jumps requiring verified coordinates and gb in FIFO order;
-no preview-region coordinates are carried into the full document.
+view's visible row and horizontal scroll. The view retains placement only
+for identities still in the two stacks. On return, reveal uses the recorded
+row rather than automatic scroll policy, clamped to document and viewport
+bounds. Wrapped views count visual rows. Mouse origins and invisible carets retain
+a raw viewport, clamped to the current document on return. A mouse jump can
+share the same caret coordinate as the previous jump. The buffer records one
+entry per drag and coalesces consecutive wheel events within 350 ms.
+Accepted edits, including clipboard insertion and Undo/Redo, remap both
+stacks through the existing change sequence; external revision replacement
+clears both on next use. History is view-local and not serialized.
+Progressive opening defers both directions until verified coordinates are
+available; no preview-region coordinates are carried into the full document.
+
+### Lexical text objects
+
+The EduSel mi/ma prefixes dispatch a shared SelectObject command with
+an object kind and inside/around policy. The grapheme adapter and existing
+word classes locate the current word or WORD, or the nearest matching
+lexical delimiters. Matching brackets of the same type balances nesting
+across lines; repeating a matching bracket selection can expand to its
+same-type parent. Quotes/backticks use line-local pairs and backslash
+escaping. The bounded scan does not materialize the full document; missing
+objects retain their original selection. Normalized multi-selection ranges
+use existing clipboard and editing commands without new edit transactions.
+The operation waits for verified full-document coordinates during opening.
+No syntax parser, LSP or dependency is required; structural tags remain
+planned.
 
 ## Shared selection continuation and save interactions (0.0.13)
 

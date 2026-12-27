@@ -5,10 +5,13 @@ use crate::commands::{Direction, LinePlacement, Motion, WordKind};
 pub enum Op {
     Move(Motion),
     JumpBack,
+    JumpForward,
+    SelectObject(bool), // true = around
     Page(Direction),
     SelectLines(Direction),
     SelectChar,
     SelectAll,
+    ToggleComment,
     Cancel,
     InsertBefore,
     InsertAfter,
@@ -56,6 +59,9 @@ impl Binding {
             Op::New => super::palette::description(super::palette::Id::New, false),
             Op::Close => super::palette::description(super::palette::Id::Close, false),
             Op::GoToLine => "Go to absolute line N (or count then Ctrl+g)",
+            Op::SelectLines(Fw) if profile == Profile::EduSel => {
+                "Select lines forward (N) or absolute range (N,M)"
+            }
             Op::SelectLines(Fw) if profile == Profile::Classic => {
                 "Select lines forward (count then Down)"
             }
@@ -386,6 +392,15 @@ pub static BINDINGS: &[Binding] = &[
         Op::JumpBack
     ),
     bind!(
+        "navigate.jump.forward",
+        "Navigate / Movement",
+        "Visit next jump position",
+        "",
+        "g f",
+        "",
+        Op::JumpForward
+    ),
+    bind!(
         "navigate.page.up",
         "Navigate / Movement",
         "Scroll one page up",
@@ -533,6 +548,24 @@ pub static BINDINGS: &[Binding] = &[
         Op::SelectChar
     ),
     bind!(
+        "navigate.selection.object_inside",
+        "Navigate / Selection",
+        "Select inside text object (then w/W or delimiter)",
+        "",
+        "m i",
+        "",
+        Op::SelectObject(false)
+    ),
+    bind!(
+        "navigate.selection.object_around",
+        "Navigate / Selection",
+        "Select around text object (then w/W or delimiter)",
+        "",
+        "m a",
+        "",
+        Op::SelectObject(true)
+    ),
+    bind!(
         "navigate.selection.all",
         "Navigate / Selection",
         "Select all",
@@ -666,6 +699,15 @@ pub static BINDINGS: &[Binding] = &[
         "O",
         "O",
         Op::OpenLine(LinePlacement::Above)
+    ),
+    bind!(
+        "edit.lines.comment",
+        "Edit / Lines",
+        "Toggle line comments",
+        "",
+        "Space c",
+        "Space c",
+        Op::ToggleComment
     ),
     bind!(
         "edit.lines.delete",

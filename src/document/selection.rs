@@ -161,6 +161,13 @@ impl SelectionSet {
         self.selections[self.primary]
     }
 
+    /// Replace the selection set with a caret at the resolved active endpoint.
+    pub(crate) fn retain_primary_as_caret(&mut self, head: ByteOffset) {
+        self.selections.clear();
+        self.selections.push(Selection::caret(head));
+        self.primary = 0;
+    }
+
     pub fn validate(&self, text: &TextBuffer) -> Result<()> {
         for selection in &self.selections {
             selection.validate(text)?;

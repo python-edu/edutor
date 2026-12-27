@@ -75,8 +75,14 @@ both the starting and destination characters in the selection. Arrows and
 j/k only move. v selects one grapheme forward; vv/vvv extend one
 grapheme at a time, and Nv selects or adds N. gb returns to the preceding jump position without selection,
 including the original column and visible screen row where possible.
-Repeated gb walks back through up to five document-local origins of gg/ge,
-Ngg and counted j/k, separate from Undo.
+Repeated gb walks back through up to five document-local origins of mouse clicks,
+drag selections, wheel-scroll gestures and gg/ge,
+Ngg and counted j/k; gf walks forward through the visited positions. A new
+jump discards the forward path. Both are separate from Undo.
+mi/ma followed by w/W or a delimiter select the inside/whole text object.
+For a word, ma includes nearby horizontal whitespace; delimiters include
+(), [], {}, <>, double/single quotes and backticks. Both opening and closing
+bracket keys are accepted.
 gg/ge select complete lines through the start/end of the
 document, including the current line even without x/X; an existing whole-line
 selection is extended. Esc clears the selection without returning the cursor
@@ -135,8 +141,8 @@ command creates a new editable, initially clean buffer with no backing path.
 It can also be opened from an ordinary editing session. Save As is available;
 the bundled source is never a save target. Every fresh copy opens the same
 plain source text at the beginning of the document. Its introduction
-and four grouped chapters teach EduSel Normal mode: movement and selection,
-editing, scoped search/replace, and finally saving and exiting.
+and five grouped chapters teach EduSel Normal mode: movement and selection,
+editing, scoped search/replace, multiline editing, and finally saving and exiting.
 The remaining Helix lessons are
 explicitly marked as unadapted and may describe unsupported commands.
 The same resource opens in every profile; the editor itself uses the
@@ -151,3 +157,18 @@ before it. In EduSel and Vim, `r` waits for one printable character, including
 the pending replacement. A count replaces that many characters on the same
 line if they fit; a selected range replaces each grapheme and preserves line
 breaks. The whole replacement is one Undo step, leaving Normal mode active.
+
+### Absolute line ranges and comments
+
+EduSel `N,Mx` selects physical lines including both endpoints, in either
+direction (e.g. `30,10x` leaves the active end on line 10).
+`Space c` in EduSel and Vim toggles line comments on all affected lines;
+with a caret it acts on the current line. The file type supplies the marker
+(e.g. # for Python, // for Rust). Blank lines are skipped, one Undo restores
+the entire edit, and unsupported line-comment syntax is reported without
+changing the file. No extra palette command is added.
+
+In EduSel Normal, Undo and Redo (u/U) automatically return to the primary
+cursor when history restores multiple selections, including selected text.
+A subsequent movement or counted line selection starts at this cursor without
+Escape. A single restored text selection retains its direction and range.

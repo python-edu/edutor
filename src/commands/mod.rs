@@ -2,6 +2,7 @@
 //! No terminal, modal profile, key codes, clipboard or rendering dependencies.
 pub(crate) mod grapheme;
 mod motion;
+mod comment;
 mod newline;
 pub use newline::{IndentLanguage, LinePlacement};
 
@@ -28,6 +29,28 @@ pub enum Direction {
 pub enum WordKind {
     Word,
     Broad,
+}
+
+/// A lexical text object, independent of the interaction profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextObject {
+    Word(WordKind),
+    Pair(char, char),
+}
+
+impl TextObject {
+    pub fn from_key(key: char) -> Option<Self> {
+        Some(match key {
+            'w' => Self::Word(WordKind::Word),
+            'W' => Self::Word(WordKind::Broad),
+            '(' | ')' => Self::Pair('(', ')'),
+            '[' | ']' => Self::Pair('[', ']'),
+            '{' | '}' => Self::Pair('{', '}'),
+            '<' | '>' => Self::Pair('<', '>'),
+            '"' | '\'' | '`' => Self::Pair(key, key),
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,10 +117,13 @@ pub enum Command {
         count: u32,
     },
     JumpBack,
+    JumpForward,
+    SelectObject { object: TextObject, around: bool },
     SelectLines {
         direction: Direction,
         count: u32,
     },
+    SelectLineRange { first: u64, last: u64 },
     SelectAll,
     CancelSelection,
     CancelInclusiveSelection,
@@ -122,6 +148,7 @@ pub enum Command {
         group: Option<UndoGroup>,
     },
     DeleteToLineEnd,
+    ToggleComment { prefix: &'static str },
     DeleteMotion {
         motion: Motion,
         count: u32,
@@ -134,9 +161,11 @@ pub enum Command {
     },
     Undo {
         count: u32,
+        primary_caret: bool,
     },
     Redo {
         count: u32,
+        primary_caret: bool,
     },
 }
 
@@ -211,6 +240,9 @@ impl Command {
                 } => "navigate.find.until_backward",
             },
             Self::JumpBack => "navigate.jump.back",
+            Self::JumpForward => "navigate.jump.forward",
+            Self::SelectObject { around: false, .. } => "navigate.selection.object_inside",
+            Self::SelectObject { around: true, .. } => "navigate.selection.object_around",
             Self::SelectLines {
                 direction: Direction::Forward,
                 ..
@@ -219,6 +251,7 @@ impl Command {
                 direction: Direction::Backward,
                 ..
             } => "navigate.selection.line_backward",
+            Self::SelectLineRange { .. } => "navigate.selection.line_forward",
             Self::SelectAll => "navigate.selection.all",
             Self::CancelSelection | Self::CancelInclusiveSelection => "navigate.selection.cancel",
             Self::BeforeSelection => "navigate.selection.before",
@@ -235,6 +268,7 @@ impl Command {
                 ..
             } => "edit.text.delete_backward",
             Self::DeleteToLineEnd => "edit.text.delete_to_line_end",
+            Self::ToggleComment { .. } => "edit.lines.comment",
             Self::DeleteMotion { .. } => "edit.text.delete_motion",
             Self::ChangeLines { .. } => "edit.lines.change",
             Self::DeleteLines { .. } => "edit.lines.delete",
@@ -246,7 +280,11 @@ impl Command {
     /// Motions that preserve an origin in the view's jump history.
     pub fn records_jump(&self) -> bool {
         matches!(self, Self::Move { motion: Motion::DocumentStart | Motion::DocumentEnd
-            | Motion::GoToLine(_) | Motion::LineStartRelative(_), .. })
+            | Motion::GoToLine(_) | Motion::LineStartRelative(_), .. } | Self::SelectLineRange { .. })
+    }
+
+    pub(crate) fn primary_history_caret(&self) -> bool {
+        matches!(self, Self::Undo { primary_caret: true, .. } | Self::Redo { primary_caret: true, .. })
     }
 
     fn validate_count(&self) -> Result<()> {
@@ -258,8 +296,8 @@ impl Command {
             | Self::DeleteLines { count: 0 }
             | Self::DeleteMotion { count: 0, .. }
             | Self::ChangeLines { count: 0 }
-            | Self::Undo { count: 0 }
-            | Self::Redo { count: 0 } => Err(CommandError::ZeroCount),
+            | Self::Undo { count: 0, .. }
+            | Self::Redo { count: 0, .. } => Err(CommandError::ZeroCount),
             _ => Ok(()),
         }
     }
@@ -273,6 +311,8 @@ pub enum CommandError {
     InvalidNewline,
     InvalidReplacement,
     InvalidSelectionMotion,
+    InvalidLineRange,
+    InvalidCommentPrefix,
 }
 pub type Result<T> = std::result::Result<T, CommandError>;
 
@@ -285,6 +325,8 @@ impl fmt::Display for CommandError {
             Self::InvalidNewline => write!(out, "newline must be LF or CRLF"),
             Self::InvalidReplacement => write!(out, "replacement must be a printable character"),
             Self::InvalidSelectionMotion => write!(out, "invalid selection motion"),
+            Self::InvalidLineRange => write!(out, "line range must be within the document"),
+            Self::InvalidCommentPrefix => write!(out, "unsupported line comment prefix"),
         }
     }
 }
@@ -313,6 +355,8 @@ pub const JUMP_LIMIT: usize = 5;
 struct JumpPoint {
     id: u64,
     at: ByteOffset,
+    // A mouse viewport can change while the caret stays at the same byte.
+    mouse: bool,
 }
 
 /// Opaque identity lets a view associate its own scroll placement with a
@@ -320,7 +364,7 @@ struct JumpPoint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JumpEvent {
     Recorded(u64),
-    Returned(u64),
+    Returned { id: u64, origin: u64 },
 }
 
 /// View-owned cursor state; preferred columns are logical grapheme columns,
@@ -334,6 +378,7 @@ pub struct CursorState {
     linewise_selection: bool,
     jump_version: Option<DocumentVersion>,
     jumps: VecDeque<JumpPoint>,
+    forward_jumps: VecDeque<JumpPoint>,
     next_jump_id: u64,
 }
 
@@ -348,6 +393,7 @@ impl CursorState {
             linewise_selection: false,
             jump_version: None,
             jumps: VecDeque::new(),
+            forward_jumps: VecDeque::new(),
             next_jump_id: 0,
         }
     }
@@ -378,14 +424,42 @@ impl CursorState {
         self.linewise_selection = false;
     }
 
+    /// EduSel Normal history must not reactivate multiple edit locations.
+    /// Keep a single restored selection; collapse multiple selections as Escape does.
+    pub(crate) fn set_history_selections(
+        &mut self,
+        text: &crate::text::TextBuffer,
+        selections: SelectionSet,
+        primary_caret: bool,
+    ) {
+        self.set_selections(selections);
+        if primary_caret && self.selections.as_slice().len() > 1 {
+            let head = self.display_head(text, true).unwrap_or(self.selections.primary().head);
+            self.selections.retain_primary_as_caret(head);
+            self.preferred.truncate(1);
+        }
+    }
+
     // Positions are only meaningful in a verified revision. Normal edits
     // remap them; external reloads and progressive coordinate changes reset
     // the history rather than guessing different-file coordinates.
     fn prepare_jumps(&mut self, version: DocumentVersion) {
         if self.jump_version != Some(version) {
             self.jumps.clear();
+            self.forward_jumps.clear();
             self.jump_version = Some(version);
         }
+    }
+
+    fn jump_point(&mut self, at: ByteOffset, mouse: bool) -> JumpPoint {
+        let id = self.next_jump_id;
+        self.next_jump_id = self.next_jump_id.wrapping_add(1);
+        JumpPoint { id, at, mouse }
+    }
+
+    /// The viewport cache retains only the positions still in either direction.
+    pub(crate) fn has_jump(&self, id: u64) -> bool {
+        self.jumps.iter().chain(&self.forward_jumps).any(|point| point.id == id)
     }
 
     fn remember_jump(
@@ -395,28 +469,65 @@ impl CursorState {
     ) -> Result<Option<JumpEvent>> {
         if let Some(origin) = origin
             && origin != self.display_head(text, true)?
-            && self.jumps.back().map(|point| point.at) != Some(origin)
         {
-            if self.jumps.len() == JUMP_LIMIT {
-                self.jumps.pop_front();
+            // A new jump after going back starts a new branch of history.
+            self.forward_jumps.clear();
+            if self.jumps.back().is_some_and(|point| !point.mouse && point.at == origin) {
+                return Ok(None);
             }
-            let id = self.next_jump_id;
-            self.next_jump_id = self.next_jump_id.wrapping_add(1);
-            self.jumps.push_back(JumpPoint { id, at: origin });
-            return Ok(Some(JumpEvent::Recorded(id)));
+            return Ok(Some(self.push_jump(origin, false)));
         }
         Ok(None)
     }
 
+    fn push_jump(&mut self, at: ByteOffset, mouse: bool) -> JumpEvent {
+        self.forward_jumps.clear();
+        if self.jumps.len() == JUMP_LIMIT {
+            self.jumps.pop_front();
+        }
+        let point = self.jump_point(at, mouse);
+        self.jumps.push_back(point);
+        JumpEvent::Recorded(point.id)
+    }
+
+    /// The caller records one actual mouse navigation gesture, including
+    /// scrolling without moving the caret.
+    pub(crate) fn record_mouse_jump(&mut self, version: DocumentVersion, origin: ByteOffset) -> JumpEvent {
+        self.prepare_jumps(version);
+        self.push_jump(origin, true)
+    }
+
+    fn traverse_jump(
+        &mut self, text: &crate::text::TextBuffer, forward: bool,
+    ) -> Result<Option<JumpEvent>> {
+        let current = self.display_head(text, true)?;
+        loop {
+            let point = if forward { self.forward_jumps.pop_back() } else { self.jumps.pop_back() };
+            let Some(point) = point else { return Ok(None) };
+            if point.at == current && !point.mouse { continue; }
+            self.set_selections(SelectionSet::single(text, Selection::caret(point.at))?);
+            let origin = self.jump_point(current, point.mouse);
+            if forward {
+                self.jumps.push_back(origin);
+            } else {
+                self.forward_jumps.push_back(origin);
+            }
+            return Ok(Some(JumpEvent::Returned { id: point.id, origin: origin.id }));
+        }
+    }
+
     fn remap_jumps(&mut self, change: &Outcome) {
         // Never fail an already committed edit due to navigation history.
-        self.jumps = self.jumps.iter()
-            .map(|point| Ok(JumpPoint {
-                id: point.id,
-                at: change.changes.map(point.at, Affinity::After)?,
-            }))
-            .collect::<crate::document::Result<VecDeque<_>>>()
-            .unwrap_or_default();
+        for history in [&mut self.jumps, &mut self.forward_jumps] {
+            *history = history.iter()
+                .map(|point| Ok(JumpPoint {
+                    id: point.id,
+                    at: change.changes.map(point.at, Affinity::After)?,
+                    mouse: point.mouse,
+                }))
+                .collect::<crate::document::Result<VecDeque<_>>>()
+                .unwrap_or_default();
+        }
         self.jump_version = Some(change.version);
     }
 
@@ -433,7 +544,7 @@ impl CursorState {
 pub struct CommandOutcome {
     /// None for navigation, selection or an unavailable Undo/Redo.
     pub document_change: Option<Outcome>,
-    /// Failed character searches keep their original selection.
+    /// Failed character searches or text-object lookups retain their original selection.
     pub unmatched: usize,
     /// Optional viewport association for a recorded or restored jump.
     pub jump: Option<JumpEvent>,
@@ -465,19 +576,34 @@ pub fn execute(
     let origin = if command.records_jump() {
         Some(cursors.display_head(doc.text(), true)?)
     } else { None };
+    let primary_history_caret = command.primary_history_caret();
     let mut jump = None;
     let outcome = match command {
-        Command::JumpBack => {
-            let current = cursors.display_head(doc.text(), true)?;
-            while let Some(point) = cursors.jumps.pop_back() {
-                if point.at != current {
-                    cursors.set_selections(SelectionSet::single(doc.text(), Selection::caret(point.at))?);
-                    jump = Some(JumpEvent::Returned(point.id));
-                    break;
-                }
-            }
+        Command::JumpBack | Command::JumpForward => {
+            jump = cursors.traverse_jump(doc.text(), matches!(command, Command::JumpForward))?;
             doc.break_group();
             None
+        }
+        Command::SelectObject { object, around } => {
+            let text = doc.text();
+            let mut g = Graphemes::new(text)?;
+            let mut selections = Vec::new();
+            let mut unmatched = 0;
+            for &selection in cursors.selections.as_slice() {
+                if let Some(next) = motion::text_object(text, &mut g, selection, object, around)? {
+                    selections.push(next);
+                } else {
+                    selections.push(selection);
+                    unmatched += 1;
+                }
+            }
+            if unmatched < selections.len() {
+                let normalized = SelectionSet::new(text, selections, cursors.selections.primary_index())?;
+                cursors.set_selections(normalized);
+                cursors.inclusive_selection = true;
+            }
+            doc.break_group();
+            return Ok(CommandOutcome { unmatched, ..CommandOutcome::default() });
         }
         Command::InsertText { text, group } => {
             Some(doc.commit(Transaction::replace_selections(
@@ -491,13 +617,23 @@ pub fn execute(
         Command::ReplaceChars { character, count } => {
             Some(replace_characters(doc, view, cursors, character, count)?)
         }
+        Command::ToggleComment { prefix } => {
+            let edits = comment::plan(doc.text(), cursors.selections(), prefix)?;
+            if edits.is_empty() { None } else {
+                Some(doc.commit(Transaction {
+                    expected, view,
+                    selections: cursors.selections().clone(),
+                    edits, after: SelectionAfter::Map, group: None,
+                })?)
+            }
+        }
         Command::NewLine { placement, newline, language } => {
             let transaction = newline::plan(
                 doc.text(), expected, view, &cursors.selections, placement, &newline, language,
             )?;
             Some(doc.commit(transaction)?)
         }
-        Command::Undo { count } | Command::Redo { count } => {
+        Command::Undo { count, .. } | Command::Redo { count, .. } => {
             let undo = matches!(command, Command::Undo { .. });
             let available = if undo {
                 doc.undo_depth()
@@ -828,6 +964,24 @@ pub fn execute(
                 jump,
             });
         }
+        Command::SelectLineRange { first, last } => {
+            let text = doc.text();
+            let low = first.min(last);
+            let high = first.max(last);
+            if low == 0 || high > text.line_count() {
+                return Err(CommandError::InvalidLineRange);
+            }
+            let start = text.line_start(crate::text::LineIndex::new(low - 1))?;
+            let end = text.line_range(crate::text::LineIndex::new(high - 1))?.end();
+            let selection = if first <= last { Selection::new(start, end) } else { Selection::new(end, start) };
+            let selections = SelectionSet::single(text, selection)?;
+            cursors.set_selections(selections);
+            cursors.inclusive_selection = true;
+            cursors.linewise_selection = true;
+            jump = cursors.remember_jump(text, origin)?;
+            doc.break_group();
+            None
+        }
         Command::SelectAll
         | Command::SelectLines { .. }
         | Command::CancelSelection
@@ -843,7 +997,18 @@ pub fn execute(
                 ));
                 primary = 0;
             } else {
-                for &selection in cursors.selections.as_slice() {
+                // Normal-mode Escape returns to one primary cursor. Keep
+                // all edit carets when leaving Insert (CancelSelection).
+                // Otherwise x after a search/undo can select several rows
+                // even though only the primary cursor is displayed.
+                let source = if matches!(command, Command::CancelInclusiveSelection) {
+                    let source = &cursors.selections.as_slice()[primary..=primary];
+                    primary = 0;
+                    source
+                } else {
+                    cursors.selections.as_slice()
+                };
+                for &selection in source {
                     selections.push(match command {
                         Command::SelectLines { direction, count } => {
                             motion::select_lines(doc.text(), selection, direction, count, true)?
@@ -877,7 +1042,7 @@ pub fn execute(
     };
     if let Some(change) = &outcome {
         cursors.remap_jumps(change);
-        cursors.set_selections(change.selections.clone());
+        cursors.set_history_selections(doc.text(), change.selections.clone(), primary_history_caret);
     }
     Ok(CommandOutcome {
         document_change: outcome,

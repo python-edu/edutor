@@ -2,6 +2,39 @@
 
 ## 0.0.22 (development checkpoint)
 
+- EduSel Normal Undo/Redo collapse restored multiple text selections as well
+  as empty carets, so subsequent counted movement and line selection need
+  no Escape after search-and-delete operations.
+
+- Add mouse clicks, drag selections and coalesced wheel scrolling to
+  EduSel jump history; restore even offscreen-caret viewports.
+- Guide editing exercises to the local practice block rather than fixed
+  absolute row numbers. Verify the intermediate insertion result and unchanged
+  instruction rows across the continuous adapted tutorial regression.
+
+- Restore a single primary cursor for EduSel Normal Undo/Redo when the
+  history result consists only of carets. Keep real text selections and
+  remove redundant Escape after multiline tutorial insertion Undo.
+
+- Accept reversed absolute line ranges in EduSel and retain the selection
+  direction; add a Space c line-comment toggle in EduSel and Vim.
+- Practise editing search matches in different columns and toggling comments
+  on single lines and reversed line blocks in tutorial chapter 4.
+
+- Add EduSel N,Mx for inclusive absolute whole-line ranges without the command palette.
+
+- Extend the adapted EduSel tutorial with whole-line deletion/change,
+  copying and pasting, disjoint search scopes and multiline text insertion.
+- Normal-mode Escape returns to the primary cursor after multi-selection
+  editing or Undo; preserve ordinary line selection and counted extension.
+
+- Add EduSel gf to traverse forward through the same five-position jump
+  history, including viewport restoration and branching after a new jump.
+- Add basic mi/ma lexical text objects for words, brackets and quotes with
+  shared multi-selection behavior; teach them before editing in lesson 1.6.
+- Clarify gl and use Esc where a movement demonstration needs a clear
+  comparison. Preserve the remaining adapted exercise flow.
+
 - Teach line boundaries before words; simplify lesson headings and use
   familiar local movements between exercises. Expand Undo/Redo and clarify
   deletion drills, with regression coverage of the actual command sequence.

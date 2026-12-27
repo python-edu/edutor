@@ -310,7 +310,10 @@ impl OpeningView {
         if !super::navigation_only(command) {
             return Err("Read-only preview: source is not UTF-8".into());
         }
-        if matches!(command, Command::JumpBack | Command::SelectAll | Command::Move { motion: Motion::GoToLine(_), .. }) {
+        if matches!(command, Command::SelectObject { .. }) {
+            return Err("Text objects require a verified document".into());
+        }
+        if matches!(command, Command::JumpBack | Command::JumpForward | Command::SelectLineRange { .. } | Command::SelectAll | Command::Move { motion: Motion::GoToLine(_), .. }) {
             return Err("Whole-file selection and exact line jumps require a verified document".into());
         }
         if let Command::Move { motion, behavior, count } = command
@@ -441,7 +444,7 @@ impl OpeningView {
         if self.failure.is_some() {
             return Err("Opening failed".into());
         }
-        if matches!(command, Command::JumpBack) {
+        if matches!(command, Command::JumpBack | Command::JumpForward | Command::SelectObject { .. } | Command::SelectLineRange { .. } | Command::ToggleComment { .. }) {
             return Ok((false, None));
         }
         if let Command::Undo { .. } | Command::Redo { .. } = command {
@@ -461,7 +464,9 @@ impl OpeningView {
                     scrolloff: self.scrolloff,
                     ..View::default()
                 };
-                view.cursors.set_selections(outcome.selections);
+                view.cursors.set_history_selections(
+                    text, outcome.selections, command.primary_history_caret(),
+                );
                 view.reveal(text, size)?;
                 self.active = Some(Region {
                     anchor: outcome.anchor,

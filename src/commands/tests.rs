@@ -232,7 +232,7 @@ fn replacement_is_grapheme_safe_and_undoable_with_multiple_cursors() {
     assert_eq!(contents(&doc), ":x\r\n::");
     assert_eq!(cursors.selections().as_slice(), &[caret(0), caret(5)]);
     assert_eq!(doc.undo_depth(), 1);
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
     assert_eq!(contents(&doc), source);
     assert_eq!(cursors.selections().as_slice(), &[caret(0), sel(8, 6)]);
 
@@ -405,6 +405,114 @@ fn whole_line_repeat_count_direction_empty_line_and_eof() {
 }
 
 #[test]
+fn absolute_line_range_is_inclusive_replaces_selection_and_rejects_invalid_bounds() {
+    let source = "one\r\ntwo\r\n\r\nthree\r\nlast";
+    let (mut doc, mut cursors) = setup(source, vec![caret(0), caret(6)], 0);
+    run(&mut doc, &mut cursors, Command::SelectLineRange { first: 2, last: 4 });
+    assert_eq!(cursors.selections().as_slice().len(), 1);
+    assert_eq!(selected(&doc, &cursors), "two\r\n\r\nthree\r\n");
+    run(&mut doc, &mut cursors, Command::SelectLineRange { first: 4, last: 2 });
+    assert!(cursors.selections().primary().is_backward());
+    assert_eq!(selected(&doc, &cursors), "two\r\n\r\nthree\r\n");
+    let before = cursors.selections().clone();
+    for (first, last) in [(0, 3), (6, 2), (2, 6)] {
+        let version = doc.version();
+        let result = execute(&mut doc, version, VIEW, &mut cursors,
+            Command::SelectLineRange { first, last });
+        assert!(matches!(result, Err(CommandError::InvalidLineRange)));
+        assert_eq!(cursors.selections(), &before);
+    }
+    run(&mut doc, &mut cursors, Command::SelectLineRange { first: 5, last: 5 });
+    assert_eq!(selected(&doc, &cursors), "last");
+    assert_eq!(contents(&doc), source);
+}
+
+#[test]
+fn comment_toggle_preserves_indentation_blank_lines_endings_and_mixed_blocks() {
+    let source = "#!/bin/sh\r\n  echo one\r\n\t# echo two\r\n  \r\nlast";
+    let commented = "#!/bin/sh\r\n  # echo one\r\n\t# # echo two\r\n  \r\n# last";
+    let (mut doc, mut cursors) = setup(source, vec![caret(0)], 0);
+    run(&mut doc, &mut cursors, Command::SelectAll);
+    run(&mut doc, &mut cursors, Command::ToggleComment { prefix: "#" });
+    assert_eq!(contents(&doc), commented);
+    run(&mut doc, &mut cursors, Command::ToggleComment { prefix: "#" });
+    assert_eq!(contents(&doc), source);
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
+    assert_eq!(contents(&doc), commented);
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
+    assert_eq!(contents(&doc), source);
+}
+
+#[test]
+fn comment_toggle_edits_disjoint_lines_once_even_with_multiple_carets() {
+    let source = "ab\ncd\n\n ef";
+    let (mut doc, mut cursors) = setup(source, vec![caret(0), caret(1), caret(8)], 1);
+    run(&mut doc, &mut cursors, Command::ToggleComment { prefix: "//" });
+    assert_eq!(contents(&doc), "// ab\ncd\n\n // ef");
+    run(&mut doc, &mut cursors, Command::ToggleComment { prefix: "//" });
+    assert_eq!(contents(&doc), source);
+}
+
+#[test]
+fn history_primary_caret_prevents_counted_line_selection_from_expanding_at_old_carets() {
+    let source = "a\nb\nc\nd\ne\nf\ng\n";
+    let (mut doc, mut cursors) = setup(source, vec![caret(0), caret(2), caret(4), caret(6)], 0);
+    for text in ["#", " "] {
+        run(&mut doc, &mut cursors, Command::InsertText { text: text.into(), group: None });
+    }
+    assert_eq!(contents(&doc), "# a\n# b\n# c\n# d\ne\nf\ng\n");
+    for _ in 0..2 {
+        run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: true });
+        assert_eq!(cursors.selections().as_slice().len(), 1);
+    }
+    assert_eq!(contents(&doc), source);
+    run(&mut doc, &mut cursors, Command::Redo { count: 2, primary_caret: true });
+    assert_eq!(contents(&doc), "# a\n# b\n# c\n# d\ne\nf\ng\n");
+    assert_eq!(cursors.selections().as_slice().len(), 1);
+    run(&mut doc, &mut cursors, Command::Undo { count: 2, primary_caret: true });
+    assert_eq!(cursors.selections().as_slice(), &[caret(0)]);
+    run(&mut doc, &mut cursors, select_lines(Direction::Forward, 4));
+    assert_eq!(selected(&doc, &cursors), "a\nb\nc\nd\n");
+    assert_eq!(contents(&doc), source);
+}
+
+#[test]
+fn history_primary_caret_collapses_restored_text_ranges_to_active_primary() {
+    let (mut doc, mut cursors) = setup("a\nb\n", vec![sel(0, 1), sel(2, 3)], 1);
+    run(&mut doc, &mut cursors, Command::InsertText { text: "X".into(), group: None });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: true });
+    assert_eq!(cursors.selections().as_slice(), &[caret(2)]);
+    assert_eq!(cursors.selections().primary_index(), 0);
+    run(&mut doc, &mut cursors, Command::Redo { count: 1, primary_caret: true });
+    assert_eq!(contents(&doc), "X\nX\n");
+    assert_eq!(cursors.selections().as_slice(), &[caret(3)]);
+}
+
+#[test]
+fn history_primary_caret_keeps_a_single_restored_selection() {
+    let (mut doc, mut cursors) = setup("abc", vec![sel(0, 2)], 0);
+    run(&mut doc, &mut cursors, delete(Direction::Forward, 1));
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: true });
+    assert_eq!(contents(&doc), "abc");
+    assert_eq!(cursors.selections().as_slice(), &[sel(0, 2)]);
+}
+
+#[test]
+fn normal_escape_keeps_primary_before_selecting_a_single_line() {
+    let source = "one\ntwo\nthree\n";
+    let (mut doc, mut cursors) = setup(source, vec![caret(1), caret(5)], 1);
+    // Multiple line selection is intentional when several carets exist.
+    run(&mut doc, &mut cursors, select_lines(Direction::Forward, 1));
+    assert_eq!(cursors.selections().as_slice(), &[sel(0, 4), sel(4, 8)]);
+    run(&mut doc, &mut cursors, Command::CancelInclusiveSelection);
+    assert_eq!(cursors.selections().as_slice(), &[caret(6)]);
+    run(&mut doc, &mut cursors, select_lines(Direction::Forward, 1));
+    assert_eq!(selected(&doc, &cursors), "two\n");
+    run(&mut doc, &mut cursors, select_lines(Direction::Forward, 1));
+    assert_eq!(selected(&doc, &cursors), "two\nthree\n");
+}
+
+#[test]
 fn edusel_whole_lines_extend_to_document_boundaries() {
     let source = "one\r\ntwo\r\nthree\r\nfour\r\nlast";
     let jump = |motion| movement(motion, SelectionBehavior::LineBoundary, 1);
@@ -483,8 +591,8 @@ fn jump_back_remaps_through_edits_and_rejects_stale_reload_positions() {
     let (mut doc, mut cursors) = setup("one\nabc\nend", vec![caret(5)], 0);
     run(&mut doc, &mut cursors, movement(Motion::GoToLine(0), SelectionBehavior::MoveFromActive, 1));
     run(&mut doc, &mut cursors, Command::InsertText { text: "X".into(), group: None });
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
-    run(&mut doc, &mut cursors, Command::Redo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
+    run(&mut doc, &mut cursors, Command::Redo { count: 1, primary_caret: false });
     run(&mut doc, &mut cursors, Command::JumpBack);
     assert_eq!(cursors.selections().primary(), caret(6));
     assert_eq!(contents(&doc), "Xone\nabc\nend");
@@ -495,6 +603,85 @@ fn jump_back_remaps_through_edits_and_rejects_stale_reload_positions() {
     // Reload retains a valid caret but has no reliable old jump coordinate.
     run(&mut doc, &mut cursors, Command::JumpBack);
     assert_eq!(cursors.selections().primary(), caret(0));
+}
+
+#[test]
+fn jump_forward_traverses_remapped_positions_and_new_jump_discards_future() {
+    let (mut doc, mut cursors) = setup("one\nabc\nend", vec![caret(5)], 0);
+    run(&mut doc, &mut cursors, movement(Motion::GoToLine(2), SelectionBehavior::MoveFromActive, 1));
+    run(&mut doc, &mut cursors, Command::JumpBack);
+    assert_eq!(cursors.selections().primary(), caret(5));
+    run(&mut doc, &mut cursors, Command::InsertText { text: "X".into(), group: None });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
+    run(&mut doc, &mut cursors, Command::Redo { count: 1, primary_caret: false });
+    run(&mut doc, &mut cursors, Command::JumpForward);
+    assert_eq!(cursors.selections().primary(), caret(9));
+    assert!(run(&mut doc, &mut cursors, Command::JumpForward).jump.is_none());
+    run(&mut doc, &mut cursors, Command::JumpBack);
+    assert_eq!(cursors.selections().primary(), caret(6));
+    run(&mut doc, &mut cursors, movement(Motion::GoToLine(0), SelectionBehavior::MoveFromActive, 1));
+    assert!(run(&mut doc, &mut cursors, Command::JumpForward).jump.is_none());
+    assert_eq!(cursors.selections().primary(), caret(0));
+    run(&mut doc, &mut cursors, Command::JumpBack);
+    // External reload is permitted only after the edited document is saved.
+    let saved = doc.snapshot_for_save();
+    doc.mark_saved(&saved).unwrap();
+    doc.reload_clean(TextBuffer::from("new")).unwrap();
+    cursors.set_selections(SelectionSet::single(doc.text(), caret(0)).unwrap());
+    assert!(run(&mut doc, &mut cursors, Command::JumpForward).jump.is_none());
+}
+
+#[test]
+fn text_objects_select_full_words_and_balanced_pairs_from_inside() {
+    let select = |key, around| Command::SelectObject {
+        object: TextObject::from_key(key).unwrap(), around,
+    };
+    for (source, marker, key, inside, around) in [
+        ("a żółty  box", "ół", 'w', "żółty", "żółty  "),
+        ("a red-blue green", "blue", 'W', "red-blue", "red-blue "),
+        ("red blue", "blue", 'w', "blue", " blue"),
+        ("outer (first (żółć) second)", "ół", '(', "żółć", "(żółć)"),
+        ("(outer [inner])", "inner", ']', "inner", "[inner]"),
+        ("(one\r\ntwo)", "two", ')', "one\r\ntwo", "(one\r\ntwo)"),
+        ("a {b} c", "b", '{', "b", "{b}"),
+        ("a <tag> c", "tag", '<', "tag", "<tag>"),
+        (r#"one "a\"b" "other""#, "b", '"', r#"a\"b"#, r#""a\"b""#),
+        ("one 'two' three", "two", '\'', "two", "'two'"),
+        ("one `a+b` three", "+", '`', "a+b", "`a+b`"),
+        ("a () b", ")", '(', "", "()"),
+    ] {
+        let start = source.find(marker).unwrap() as u64;
+        for (enclosing, wanted) in [(false, inside), (true, around)] {
+            let (mut doc, mut cursors) = setup(source, vec![caret(start)], 0);
+            let result = run(&mut doc, &mut cursors, select(key, enclosing));
+            assert_eq!(result.unmatched, 0, "{source}");
+            assert_eq!(selected(&doc, &cursors), wanted, "{source}");
+            assert_eq!(contents(&doc), source);
+            assert_eq!(doc.undo_depth(), 0);
+        }
+    }
+    let (mut doc, mut cursors) = setup("(one (two) three)", vec![caret(7)], 0);
+    run(&mut doc, &mut cursors, select('(', true));
+    assert_eq!(selected(&doc, &cursors), "(two)");
+    run(&mut doc, &mut cursors, select('(', true));
+    assert_eq!(selected(&doc, &cursors), "(one (two) three)");
+    run(&mut doc, &mut cursors, select('(', true));
+    assert_eq!(selected(&doc, &cursors), "(one (two) three)");
+
+    let (mut doc, mut cursors) = setup("((x))", vec![caret(2)], 0);
+    for expected in ["x", "(x)", "(x)"] {
+        run(&mut doc, &mut cursors, select('(', false));
+        assert_eq!(selected(&doc, &cursors), expected);
+    }
+
+    // A missing object does not invent a pair or change the selection.
+    let (mut doc, mut cursors) = setup("a (unfinished", vec![caret(4)], 0);
+    assert_eq!(run(&mut doc, &mut cursors, select('(', false)).unmatched, 1);
+    assert_eq!(cursors.selections().primary(), caret(4));
+    let (mut doc, mut cursors) = setup("[one] [two]", vec![caret(2), caret(8)], 1);
+    run(&mut doc, &mut cursors, select('[', false));
+    assert_eq!(cursors.selections().as_slice(), &[sel(1,4), sel(7,10)]);
+    assert_eq!(cursors.selections().primary_index(), 1);
 }
 
 #[test]
@@ -583,13 +770,13 @@ fn delete_backspace_count_preserve_graphemes_and_original_selection_for_undo() {
     run(&mut doc, &mut cursors, delete(Direction::Forward, 2));
     assert_eq!(contents(&doc), "z");
     assert_eq!(cursors.selections().primary(), caret(0));
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
     assert_eq!(contents(&doc), "e\u{301}🙂z");
     assert_eq!(cursors.selections().primary(), caret(0));
     cursors.set_selections(SelectionSet::single(doc.text(), caret(1)).unwrap());
     run(&mut doc, &mut cursors, delete(Direction::Backward, 1));
     assert_eq!(contents(&doc), "🙂z"); // entire combining grapheme, not just base
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
     assert_eq!(cursors.selections().primary(), caret(1));
 }
 
@@ -601,7 +788,7 @@ fn multiple_deletions_merge_derived_ranges_without_losing_original_carets() {
     assert_eq!(contents(&doc), "ae");
     assert_eq!(cursors.selections().as_slice(), &[caret(1), caret(2)]);
     assert_eq!(doc.undo_depth(), 1);
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
     assert_eq!(cursors.selections(), &before);
     assert_eq!(contents(&doc), "abcdef");
 }
@@ -612,7 +799,7 @@ fn delete_to_line_end_uses_active_endpoint_not_selected_range() {
     run(&mut doc, &mut cursors, Command::DeleteToLineEnd);
     assert_eq!(contents(&doc), "a\r\nnext");
     assert_eq!(cursors.selections().primary(), caret(1));
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
     assert_eq!(contents(&doc), "abcde\r\nnext");
     assert_eq!(cursors.selections().primary(), sel(0, 2));
 }
@@ -623,7 +810,7 @@ fn delete_line_including_last_unterminated_line_or_final_empty_line() {
         let (mut doc, mut cursors) = setup(source, vec![caret(source.len() as u64)], 0);
         run(&mut doc, &mut cursors, Command::DeleteLines { count: 1 });
         assert_eq!(contents(&doc), "a");
-        run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+        run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
         assert_eq!(contents(&doc), source);
         assert_eq!(cursors.selections().primary(), caret(source.len() as u64));
     }
@@ -657,12 +844,12 @@ fn counted_undo_redo_and_group_boundaries() {
         },
     );
     assert_eq!(doc.undo_depth(), 2);
-    let undo = run(&mut doc, &mut cursors, Command::Undo { count: 2 })
+    let undo = run(&mut doc, &mut cursors, Command::Undo { count: 2, primary_caret: false })
         .document_change
         .unwrap();
     assert_eq!(undo.changes.maps().len(), 3);
     assert_eq!(contents(&doc), "");
-    let redo = run(&mut doc, &mut cursors, Command::Redo { count: 20 })
+    let redo = run(&mut doc, &mut cursors, Command::Redo { count: 20, primary_caret: false })
         .document_change
         .unwrap();
     assert_eq!(redo.changes.maps().len(), 3);
@@ -746,11 +933,11 @@ fn shared_operator_and_line_change_are_atomic() {
         },
     );
     assert_eq!(contents(&doc), "βeta\r\nsecond\r\nthird");
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
     assert_eq!(contents(&doc), source);
     run(&mut doc, &mut cursors, Command::ChangeLines { count: 2 });
     assert_eq!(contents(&doc), "\r\nthird");
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
     assert_eq!(contents(&doc), source);
 }
 
@@ -805,7 +992,7 @@ fn line_local_character_word_and_vertical_motion_never_split_crlf() {
         },
     );
     assert_eq!(contents(&doc), "\r\nż\r\nlong word\r\n");
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
     assert_eq!(contents(&doc), source);
     run(
         &mut doc,
@@ -1118,13 +1305,13 @@ fn open_lines_preserve_crlf_indentation_and_undo() {
     run(&mut doc, &mut cursors, newline(LinePlacement::Below, "\r\n", IndentLanguage::Plain));
     assert_eq!(contents(&doc), "  alpha\r\n  \r\n  beta");
     assert_eq!(cursors.selections().primary(), caret(11));
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
     assert_eq!(contents(&doc), source);
     assert_eq!(cursors.selections().primary(), caret(3));
     run(&mut doc, &mut cursors, newline(LinePlacement::Above, "\r\n", IndentLanguage::Plain));
     assert_eq!(contents(&doc), "  \r\n  alpha\r\n  beta");
     assert_eq!(cursors.selections().primary(), caret(2));
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
     assert_eq!(contents(&doc), source);
     assert_eq!(cursors.selections().primary(), caret(3));
 }
@@ -1159,7 +1346,7 @@ fn open_lines_deduplicate_same_row_and_restore_original_carets() {
     assert_eq!(contents(&doc), "\na b\n  \n  c");
     assert_eq!(cursors.selections().as_slice(), &[caret(0), caret(7)]);
     assert_eq!(cursors.selections().primary(), caret(0));
-    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1, primary_caret: false });
     assert_eq!(contents(&doc), "a b\n  c");
     assert_eq!(cursors.selections(), &initial);
 }

@@ -1,6 +1,6 @@
 //! Shared logical motions. Visual lines/cells and wrapped navigation are
 //! intentionally separate from byte and grapheme coordinates.
-use super::{Direction, Motion, Result, WordKind, grapheme::Graphemes};
+use super::{Direction, Motion, Result, TextObject, WordKind, grapheme::Graphemes};
 use crate::{
     document::Selection,
     text::{ByteOffset, ByteRange, LineIndex, TextBuffer},
@@ -129,6 +129,182 @@ fn word_end(g: &mut Graphemes<'_>, mut at: ByteOffset, kind: WordKind) -> Result
         at = g.next(at)?;
     }
     Ok(at)
+}
+
+/// Bound lexical object lookup so an unmatched delimiter in a huge file
+/// cannot scan the entire document synchronously. No whole-file allocation.
+const OBJECT_SCAN_BYTES: u64 = 1024 * 1024;
+
+pub(super) fn text_object(
+    text: &TextBuffer,
+    g: &mut Graphemes<'_>,
+    selection: Selection,
+    object: TextObject,
+    around: bool,
+) -> Result<Option<Selection>> {
+    let mut head = active_grapheme(text, g, selection)?;
+    if !g.is_boundary(head)? { head = g.prev(head)?; }
+    match object {
+        TextObject::Word(kind) => word_object(text, g, head, kind, around),
+        TextObject::Pair(open, close) => {
+            if open != close && !selection.is_caret() {
+                // Check the whole selected range, not only its active end.
+                // This also handles an outer interior that ends at a nested
+                // closing bracket (e.g. the contents of ((x))).
+                let range = selection.range();
+                let edges = if around {
+                    Some((range.start(), g.prev(range.end())?))
+                } else if range.start().get() > 0 {
+                    Some((g.prev(range.start())?, range.end()))
+                } else {
+                    None
+                };
+                if let Some((start, end)) = edges
+                    && start < end
+                    && g.first_char(start)? == Some(open)
+                    && g.first_char(end)? == Some(close)
+                    && bracket_pair(text, g, start, end, open, close)? == Some((start, end))
+                {
+                    if start.get() > 0 {
+                        let before = g.prev(start)?;
+                        if let Some((outer_start, outer_end)) = bracket_pair(text, g, before, end, open, close)? {
+                            return Ok(Some(pair_selection(g, outer_start, outer_end, around)?));
+                        }
+                    }
+                    return Ok(Some(pair_selection(g, start, end, around)?));
+                }
+            }
+            let pair = if open == close {
+                quote_pair(text, g, head, open)?
+            } else {
+                bracket_pair(text, g, head, head, open, close)?
+            };
+            let Some((start, end)) = pair else { return Ok(None) };
+            Ok(Some(pair_selection(g, start, end, around)?))
+        }
+    }
+}
+
+fn pair_selection(
+    g: &mut Graphemes<'_>, start: ByteOffset, end: ByteOffset, around: bool,
+) -> Result<Selection> {
+    Ok(if around {
+        Selection::new(start, g.next(end)?)
+    } else {
+        Selection::new(g.next(start)?, end)
+    })
+}
+
+fn word_object(
+    text: &TextBuffer, g: &mut Graphemes<'_>, head: ByteOffset, kind: WordKind, around: bool,
+) -> Result<Option<Selection>> {
+    let line = text.line_of(head)?;
+    let first = text.line_start(line)?;
+    let last = line_content_end(text, line)?;
+    if head >= last { return Ok(None); }
+    let Some(initial) = class(g, head, kind)? else { return Ok(None) };
+    if initial == Class::Space { return Ok(None); }
+    let mut start = head;
+    while start > first {
+        let prev = g.prev(start)?;
+        if class(g, prev, kind)? != Some(initial) { break; }
+        if head.get() - prev.get() > OBJECT_SCAN_BYTES { return Ok(None); }
+        start = prev;
+    }
+    let mut end = head;
+    while end < last && class(g, end, kind)? == Some(initial) {
+        end = g.next(end)?;
+        if end.get() - head.get() > OBJECT_SCAN_BYTES { return Ok(None); }
+    }
+    if around {
+        // Prefer following horizontal whitespace; at line end include
+        // preceding whitespace instead. Never include a line separator.
+        let word_end = end;
+        while end < last && class(g, end, kind)? == Some(Class::Space) {
+            end = g.next(end)?;
+            if end.get() - head.get() > OBJECT_SCAN_BYTES { return Ok(None); }
+        }
+        if end == word_end {
+            while start > first {
+                let prev = g.prev(start)?;
+                if class(g, prev, kind)? != Some(Class::Space) { break; }
+                if head.get() - prev.get() > OBJECT_SCAN_BYTES { return Ok(None); }
+                start = prev;
+            }
+        }
+    }
+    Ok(Some(Selection::new(start, end)))
+}
+
+/// Locate the nearest containing pair of the requested bracket type.
+/// Same-type nesting is balanced across rows. This is lexical, not a parser.
+fn bracket_pair(
+    text: &TextBuffer, g: &mut Graphemes<'_>, mut at: ByteOffset, head: ByteOffset,
+    open: char, close: char,
+) -> Result<Option<(ByteOffset, ByteOffset)>> {
+    let mut depth = 0u64;
+    let start = loop {
+        if head.get() - at.get() > OBJECT_SCAN_BYTES { return Ok(None); }
+        match g.first_char(at)? {
+            Some(c) if c == open => {
+                if depth == 0 { break at; }
+                depth -= 1;
+            }
+            // On a closing bracket, the cursor belongs to its own pair.
+            Some(c) if c == close && at != head => depth += 1,
+            _ => {}
+        }
+        if at.get() == 0 { return Ok(None); }
+        at = g.prev(at)?;
+    };
+    at = start;
+    depth = 0;
+    while at.get() < text.byte_len() {
+        if at.get() - start.get() > OBJECT_SCAN_BYTES { return Ok(None); }
+        match g.first_char(at)? {
+            Some(c) if c == open => depth += 1,
+            Some(c) if c == close => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok((at >= head).then_some((start, at)));
+                }
+            }
+            _ => {}
+        }
+        at = g.next(at)?;
+    }
+    Ok(None)
+}
+
+/// Single-line quotes/backticks are paired from the start of the row.
+/// An odd run of preceding backslashes escapes a quote.
+fn quote_pair(
+    text: &TextBuffer, g: &mut Graphemes<'_>, head: ByteOffset, quote: char,
+) -> Result<Option<(ByteOffset, ByteOffset)>> {
+    let line = text.line_of(head)?;
+    let first = text.line_start(line)?;
+    let last = line_content_end(text, line)?;
+    if head.get() - first.get() > OBJECT_SCAN_BYTES { return Ok(None); }
+    let mut at = first;
+    let mut start = None;
+    let mut escaped = false;
+    while at < last {
+        if at.get() - first.get() > OBJECT_SCAN_BYTES { return Ok(None); }
+        let c = g.first_char(at)?;
+        if c == Some(quote) && !escaped {
+            if let Some(open) = start.take() {
+                if open <= head && head <= at { return Ok(Some((open, at))); }
+                if at > head { return Ok(None); }
+            } else if at <= head {
+                start = Some(at);
+            } else {
+                return Ok(None);
+            }
+        }
+        escaped = c == Some('\\') && !escaped;
+        at = g.next(at)?;
+    }
+    Ok(None)
 }
 
 /// Fresh, directional word selections. A visible block cursor is not a

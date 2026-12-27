@@ -1,6 +1,6 @@
 //! Cell-grid layout of bounded text windows, shared by frontends.
 use crate::{
-    commands::{CursorState, JumpEvent, JUMP_LIMIT},
+    commands::{CursorState, JumpEvent},
     document::{Selection, SelectionSet},
     text::{ByteOffset, ByteRange, LineIndex, TextBuffer},
 };
@@ -78,6 +78,8 @@ impl Size {
 pub(crate) struct JumpPlacement {
     row: usize,
     left: usize,
+    // A manual viewport or scrolled-away caret is not tied to a visible row.
+    raw: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -139,7 +141,7 @@ impl View {
     }
 
     /// The visible row (including soft wrapping) and horizontal scroll
-    /// at the jump origin. A mouse-scrolled, invisible origin has no placement.
+    /// at the jump origin, or the raw viewport if the caret is offscreen.
     pub(crate) fn jump_placement(&self, text: &TextBuffer, size: Size) -> Result<Option<JumpPlacement>> {
         let head = self.head(text)?;
         let line = text.line_of(head)?.get();
@@ -159,28 +161,45 @@ impl View {
             }
             found
         };
-        Ok(row.map(|row| JumpPlacement { row, left: self.left }))
+        Ok(Some(row.map_or_else(|| self.raw_jump_placement(),
+            |row| JumpPlacement { row, left: self.left, raw: None })))
+    }
+
+    pub(crate) fn raw_jump_placement(&self) -> JumpPlacement {
+        JumpPlacement { row: 0, left: self.left, raw: Some((self.top, self.wrap_offset)) }
+    }
+
+    pub(crate) fn record_jump_placement(&mut self, event: JumpEvent, placement: Option<JumpPlacement>) {
+        if let JumpEvent::Recorded(id) = event {
+            self.jump_viewports.retain(|(id, _)| self.cursors.has_jump(*id));
+            self.jump_viewports.push_back((id, placement));
+        }
     }
 
     pub(crate) fn reveal_after_command(&mut self, text: &TextBuffer, size: Size,
         event: Option<JumpEvent>, origin: Option<JumpPlacement>) -> Result<()> {
         let mut row = None;
-        match event {
-            Some(JumpEvent::Recorded(id)) => {
-                if self.jump_viewports.len() == JUMP_LIMIT { self.jump_viewports.pop_front(); }
-                self.jump_viewports.push_back((id, origin));
-            }
-            Some(JumpEvent::Returned(id)) => {
-                if let Some(index) = self.jump_viewports.iter().position(|(key, _)| *key == id) {
-                    let placement = self.jump_viewports[index].1;
-                    self.jump_viewports.truncate(index);
-                    if let Some(placement) = placement {
+        let mut raw = None;
+        if let Some(event) = event {
+            let recorded = match event {
+                JumpEvent::Recorded(id) => id,
+                JumpEvent::Returned { id, origin } => {
+                    if let Some((_, Some(placement))) = self.jump_viewports.iter().find(|(key, _)| *key == id) {
                         self.left = placement.left;
                         row = Some(placement.row);
+                        raw = placement.raw;
                     }
+                    origin
                 }
-            }
-            None => {}
+            };
+            self.jump_viewports.retain(|(id, _)| self.cursors.has_jump(*id));
+            self.jump_viewports.push_back((recorded, origin));
+        }
+        if let Some((top, wrap_offset)) = raw {
+            self.top = top;
+            self.wrap_offset = wrap_offset;
+            // Do not reveal the caret; scrolling may have put it offscreen.
+            return self.scroll(text, 0, size);
         }
         self.reveal_position(text, size, row)
     }
@@ -811,10 +830,11 @@ mod tests {
             view.set_caret(&text, 50 * 11, false).unwrap();
             view.reveal_after_command(&text, size, Some(JumpEvent::Recorded(1)), saved).unwrap();
             assert_eq!(view.jump_placement(&text, size).unwrap().unwrap().row, 7);
+            let destination = view.jump_placement(&text, size).unwrap();
             view.set_caret(&text, origin, false).unwrap();
-            view.reveal_after_command(&text, size, Some(JumpEvent::Returned(1)), None).unwrap();
+            view.reveal_after_command(&text, size, Some(JumpEvent::Returned { id: 1, origin: 2 }), destination).unwrap();
             assert_eq!(view.jump_placement(&text, size).unwrap(), saved);
-            assert!(view.jump_viewports.is_empty());
+            assert_eq!(view.jump_viewports.front(), Some(&(2, destination)));
             view.set_caret(&text, 0, false).unwrap();
             view.reveal(&text, size).unwrap();
             assert_eq!(view.jump_placement(&text, size).unwrap().unwrap().row, 0);
