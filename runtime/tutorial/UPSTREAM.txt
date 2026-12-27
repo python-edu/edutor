@@ -1,0 +1,10 @@
+Upstream: https://raw.githubusercontent.com/helix-editor/helix/ffcec2edeb996a0169ca50e5d3e707cf1a1fb4b4
+Revision: ffcec2edeb996a0169ca50e5d3e707cf1a1fb4b4
+Original tutorial SHA-256: cf7d95d5453a5c866700cfc426e577fba41dc8ce5370368a3527ea9c29e0aae9
+
+Modified in Edutor: original introductory chapters for movement/selection,
+editing, scoped search/replace and file commands, replacing the upstream
+chapter 1 and earlier adapted word-motion lessons. The remainder beginning
+with upstream lesson 2.1 is marked as a separate unadapted reference and
+retains its previous numbering and body text.
+License: MPL-2.0 (see LICENSE).
