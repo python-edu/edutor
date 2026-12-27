@@ -683,13 +683,20 @@ of a complete formatted document.
 
 Embed a plain UTF-8 tutorial resource without interpreting its contents.
 The resource began as the original Helix tutor, with provenance and MPL-2.0
-license maintained beside it. The introduction and four grouped chapters have been manually adapted for
-EduSel: movement/selection, editing, search/editing, then file commands.
+license maintained beside it. The introduction and five grouped chapters have been manually adapted for
+EduSel: movement/selection, editing, search/editing, multiline editing, then file commands.
 The remaining upstream material is explicitly marked as an unadapted reference.
+The planned layout is one manually maintained resource per profile, with
+EduSel as the reference for equivalent capabilities. Teach only the
+profile's own keys, favouring direct bindings over palette commands.
+The current loader continues to use the EduSel resource until separate
+Classic and Vim lessons are implemented.
 Each invocation opens the exact text in a fresh editable scratch document
 using the ordinary document/view/Undo mechanisms. Start at offset zero and
-retain the current profile. No lesson-specific rendering or validation is
-performed. The regular start-screen shortcuts still use the effective keymap.
+retain the current profile. The tutorial flag prevents both save entry
+points and excludes the scratch buffer from close/quit save decisions.
+Ordinary buffers retain the same safeguards and save-all behaviour.
+No lesson-specific rendering or validation is performed. The regular start-screen shortcuts still use the effective keymap.
 
 ## 9.2 First interactive terminal frontend (0.0.6)
 
@@ -2106,11 +2113,12 @@ cycling or the new tutorial command.
 
 The tutorial lives at `runtime/tutorial/tutorial.txt` and is embedded at
 compile time verbatim. It started as upstream Helix text and is being
-manually adapted; the four introductory chapters use Edutor-specific
+manually adapted; the five introductory chapters use Edutor-specific
 instructions and statically verified line numbers. Transitions land two
 lines below the lesson title; the remaining Helix text is a marked reference appendix. The previous generated Edutor lesson
 template, dynamic route calculations and profile-specific columns are
-superseded. The user can edit a scratch copy and Save As, or
-edit the source file directly and rebuild. No automatic rewriting of its
+superseded; separate profile-specific tutorial resources are planned instead.
+The student can edit a temporary scratch copy, but cannot save
+it; file lessons use other documents. Authors edit the source directly and rebuild. No automatic rewriting of its
 text or active keymap is performed. Release packages carry the source text,
 license and origin information in `tutorial-source/`.

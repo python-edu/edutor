@@ -2,6 +2,14 @@
 
 ## 0.0.22 (development checkpoint)
 
+- Teach direct gn/gp document switching in the EduSel file lessons instead
+  of palette commands; remove cross-profile instructions and move the
+  temporary-tutorial notice to the chapter opening.
+
+- Teach document switching before practicing file saves, reopening, close
+  and quit on separate files. Tutorial buffers remain editable but cannot
+  be saved and close without a save prompt; save-all excludes them.
+
 - EduSel Normal Undo/Redo collapse restored multiple text selections as well
   as empty carets, so subsequent counted movement and line selection need
   no Escape after search-and-delete operations.

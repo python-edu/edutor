@@ -138,15 +138,28 @@ palette shortcut (Classic defaults to Ctrl+:; EduSel and Vim default to :).
 Tab/Shift+Tab and Up/Down move focus; Enter or a mouse click runs the action.
 Open file reuses the ordinary path picker; F1 remains read-only. The tutorial
 command creates a new editable, initially clean buffer with no backing path.
-It can also be opened from an ordinary editing session. Save As is available;
-the bundled source is never a save target. Every fresh copy opens the same
-plain source text at the beginning of the document. Its introduction
+It can also be opened from an ordinary editing session. Save and Save As
+are unavailable for tutorial buffers; close/quit discard their changes
+without a prompt, and wqa skips them. File exercises create ordinary files
+and teach the direct EduSel gn/gp keys before closing a document.
+Use a palette command in the lessons only if there is no direct shortcut.
+Every fresh copy opens the plain source text at the beginning of the document. Its introduction
 and five grouped chapters teach EduSel Normal mode: movement and selection,
-editing, scoped search/replace, multiline editing, and finally saving and exiting.
-The remaining Helix lessons are
-explicitly marked as unadapted and may describe unsupported commands.
-The same resource opens in every profile; the editor itself uses the
-active profile and keymap. Further revisions are manual.
+editing, scoped search/replace, multiline editing, and finally document
+switching, saving, opening, closing and exiting.
+The exercises also cover counted word/WORD motions, replacement of each
+selected character, mixed commented/uncommented blocks and opening a saved
+practice file from a Linux or Windows console. TUTORIAL_STATUS.md compares
+the Helix lessons with the implemented EduSel commands and tracks the
+remaining work independently of the tutorial text.
+The remaining Helix reference keeps only topics or aspects not yet
+taught in the EduSel lessons, with original lesson numbers. Covered
+material, recaps and named registers are removed; the remaining
+commands are not necessarily supported or planned for Edutor.
+Three separate profile-specific tutorials are planned, with EduSel as the
+reference. Do not mix other profiles' keys into its lessons. The current
+loader still opens the EduSel resource in every profile until the other
+two resources are ready. Further revisions are manual.
 
 ### Modal append and character replacement
 

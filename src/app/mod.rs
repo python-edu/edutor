@@ -223,7 +223,7 @@ impl Buffer {
         )
     }
     fn needs_decision(&self) -> bool {
-        self.dirty() || self.orphaned
+        !self.tutorial && (self.dirty() || self.orphaned)
     }
     fn busy(&self) -> bool {
         matches!(self.state(), State::Handoff(_)) || self.export.is_some() || self.save.is_some()
@@ -693,7 +693,7 @@ impl Buffer {
         if matches!(self.state(), State::Handoff(_)) || self.export.is_some() || self.save.is_some()
         {
             self.message = "Wait for the background operation before quitting".into();
-        } else if self.dirty() || self.orphaned {
+        } else if self.needs_decision() {
             self.prompt = Some(Prompt::Quit);
         } else {
             self.running = false;
@@ -701,6 +701,9 @@ impl Buffer {
     }
 
     fn request_save(&mut self, as_new: bool) -> layout::Result<()> {
+        if self.tutorial {
+            return Err("Tutorial is for practice only; use a new document to save files".into());
+        }
         if self.save.is_some() || self.export.is_some() {
             return Err("Wait for the background save".into());
         }
@@ -741,6 +744,9 @@ impl Buffer {
     }
 
     fn choose_save_path(&mut self, path: PathBuf) -> layout::Result<()> {
+        if self.tutorial {
+            return Err("Tutorial is for practice only; use a new document to save files".into());
+        }
         let path = std::path::absolute(path)?;
         let State::Ready(_) = self.state() else {
             return Err("No prepared document".into());

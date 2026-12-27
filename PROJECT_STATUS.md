@@ -1845,3 +1845,28 @@ documents. Single restored selections and stored history remain unchanged.
 Regression cases cover the reported sequence followed by 5x or 10j3x,
 without Escape. The preceding mouse-history patch passed Linux tests
 (251 library, 13 program, 7 CLI); new Cargo and native tests are pending.
+
+### File handling tutorial and scratch lifetime
+
+The Undo multi-selection fix passed native Linux and Windows test matrices
+(253 library tests on both). The missing comment module was subsequently
+committed on develop; Windows synchronization and installation succeeded.
+Expand chapter 5 with real file exercises in the home directory, keeping
+the tutorial open as a reference. Teach next/previous before leaving its
+tab, use the existing save/open/close commands, check actual saved text,
+and reserve quit for the last exercise. The editable tutorial is disposable:
+block save/Save As and save-and-close, skip it on save-all, and suppress
+unsaved-change prompts on close/quit only for tutorial buffers. Ordinary
+documents retain all save and discard safeguards. New native tests pending.
+
+### Profile-specific tutorial direction
+
+The file handling and disposable tutorial patch passed the user's Linux
+matrix (255 library tests, 13 program, 7 CLI). EduSel remains the reference
+tutorial. Plan separate Classic and Vim tutorials with equivalent editing
+capabilities, without mixing their shortcut instructions into EduSel.
+Prefer direct profile bindings throughout the lessons; chapter 5 now uses
+gn/gp for all document switching and reserves palette commands for actions
+without a binding. The file lesson regression follows these exact keys.
+The current resource loader is unchanged until the other tutorials are
+prepared. New Cargo/native verification is pending.

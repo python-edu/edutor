@@ -114,8 +114,9 @@ A blue boat is on the lake.
  w / W  Select forward, including the following spaces.
  e / E  Select forward, without the following spaces.
  b / B  Select backward to the start of the unit.
+ A count selects more units at once: 2w, 3e, 2b (also W, E, B).
 
- 1. Press 132gg, then w. See red.
+ 1. Press 141gg, then w. See red.
     Press w again. Only the hyphen (-) is selected.
     Press w once more. See blue and the next space.
  2. Press gh, Esc, then W. See red-blue and the space.
@@ -126,7 +127,15 @@ A blue boat is on the lake.
  5. Press j, then w. See cat.
     Press gh, Esc, then W. See cat/dog and the spaces.
     Press w twice, then W to compare the quotes.
- 6. Press 5j to reach the next lesson.
+ 6. Press k, gh, Esc, then 2w. See red-.
+    Press gh, Esc, then 2W. See red-blue green and a space.
+ 7. Press gh, Esc, then 3e. See red-blue.
+    Press gh, Esc, then 2E. See red-blue green (no final space).
+ 8. Press gh, Esc, then f, 1, Esc. The cursor is on 1.
+    Press 2b. See .two and the spaces.
+    Press gh, Esc, then f, 1, Esc and 2B.
+    See blue+yellow  one.two and the spaces.
+ 9. Press j, then 5j to reach the next lesson.
 
  [ PRACTICE ]
 red-blue green blue+yellow  one.two  123 abc_12
@@ -141,7 +150,7 @@ cat/dog  "hi!"  x=10  file.txt  a_b  end.
  %      Select the whole document.
  Esc    Clear the selection at the cursor.
 
- 1. Press 154gg, then v. See O.
+ 1. Press 163gg, then v. See O.
     Press v twice more. See On, then One.
  2. Press gh, Esc, then 3v. See the same three letters.
  3. Press x. Press x again: two lines.
@@ -163,7 +172,7 @@ Three books on the shelf.
  w / W  Word / WORD. ma also includes nearby spaces.
  ( [ { < " ' `   Choose the enclosing pair.
 
- 1. Press 189gg, then 2l, Esc and miw. See apple.
+ 1. Press 198gg, then 2l, Esc and miw. See apple.
     Press Esc, then maw. See apple and the space.
  2. Press j, then miW. See red-blue.
     Press Esc, then maW. See red-blue and the space.
@@ -203,7 +212,7 @@ CHAPTER 2: EDITING TEXT AND CODE
 
  2.1 REPLACING, UNDO AND REDO
 
- r      Replace the character at the cursor.
+ r      Replace the character at the cursor or each selected character.
  u      Undo the last edit.
  U      Redo the last undone edit.
 
@@ -215,7 +224,10 @@ CHAPTER 2: EDITING TEXT AND CODE
     Press U twice. See those edits return.
  4. Press 3u to undo all three edits.
     Press 3U to redo them. Compare with the result.
- 5. Press 8j to continue.
+ 5. Press gh, Esc, then w and e. Select cat.
+    Press r*. See A *** naps on a warm mat.
+    Press u. The word cat returns in one step.
+ 6. Press 8j to continue.
 
  [ PRACTICE ]
 A cax naps on a warm max. The dog runs in the grxss.
@@ -363,7 +375,7 @@ CHAPTER 4: MULTILINE EDITING
  A      Start typing at the end of each selected line.
  Esc    Return to Normal mode. Undo keeps one cursor after I/A.
 
- 1. Move to the first practice line. If it is line 378, type 378,381x.
+ 1. Move to the first practice line. If it is line 390, type 390,393x.
     Press /, type task, then Enter. Press s.
  2. Press I, type #, then Esc.
     Every line now starts with #.
@@ -404,11 +416,16 @@ Look at the small cat.
 
  1. Move to the first practice line. Press Space c.
     See # before the first line. Press Space c to remove it.
- 2. If the first line is 414, type 416,414x. Select backwards.
+ 2. If the first line is 431, type 433,431x. Select backwards.
     Press Space c. Both lines are commented.
     Press Space c again. Both lines are uncommented.
     Press Esc.
- 3. Press 10j to continue.
+ 3. Press Space c. Only the first line is commented.
+    Select the same range backwards again, then press Space c.
+    See # # before Hello and # before Goodbye.
+    Press Space c again. Only the first line has #.
+    Press Esc, then Space c to uncomment it.
+ 4. Press 13j to continue.
 
  [ PRACTICE ]
 print("Hello")
@@ -419,21 +436,88 @@ print("Goodbye")
 CHAPTER 5: FILE COMMANDS
 ─────────────────────────────────────────────────────────────────
 
- 5.1 SAVING AND EXITING
+ The tutorial cannot be saved. Closing it discards your changes.
+ Keep it open until the end of this chapter.
 
- Press : to open the command palette. Press Esc to close it.
+ 5.1 SWITCHING BETWEEN DOCUMENTS
 
- :w       Enter    Save the file.
- :w PATH  Enter    Save to a new file.
- :q       Enter    Close the file.
- :qa      Enter    Quit Edutor.
- :wq      Enter    Save and close the file.
- :wqa     Enter    Save all files and quit.
- :q!      Enter    Close without saving.
- :qa!     Enter    Quit without saving.
+ gn       Next document.
+ gp       Previous document.
+ :new     Open a new empty document.
 
- The tutorial is a scratch document. To keep your changes,
- use :w with a new file name.
+ 1. Press :, type new, then Enter. See a new tab.
+    Finish later palette commands with Enter.
+ 2. Press gp to return to [Tutorial].
+ 3. Press gn, then gp.
+
+ Repeat gn or gp to find the right tab if other files are open.
+
+
+ 5.2 COPY TEXT TO A NEW FILE
+
+ :w PATH  Save to a new file.
+ :w       Save changes.
+
+ 1. Move to the practice line. Press gh, Esc, gl, then y.
+ 2. Press gn, then p. Run :w ~/test.txt. Wait for Saved.
+ 3. Press gp to return.
+
+ The files go in your home folder (~).
+ If asked to replace a file, press Esc and choose an unused name.
+ Use that name in later steps.
+
+ [ PRACTICE ]
+A small cat.
+
+
+ 5.3 WORKING WITH TWO FILES
+
+ 1. Move to the practice line. Press gh, Esc, gl, then y.
+ 2. Run :new, then press p. Run :w ~/note.txt. Wait for Saved.
+ 3. Press gp, gn, then gn to return to [Tutorial].
+
+ [ PRACTICE ]
+My notes.
+
+
+ 5.4 OPENING, SAVING AND CLOSING
+
+ :o PATH  Open a file.
+ :o Tab   File picker.
+ :q       Close the file.
+ :q!      Discard and close.
+ :wq      Save and close.
+
+ Check the active tab before closing a file.
+
+ 1. Press gn. Press A, type a space and It runs. Press Esc.
+    Run :w, then :q after Saved.
+ 2. Run :o ~/test.txt. See A small cat. It runs.
+    Try :o Tab, then Esc.
+ 3. Press gp. Press A, type X, then Esc.
+    Run :q, then d. Run :o ~/note.txt. See My notes.
+ 4. Press A, type a space and Done. Press Esc. Run :wq.
+ 5. Run :o ~/note.txt. See My notes. Done.
+    Press A, type X, then Esc. Run :q! and press gn.
+
+
+ 5.5 SAVING ALL FILES AND EXITING
+
+ :qa      Quit (ask about unsaved files).
+ :wqa     Save changed files and quit.
+ :qa!     Quit without saving.
+
+ Only do this exercise if your own documents are closed.
+
+ 1. Run :o ~/note.txt. Check: My notes. Done.
+    Press A, type a space and All done. Press Esc.
+ 2. Press gp. Press A, type a space and The end. Press Esc.
+ 3. Run :wqa.
+ 4. In a terminal, open test.txt with one of these commands:
+    Linux:   ed "$HOME/test.txt"
+    Windows: edutor "$HOME/test.txt"
+    Check The end. Run :o ~/note.txt and check All done.
+    Use your chosen filenames if they differ. Run :qa to exit.
 
  You have finished the adapted lessons.
 
@@ -441,141 +525,11 @@ CHAPTER 5: FILE COMMANDS
 =               REFERENCE: UNADAPTED HELIX LESSONS              =
 =================================================================
 
- The rest is the original Helix material, with its previous
- numbering. It is not yet a guide to Edutor; some commands
- do not work in Edutor. Further lessons will be adapted later.
-
-
-=================================================================
-=                   2.1 MORE INSERT COMMANDS                    =
-=================================================================
-
- As you saw, you can type i to enter Insert mode at the current
- position of the cursor. There are a few other ways you can
- enter Insert mode at different locations.
-
- Common examples of insertion commands include:
-   i - Insert before the selection.
-   a - Insert after the selection. (a means 'append')
-   I - Insert at the start of the line.
-   A - Insert at the end of the line.
-
- 1. Move to anywhere in the line marked '-->' below.
- 2. Type A (Shift-a), your cursor will move to the end of
-    the line and you will be able to type.
- 3. Type the text necessary to match the line below.
-
- --> This sentence is miss
-     This sentence is missing some text.
-
-=================================================================
-=                      2.2 OPENING LINES                        =
-=================================================================
-
- Type o to add a newline and insert below the cursor.
- Type O to add a newline and insert above the cursor.
-
- 1. Move the cursor to the line marked '-->' below.
- 2. Type o to open a line below and type your answer.
-
- --> What is the best editor?
-
-
-
-
-
-
-
-
-
-
-
-=================================================================
-=                        CHAPTER 2 RECAP                        =
-=================================================================
-
- * Type a to append to the selection.
-
- * Type I to enter Insert mode at the first non-whitespace
-   character at the start of a line.
-
- * Type A to enter Insert mode at the end of a line.
-
- * Use o and O to open lines below and above the cursor respectively.
-
-
-
-
-
-
-
-
-
-
-=================================================================
-=                  3.1 MOTIONS AND SELECTIONS                   =
-=================================================================
-
- Type w to select forward until the next word.
-
- The d key doesn't actually delete the character at the cursor,
- it deletes all selected text. Your cursor is like a
- single-character selection.
-
- 1. Move the cursor to the line marked '-->' below.
- 2. Move to the beginning of a word that needs to be deleted.
- 3. Type w to select until the beginning of the next word.
- 4. Type d to delete the selection.
- 5. Repeat for all extra words in the line.
-
- --> This sentence pencil has vacuum extra words in the it.
-     This sentence has extra words in it.
-
-
-
-
-=================================================================
-=                    3.2 THE CHANGE COMMAND                     =
-=================================================================
-
- Type c to change the current selection.
-
- The change command deletes the current selection and enters
- Insert mode, so it is a very common shorthand for di.
-
- 1. Move the cursor to the line marked '-->' below.
- 2. Move to the start of an incorrect word and type e to
-    select it.
- 3. Type c to delete the word and enter Insert mode.
- 4. Type the correct word.
- 5. Repeat until the line matches the line below it.
-
- --> This paper has heavy words behind it.
-     This sentence has incorrect words in it.
-
-
-
-
-=================================================================
-=                   3.3 COUNTS WITH MOTIONS                     =
-=================================================================
-
- Type a number before a motion to repeat it that many times.
-
- 1. Move the cursor to the line marked '-->' below.
- 2. Type 2w to move 2 words forward.
- 3. Type 3e to move to the end of the third word forward.
- 4. Type 2b to move 2 words backwards.
- 5. Try the above with different numbers.
-
- --> This is just a line with words you can move around in.
-
-
-
-
-
-
-
+ The remaining topics include alternative editing designs.
+ Some commands differ from Edutor or are not implemented.
+ This is reference material, not an Edutor exercise.
+ See TUTORIAL_STATUS.md in the repository to distinguish gaps
+ from deliberate design differences.
 
 
 =================================================================
@@ -595,164 +549,24 @@ CHAPTER 5: FILE COMMANDS
 
  --> Remove the FOO BAR distracting words BAZ BIZ from this line.
 
-
-
-
-
-
 =================================================================
-=                     3.5 SELECTING LINES                       =
+=                    3.6 REVERSING SELECTIONS                   =
 =================================================================
 
- Type x to select a whole line. Type x again to select the next.
-
- 1. Move the cursor to the second line marked '-->' below.
- 2. Type x to select the line, and d to delete it.
- 3. Move to the fourth line.
- 4. Type x twice or type 2x to select 2 lines, and d to delete.
-
- --> 1) Roses are red,
- --> 2) Mud is fun,
- --> 3) Violets are blue,
- --> 4) I have a car,
- --> 5) Clocks tell time,
- --> 6) Sugar is sweet,
- --> 7) And so are you.
-
- Note: X works similarly to x although it doesn't extend to
-       subsequent lines. X on an empty line does nothing.
+ Press Alt-; to reverse a selection (swap its cursor and anchor).
 
 =================================================================
-=                   3.6 COLLAPSING SELECTIONS                   =
+=              4.2 DELETE OR CHANGE WITHOUT COPYING             =
 =================================================================
 
- Type ; to collapse selections to single cursors.
-
- Sometimes, you want to deselect without having to move the
- cursor(s). This can be done using the ; key.
-
- 1. Move the cursor to the line marked '-->' below.
- 2. Use the motions you have learned to move around the line,
-    and try using ; to deselect the text after it is selected
-    by the motions.
-
- --> This is an error-free line with words to move around in.
-
- Note: This works the same in Select mode.
- Note: Another related command is Alt-; which flips the direction
-       of the selection (flips the selection's cursor and anchor).
-
-
+ Whenever you delete or change text, Helix will copy the
+ altered text. Use Alt-d / Alt-c instead to avoid this.
 
 =================================================================
-=                        CHAPTER 3 RECAP                        =
+=                    4.3 SEARCHING BACKWARDS                    =
 =================================================================
 
- * Type w to select forward until the next word.
-   * Type e to select to the end of the current word.
-   * Type b to select backward to the start of the current word.
-   * Use uppercase counterparts, W,E,B, to traverse WORDS.
-
- * Type d to delete the entire selection.
-   * Type c to delete the selection and enter Insert mode.
-
- * Type a number before a motion to repeat it that many times.
-
- * Type v to enter Select mode, where all motions extend the
-   selection.
-
- * Type x to select the entire current line. Type x again to
-   select the next line.
-
- * Type semicolon ( ; ) to collapse selection.
-
-=================================================================
-=                         4.1 UNDOING                           =
-=================================================================
-
- Type u to undo. Type U to redo.
-
- 1. Move the cursor to the line marked '-->' below.
- 2. Move to the first error, and type d to delete it.
- 3. Type u to undo your deletion.
- 4. Fix all the errors on the line.
- 5. Type u several times to undo your fixes.
- 6. Type U (Shift-u) several times to redo your fixes.
-
- --> Fiix the errors on thhis line and reeplace them witth undo.
-
-
-
-
-
-
-
-
-=================================================================
-=                 4.2 COPYING AND PASTING TEXT                  =
-=================================================================
-
- Type y to yank (copy) the selection.
- Type p to paste the yanked selection after the cursor.
- Type P to paste the yanked text before the cursor.
-
- 1. Move the cursor to the line marked '-->' below.
-    Make sure your cursor is on the "b" of banana.
- 2. Type w to select "banana" and y to yank it.
- 3. Move to the space between "2" and "3" and type p to paste.
- 4. Repeat between "3" and "4".
-
- --> 1 banana 2 3 4
-     1 banana 2 banana 3 banana 4
-
- Note: Whenever you delete or change text, Helix will copy the
-       altered text. Use Alt-d / Alt-c instead to avoid this.
- Note: Helix doesn't share the system clipboard by default. Type
-       Space + y / p to yank / paste on the system's clipboard.
-
-=================================================================
-=                     4.3 SEARCHING IN FILE                     =
-=================================================================
-
- Type / to search forward in file, Enter to confirm search.
- Type n to go to the next search match.
- Type N to go to the previous search match.
-
- 1. Type / and type in a common word, like 'banana'.
- 2. Press Enter to confirm the search.
- 3. Use n and N to cycle through the matches.
-
- Searching uses regular expressions, allowing you to target more
- complex expressions, which you'll learn about in the lesson on
- the select command.
-
- Note: To search backwards, type ? (Shift-/).
- Note: Unlike Vim, ? doesn't change the search direction.
-       N always goes backwards and n always goes forwards.
-
-
-
-=================================================================
-=                        CHAPTER 4 RECAP                        =
-=================================================================
-
- * Type u to undo. Type U to redo.
-
- * Type y to yank (copy) text and p to paste.
-   * Use Space + y and Space + p to yank / paste on the system
-     clipboard.
-
- * Type / to search forward in file, and ? to search backwards.
-   * Use n and N to cycle through search matches.
-
-
-
-
-
-
-
-
-
+ To search backwards, type ? (Shift-/).
 
 =================================================================
 =                     5.1 MULTIPLE CURSORS                      =
@@ -777,28 +591,6 @@ CHAPTER 5: FILE COMMANDS
  Note: Press Alt-C to do the same above the cursor.
 
 =================================================================
-=                    5.2 THE SELECT COMMAND                     =
-=================================================================
-
- Type s to select matches in the selection.
-
- 1. Move the cursor to the line marked '-->' below.
- 2. Type x to select the line.
- 3. Type s. A prompt will appear.
- 4. Type 'apples' and press Enter. Both occurrences of
-    'apples' in the line will be selected.
- 5. You can now type c and change 'apples' to something else,
-    like 'oranges'.
- 6. Press Escape to exit Insert mode.
- 7. Type , to remove the second cursor.
-
- --> I like to eat apples since my favorite fruit is apples.
-     I like to eat oranges since my favorite fruit is oranges.
-
-
-
-
-=================================================================
 =                    5.3 SELECTING VIA REGEX                    =
 =================================================================
 
@@ -813,11 +605,6 @@ CHAPTER 5: FILE COMMANDS
 
  --> This  sentence has   some      extra spaces.
      This sentence has some extra spaces.
-
- Note: If you want to perform find-and-replace, the select
-       command is the way to do it. Select the text you want
-       to replace in — type % to select the whole file — and
-       then perform the steps explained above.
 
 
 =================================================================
@@ -865,72 +652,6 @@ CHAPTER 5: FILE COMMANDS
        This is also true for future Alt- commands.
 
 =================================================================
-=                        CHAPTER 5 RECAP                        =
-=================================================================
-
- * Type C to duplicate the cursor to the next suitable line
-   and Alt-C for previous suitable line.
-
- * Type s to select all instances of a regex pattern inside
-   the current selection.
-
- * Type & to align selections.
-
- * Press Alt-s to split the selection into lines.
-
-
-
-
-
-
-
-
-
-=================================================================
-=                 6.1 SELECTING TO A CHARACTER                  =
-=================================================================
-
- Type f<ch> to select up to and including (find) a character.
- Type t<ch> to do the same, but not including (till) a character.
- Type uppercase F / T to do the same backwards.
-
- 1. Move the cursor to the line marked '-->' below. Place the
-    cursor on the first dash.
- 2. Type f[ to select to the square bracket.
- 3. Type d to delete your selection.
- 4. Go to the end of the line and repeat with F].
- 5. Move to the second line marked '-->', just after the arrow.
- 6. Use t and T to delete the dashes around the sentence.
-
- --> -----[Free this sentence of its brackets!]-----
- --> ------Free this sentence of its dashes!------
-
- Note: Unlike Vim, Helix doesn't limit these commands to the
-       current line. It searches for the character in the file.
-
-=================================================================
-=                    6.2 THE REPLACE COMMAND                    =
-=================================================================
-
- Type r<ch> to replace all selected characters with <ch>.
-
- 1. Move to the second line of the table, place the cursor on the
-    first =.
- 2. Type t| (Shift-\) to select the = separator.
- 3. Type r- to replace the separator with dashes.
-
-
- | Month | Days |
- |=======|------|
- | Jan   | 31   |
- | Feb   | 28   |
- | Mar   | 31   |
- | ...   | ...  |
-
-
-
-
-=================================================================
 =                         6.3 REPETITION                        =
 =================================================================
 
@@ -946,34 +667,6 @@ CHAPTER 5: FILE COMMANDS
      insertions like changing words, or repeat selections like
      f / t.
 
-
-
-
-
-
-
-=================================================================
-=                        CHAPTER 6 RECAP                        =
-=================================================================
-
- * Type f / F to extend selection up to & including a character.
-   * Type t / T to extend selection until a character.
-
- * Type r to replace selected characters.
-
- * Type . to repeat the last insertion.
-   * Press Alt-. to repeat the last f / t selection.
-
-
-
-
-
-
-
-
-
-
-
 =================================================================
 =                  7.1 REPLACE WITH YANKED TEXT                 =
 =================================================================
@@ -988,13 +681,6 @@ CHAPTER 5: FILE COMMANDS
 
  --> I like watermelons because oranges are refreshing.
      I like watermelons because watermelons are refreshing.
-
-
-
-
-
-
-
 
 =================================================================
 =                       7.2 JOINING LINES                       =
@@ -1012,11 +698,6 @@ onto other
 lines.
 
      This sentence is spilling over onto other lines.
-
-
-
-
-
 
 =================================================================
 =                      7.3 INDENTING LINES                      =
@@ -1036,10 +717,6 @@ lines.
      are indented
      much better.
 
-
-
-
-
 =================================================================
 =               7.4 INCREMENTING AND DECREMENTING               =
 =================================================================
@@ -1058,63 +735,14 @@ lines.
  --> 3) Another point.
  --> 6) Last point.
 
-
-
-
-
 =================================================================
-=                        CHAPTER 7 RECAP                        =
-=================================================================
-
- * Type R to replace the selection with yanked text.
-
- * Type J to join lines in selection.
-
- * Type > and < to indent / unindent lines.
-
- * Press Ctrl-a to increment the selected number.
-   * Press Ctrl-x to decrement the selected number.
-
-
-
-
-
-
-
-
-
-
-=================================================================
-=                         8.1 REGISTERS                         =
-=================================================================
-
- Registers are containers identified by a character for storing
- things like yanked text. Registers are also used to store the
- most recent search term as well as macros, which you'll learn
- about in the next section.
-
- Type "<ch> to select register <ch>.
-
- 1. Move the cursor to the line marked '-->' below.
- 2. Type w to select "watermelons" and yank with y.
- 3. Type w to select "bananas".
- 4. Change to register b with "b and yank with y.
- 5. Select "mangoes" and type R to replace it with "watermelons".
- 6. Select "pineapples" then type "b R to replace with "bananas".
-
- --> I like watermelons and bananas because my favorite fruits
-     are mangoes and pineapples.
-
-
-=================================================================
-=                          8.2 MACROS                           =
+=                           8.2 MACROS                          =
 =================================================================
 
  Macros are a way to record a set of actions you want to repeat.
- You can also record macros to a specific register (default @).
  Type Q to start recording a macro - you should see a popup at
  the bottom of your screen. Type Q again to stop recording.
- Type q to repeat the macro from register @ (the default).
+ Type q to repeat the macro.
 
  1. Move the cursor to the first line marked '-->' below.
     Ensure your cursor is on the '>' of the arrow.
@@ -1127,28 +755,6 @@ lines.
  --> ... sentence doesn't have its first and last ... .
  --> ... sentence doesn't have its first and last ... .
      This sentence doesn't have its first and last word.
-
-=================================================================
-=                        CHAPTER 8 RECAP                        =
-=================================================================
-
- * Type " to select a different register.
-
- * Type Q to start and stop recording a macro to a register,
-   the default being @.
-
- * Type q to replay a macro from @ or the selected register.
-
-
-
-
-
-
-
-
-
-
-
 
 =================================================================
 =                  9.1 SEARCHING FOR SELECTIONS                 =
@@ -1191,30 +797,12 @@ lines.
  --> because a cat's the only bat
  --> who knows where it's at.
 
-
-
-
 =================================================================
-=                     9.3 USING THE JUMPLIST                    =
+=                      9.3 MANUAL JUMP MARK                     =
 =================================================================
-
- Helix can keep track of "jumps" which are big movements, like
- searching or jumping to the definition of a function in code. It
- stores these in what's called the jumplist.
 
  Press Ctrl-s to manually save your current position to
  the jumplist.
-
- Press Ctrl-i ("in") and Ctrl-o ("out") to move forward and
- backwards in the jumplist respectively.
-
- 1. Press Ctrl-s somewhere.
- 2. Move far away in the file.
- 3. Press Ctrl-o (just once!) to come back to where you saved.
-
-
-
-
 
 =================================================================
 =             9.4 JUMP WITH TWO-CHARACTER LABELS                =
@@ -1237,28 +825,6 @@ lines.
      There may be many such lines
      But you really want to jump here!
      This is fast with the 2-character labels.
-
-=================================================================
-=                        CHAPTER 9 RECAP                        =
-=================================================================
-
- * Type * to set the search register to the primary selection.
-
- * Type n / N in Select mode to add selections on each search
-   match.
-
- * Press Ctrl-s to save position to the jumplist.
-   * Press Ctrl-i and Ctrl-o to go forward and backward in the
-     jumplist.
-
- * Type gw to enable 2-character labels, and any 2 characters to
-   jump to the corresponding label, or ESC to drop the labels.
-
-
-
-
-
-
 
 =================================================================
 =             10.1 CYCLING AND REMOVING SELECTIONS              =
@@ -1296,13 +862,6 @@ lines.
 
  --> Jumping through the water,
  --> daring to know.
-
-
-
-
-
-
-
 
 =================================================================
 =                     10.3 CHANGING CASE                        =
@@ -1346,96 +905,6 @@ lines.
 these are sentences. some sentences don't start with uppercase
 letters! that is not good grammar. you can fix this.
 
-
-
-=================================================================
-=                        CHAPTER 10 RECAP                       =
-=================================================================
-
- * Use ) and ( to cycle the primary selection back and forward
-   through selections respectively.
-   * Press Alt-, to remove the primary selection.
-   * Press Alt-) and Alt-( to cycle the content of the selections.
-
- * Type ~ to alternate case of selected letters.
-   * Use ` and Alt-` to set the case of selected letters to
-     lower and upper respectively.
-
- * Type S to split selections on regex.
-
-
-
-
-
-
-
-
-=================================================================
-=                     11.1 COMMENTING A LINE                    =
-=================================================================
-
- Press Ctrl-c to comment the line under your cursor.
- To uncomment the line, press Ctrl-c again.
-
- 1. Move your cursor to the line marked '-->' below.
- 2. Now comment the line marked with '-->'.
- 3. Now try uncommenting the line.
-
- --> Comment me please
-
-
-
-
-
-
-
-
-
-
-=================================================================
-=                 11.2 COMMENTING MULTIPLE LINES                =
-=================================================================
-
- Using the selections and multi-cursor functionality, you can
- comment multiple lines as long as they are under the selection or
- cursors. To uncomment the lines, press Ctrl-c again.
-
- 1. Move your cursor to the line marked with '-->' below.
- 2. Now try to select or add more cursors to the other lines marked
-    with '-->'.
- 3. Comment those lines.
- 4. Uncomment those lines.
-
- --> What are you doing?!
- --> Stop commenting me!
- --> AAAAaargh!!!
- --> Enough! Uncomment me now!
-
- Note: If there are only some commented lines under selections or
- multiple cursors, they won't be uncommented but commented again.
-
-=================================================================
-=                       CHAPTER 11 RECAP                        =
-=================================================================
-
- * Use Ctrl-c to comment a line under your cursor. Press Ctrl-c
-   again to uncomment.
- * To comment multiple lines, use the selections or multi-cursors
-   before typing Ctrl-c. Press Ctrl-c again to uncomment.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 =================================================================
 =                   12.1 USING MATCH MODE JUMP                  =
 =================================================================
@@ -1454,53 +923,6 @@ letters! that is not good grammar. you can fix this.
  --> you can (jump between matching parentheses)
  --> or between matching [ square brackets ]
  --> now { you know the drill: this works with brackets too }
-
-
-
-
-=================================================================
-=              12.2 USING MATCH MODE SELECT INSIDE              =
-=================================================================
-
- Match mode also lets you select the "inside" content between a
- pair of brackets or other delimiters. In the lines below:
-
- - move to the --> line, put your cursor in normal mode at any
- location between the parentheses, for example at 'x', and press
- mi( or mi) to select the whole content inside the parentheses
- (parentheses excluded). As usual, you can then do anything you want
- with the selection (for example, press c to change it)
-
- --> outside and (inside x parentheses) - and outside again
-
- Test below that you can do the same with [], or {}, or with
- nested combinations of these (this will act on the immediately
- surrounding matching pair). This also works with "" and similar
-
- --> test [ with square brackets ] !
- --> try ( with nested [ pairs of ( parentheses) and "brackets" ])
-
-=================================================================
-=               12.3 USING MATCH MODE SELECT AROUND             =
-=================================================================
-
- You can also select the "around" content, i.e. both the inside
- content and the delimiters themselves, by using the ma select.
- For example, move to the line under, move your cursor in normal
- mode to any position between the (), and select the content of
- the (), including the surrounding (), by typing ma( or ma). As
- usual, you can do anything you want with the selection, for
- example delete it all with ma(d .
-
- --> you ( select x around ) to include delimiters in the select
-
- This naturally works with other delimiters too:
-
- --> try [ with 'square' brackets ] too!
-
-
-
-
 
 =================================================================
 =                12.4 USING MATCH MODE SURROUND                 =
@@ -1521,8 +943,6 @@ letters! that is not good grammar. you can fix this.
  with adding a surrounding pair of "", or {}, or [].
 
  --> surround this WORD !
-
-
 
 =================================================================
 =              12.5 USING MATCH MODE DELETE SURROUND            =
@@ -1567,29 +987,6 @@ letters! that is not good grammar. you can fix this.
  You can try to replace a nonexistent pair: this will show
  an error warning at the bottom bar and do nothing.
 
-
-=================================================================
-=                       CHAPTER 12 RECAP                        =
-=================================================================
-
- You can enter the match mode with the m key; this will show the
- actions available in a popup. This will allow you to:
-  * jump to matching pair of delimiters with mm (you must have a
-  delimiter belonging to a pair under your cursor)
-  * select inside a pair of delimiters surrounding your cursor
-  (i.e. select the content but not the delimiters) with mi(
-  and similar
-  * select around a pair of delimiters surrounding your cursor
-  (i.e. select the content and the delimiters) with ma( and
-  similar
-  * delete surrounding delimiters with md( and similar
-  * add surrounding delimiters around the selection with ms(
-  * replace a pair of delimiters surrounding your selection with
-  mr([ to replace for example surrounding () with []
-
-
-
-
 =================================================================
 =                CHAPTER 13.1 CREATE NEW SPLIT                  =
 =================================================================
@@ -1608,9 +1005,6 @@ letters! that is not good grammar. you can fix this.
  Ctrl-w ns. This action divides your current window into two
  horizontally, creates a new buffer, and moves your cursor to the
  new horizontal split.
-
-
-
 
 =================================================================
 =                CHAPTER 13.2 MOVE BETWEEN SPLITS               =
@@ -1633,7 +1027,6 @@ letters! that is not good grammar. you can fix this.
  leftmost split with Ctrl-w h twice, then from inside the split on
  the left press Ctrl-w o to close all except this split.
 
-
 =================================================================
 =               CHAPTER 13.3 SPLIT CURRENT BUFFER               =
 =================================================================
@@ -1643,18 +1036,6 @@ letters! that is not good grammar. you can fix this.
  splits.
 
  Close extra splits with Ctrl-w o to return to a single window view.
-
-
-
-
-
-
-
-
-
-
-
-
 
 =================================================================
 =               CHAPTER 13.4 USE COMMANDS TO SPLIT              =
@@ -1677,7 +1058,6 @@ letters! that is not good grammar. you can fix this.
  "some_more" could be any file or path to open this specific file
  or path instead of a new empty buffer.
 
-
 =================================================================
 =                  CHAPTER 13.5 SWAPPING SPLITS                 =
 =================================================================
@@ -1695,10 +1075,6 @@ letters! that is not good grammar. you can fix this.
 
  Move back to the tutor split, and press Ctrl-w o to only keep
  this split.
-
-
-
-
 
 =================================================================
 =                CHAPTER 13.6 TRANSPOSE SPLITS                  =
@@ -1720,51 +1096,15 @@ letters! that is not good grammar. you can fix this.
  Move back to the tutor split and press Ctrl-w o to close all but
  the tutor window.
 
-
-
 =================================================================
-=             CHAPTER 13.7 OPEN SPLIT FROM FILEPICKER           =
+=            CHAPTER 13.7 OPEN SPLIT FROM FILEPICKER            =
 =================================================================
 
- Splits can also be opened directly from the file picker. Press
- space f to open the file picker. From there, you can type in text
- to perform file lookup with fuzzy matching, and use the arrows
- up and down to move the selected file (indicated by the > symbol).
- If you want to exit the file picker, press Escape.
-
- Select any file you like in the file picker. You could open it in
- the current view by pressing enter (do not do this at present).
- But you can also open it in a new split. Press Ctrl-v to open
- the selected file in a new vertical split. Press space f again,
- select any file you want, and press Ctrl-s to open it in a
- horizontal split.
+ Press Ctrl-v in the file picker to open the selected file in
+ a new vertical split, or Ctrl-s to open it in a horizontal split.
 
  Move back to the tutor split, and press Ctrl-w o to close all
  splits except this one.
-
-
-
-=================================================================
-=                        CHAPTER 13 RECAP                       =
-=================================================================
-
- Splits can be used to display either the same buffer several times
- or several buffers. To access the main windows and splits commands,
- press Ctrl-w . You can move between splits with Ctrl-w hjkl ,
- you can close a split with Ctrl-w q , and you can close all but
- the present split with Ctrl-w o .
-
- Splits can also be opened by using the :vs FILENAME and
- :hs FILENAME commands.
-
- Splits can also be used directly from the file pickers, by using
- Ctrl-v to open the file selected in a new vertical split, and
- Ctrl-s in a horizontal split.
-
-
-
-
-
 
 =================================================================
  This tutorial is still a work-in-progress.

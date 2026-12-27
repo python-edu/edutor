@@ -1475,6 +1475,179 @@ mod tests {
     }
 
     #[test]
+    fn tutorial_is_disposable_but_ordinary_documents_still_need_a_save_decision() {
+        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            editor.open_tutorial().unwrap();
+            let edit = || Action::Command(Command::InsertText { text: "practice".into(), group: None });
+            editor.dispatch(edit()).unwrap();
+            assert!(editor.buffer().dirty());
+            assert!(!editor.buffer().needs_decision());
+            assert!(editor.dispatch(Action::Save).is_err());
+            assert!(editor.dispatch(Action::SaveAs).is_err());
+            assert!(editor.palette_execute(Invocation {
+                id: Id::Save, value: Value::Path(PathBuf::from("tutorial-must-not-save.txt")),
+            }).is_err());
+            editor.begin_exit(true, true);
+            assert!(editor.running());
+            assert!(editor.pending_exit.is_none());
+            assert!(editor.prompt().is_none());
+            assert!(editor.buffer().path.is_none());
+
+            editor.dispatch(Action::New).unwrap();
+            editor.dispatch(edit()).unwrap();
+            editor.switch(0);
+            editor.request_quit();
+            assert!(editor.running());
+            assert!(matches!(editor.prompt(), Some(Prompt::Quit)));
+            assert!(!editor.buffer().tutorial);
+            let mut screen = Screen::default();
+            key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            assert!(editor.pending_exit.is_none());
+            editor.switch(0);
+            editor.begin_exit(true, false);
+            assert_eq!(editor.buffers.len(), 1);
+            assert!(editor.prompt().is_none());
+            assert!(editor.buffer().dirty());
+            assert!(!editor.buffer().tutorial);
+
+            // A real file still requires a decision even after the tutorial closes.
+            editor.begin_exit(true, false);
+            assert!(editor.prompt().is_some());
+            key(&mut editor, &mut screen, KeyCode::Char('d'), KeyModifiers::NONE);
+            assert!(!editor.running());
+            editor.shutdown();
+
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            editor.open_tutorial().unwrap();
+            editor.dispatch(edit()).unwrap();
+            editor.request_quit();
+            assert!(!editor.running());
+            assert!(editor.prompt().is_none());
+            editor.shutdown();
+        }
+    }
+
+    #[test]
+    fn tutorial_file_lessons_create_switch_save_reopen_and_discard_real_files() {
+        let root = std::env::temp_dir().join(format!("edutor-file-lesson-{}-{:?}-{}",
+            std::process::id(), std::thread::current().id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let practice = root.join("test.txt");
+        let notes = root.join("note.txt");
+        let mut editor = empty_editor();
+        editor.input.set_profile(Profile::EduSel);
+        let clipboard = FakeClipboard::default();
+        editor.set_system_clipboard(Box::new(clipboard.clone()));
+        editor.open_tutorial().unwrap();
+        let mut screen = Screen::default();
+        let run = |editor: &mut Editor, screen: &mut Screen, sequence: &str| {
+            for ch in sequence.chars() {
+                let code = match ch {
+                    '\u{1b}' => KeyCode::Esc,
+                    '\n' => KeyCode::Enter,
+                    _ => KeyCode::Char(ch),
+                };
+                key(editor, screen, code, KeyModifiers::NONE);
+            }
+        };
+        let settle = |editor: &mut Editor, screen: &mut Screen| {
+            let start = Instant::now();
+            while editor.palette.is_some() || editor.pending_exit.is_some()
+                || editor.buffers.iter().any(|b| b.busy() || !matches!(b.state(), State::Ready(_)))
+            {
+                editor.tick().unwrap();
+                assert!(start.elapsed() < Duration::from_secs(10), "file operation timed out");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if editor.running() { editor.screen(screen).unwrap(); }
+        };
+        // A dirty tutorial remains open for all the exercises.
+        run(&mut editor, &mut screen, "iPractice \u{1b}:new\ngp");
+        assert!(editor.buffer().tutorial && editor.buffer().dirty());
+        let tutorial_text = document_text(&editor);
+        run(&mut editor, &mut screen, "gngp");
+        assert_eq!(document_text(&editor), tutorial_text);
+
+        let row = |sample: &str| tutorial_text.lines().position(|line| line == sample).unwrap() + 1;
+        // Move to each supplied practice line and use already learned copy/paste.
+        run(&mut editor, &mut screen, &format!("{}gggh\u{1b}gly", row("A small cat.")));
+        assert_eq!(clipboard.0.borrow().as_str(), "A small cat.");
+        run(&mut editor, &mut screen, "gnp");
+        assert_eq!(document_text(&editor), "A small cat.");
+        run(&mut editor, &mut screen, &format!(":w {}\n", practice.display()));
+        settle(&mut editor, &mut screen);
+        assert_eq!(std::fs::read_to_string(&practice).unwrap(), "A small cat.");
+        run(&mut editor, &mut screen, &format!("gp{}gggh\u{1b}gly", row("My notes.")));
+        assert_eq!(clipboard.0.borrow().as_str(), "My notes.");
+        run(&mut editor, &mut screen, ":new\np");
+        assert_eq!(document_text(&editor), "My notes.");
+        run(&mut editor, &mut screen, &format!(":w {}\n", notes.display()));
+        settle(&mut editor, &mut screen);
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "My notes.");
+        run(&mut editor, &mut screen, "gp");
+        assert_eq!(editor.buffer().path.as_deref(), Some(practice.as_path()));
+        run(&mut editor, &mut screen, "gn");
+        assert_eq!(editor.buffer().path.as_deref(), Some(notes.as_path()));
+        run(&mut editor, &mut screen, "gn");
+        assert!(editor.buffer().tutorial);
+
+        run(&mut editor, &mut screen, "gnA It runs.\u{1b}:w\n");
+        settle(&mut editor, &mut screen);
+        run(&mut editor, &mut screen, ":q\n");
+        assert!(editor.prompt().is_none());
+        run(&mut editor, &mut screen, &format!(":o {}\n", practice.display()));
+        settle(&mut editor, &mut screen);
+        assert_eq!(document_text(&editor), "A small cat. It runs.");
+        run(&mut editor, &mut screen, ":o");
+        key(&mut editor, &mut screen, KeyCode::Tab, KeyModifiers::NONE);
+        assert!(editor.palette.is_some());
+        key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(editor.palette.is_none());
+
+        run(&mut editor, &mut screen, "gpAX\u{1b}:q\n");
+        assert!(matches!(editor.prompt(), Some(Prompt::Quit)));
+        run(&mut editor, &mut screen, "d");
+        run(&mut editor, &mut screen, &format!(":o {}\n", notes.display()));
+        settle(&mut editor, &mut screen);
+        assert_eq!(document_text(&editor), "My notes.");
+        run(&mut editor, &mut screen, "A Done.\u{1b}:wq\n");
+        settle(&mut editor, &mut screen);
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "My notes. Done.");
+        run(&mut editor, &mut screen, &format!(":o {}\n", notes.display()));
+        settle(&mut editor, &mut screen);
+        run(&mut editor, &mut screen, "AX\u{1b}:q!\ngn");
+        assert_eq!(document_text(&editor), tutorial_text);
+
+        run(&mut editor, &mut screen, &format!(":o {}\n", notes.display()));
+        settle(&mut editor, &mut screen);
+        assert_eq!(document_text(&editor), "My notes. Done.");
+        run(&mut editor, &mut screen, "A All done.\u{1b}gpA The end.\u{1b}:wqa\n");
+        settle(&mut editor, &mut screen);
+        assert!(!editor.running());
+        assert!(editor.prompt().is_none());
+        assert_eq!(std::fs::read_to_string(&practice).unwrap(), "A small cat. It runs. The end.");
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "My notes. Done. All done.");
+        editor.shutdown();
+
+        let mut editor = empty_editor();
+        editor.input.set_profile(Profile::EduSel);
+        run(&mut editor, &mut screen, &format!(":o {}\n", practice.display()));
+        settle(&mut editor, &mut screen);
+        assert_eq!(document_text(&editor), "A small cat. It runs. The end.");
+        run(&mut editor, &mut screen, &format!(":o {}\n", notes.display()));
+        settle(&mut editor, &mut screen);
+        assert_eq!(document_text(&editor), "My notes. Done. All done.");
+        run(&mut editor, &mut screen, ":qa\n");
+        assert!(!editor.running());
+        editor.shutdown();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn edusel_tutorial_first_lessons_follow_real_editor_commands() {
         let mut editor = empty_editor();
         editor.input.set_profile(Profile::EduSel);
@@ -1871,7 +2044,7 @@ mod tests {
         assert_eq!(practice_text(&editor, comment + 2), "# print(\"Goodbye\")");
         run(&mut editor, &mut screen, " c\u{1b}");
         assert_eq!(document_text(&editor), before);
-        next(&mut editor, &mut screen, "5.1 SAVING AND EXITING", 10);
+        next(&mut editor, &mut screen, "5.1 SWITCHING BETWEEN DOCUMENTS", 13);
 
         let final_text = document_text(&editor);
         assert_eq!(final_text.lines().count(), tutorial.lines().count());

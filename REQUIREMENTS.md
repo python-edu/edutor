@@ -767,28 +767,44 @@ canonical entry.
 
 ### 5.3.1 Built-in tutorial (revised)
 
-The user withdrew the previous requirements for original lesson content,
-two columns, generated key sequences, profile-specific lessons, exercise
-markers and automatic command-by-command validation. Begin with the
-unmodified Helix tutorial text, obtained from the upstream project under
-its MPL-2.0 license. This is a text resource only; Edutor's editing engine
-and implementation remain independent of other editors.
+The tutorial began with the upstream Helix text under its MPL-2.0
+license. This is a text resource only; Edutor's editing engine and
+implementation remain independent of other editors. The current design
+requires three separate tutorials, one per editing profile. EduSel is
+the reference: finish and verify its exercises first, then aim for
+equivalent editing capabilities and exercises in Classic and Vim.
+Do not teach other profiles' keys inside a profile's tutorial.
+The earlier generated lessons, automatic validation and two-column
+layout remain superseded.
 
 - Store the tutorial as ordinary UTF-8 text at
   `runtime/tutorial/tutorial.txt`, with its accompanying license and
-  recorded upstream revision. Manually revise the shared text in small
-  stages; no generated header, profile filtering or shortcut substitution.
+  recorded upstream revision. This file is the current EduSel reference.
+  Revise the tutorials manually in small stages; use separate text
+  resources selected by active profile when the Classic and Vim tutorials
+  are ready, not runtime rewriting or shortcut substitution.
   Preserve the upstream license and identify modified portions.
 - Open a new editable scratch copy from the start screen or the
   `tutorial` palette command in any profile. Begin at the start of the
   document. Normal editing and Undo work; reopening gives a fresh copy.
-  Save As is available; opening the tutorial never overwrites its source.
+  Tutorial copies are temporary: Save, Save As and save-and-close are
+  refused; closing or quitting discards tutorial changes without prompting.
+  Save-all-and-quit skips tutorial copies but saves ordinary dirty documents.
+  File exercises use separate ordinary documents and never overwrite existing
+  files without the student's explicit confirmation.
 - The adapted EduSel lessons are organized sequentially: movement and
   selection (document jumps, characters/lines, line boundaries, character
   finding, word/WORD, counted selection and basic text objects); editing text and code
   (replacement, Undo/Redo, deletion, insertion/change, clipboard);
   scoped search and replacement; multiline insertion and editing; then
-  optional file saving and exiting. Teach alignment only when implemented.
+  file handling (switch documents before saving, closing or reopening;
+  practise with two real files, then exit). Teach alignment only when implemented.
+  Prefer direct profile-specific shortcuts whenever they exist, throughout
+  each lesson; use the palette only for actions without a direct binding.
+  In EduSel, use gn/gp for switching documents rather than bn/bp.
+  In file lessons, copy supplied practice text into new documents using
+  already learned editing commands and short filenames; avoid repeated
+  manual transcription or redundant exercises.
   Use short, simple English, original practice text and clear separation
   between instructions and exercises. Transitions into lessons move two
   lines below their heading. Absolute line numbers and counted routes must
@@ -797,12 +813,21 @@ and implementation remain independent of other editors.
   movement or selection comparison unambiguous; avoid redundant Esc in
   later exercises using familiar commands. Show each editing
   exercise with an explicit target or expected result.
-  The introduction describes automatic TUI/GUI selection. More advanced
-  lessons should be adapted incrementally after verifying implemented commands.
+  The introduction describes automatic TUI/GUI selection. The reference
+  lessons cover counted word/WORD motions, replacing selected characters,
+  mixed comment blocks and opening a saved practice file from the console.
+  Maintain TUTORIAL_STATUS.md as the living comparison of tutorial coverage,
+  implemented operations, deliberate simplifications and pending work.
+  More advanced lessons should be adapted incrementally after verifying
+  implemented commands.
 - The remaining upstream Helix lessons are explicitly marked as not yet
-  adapted. Do not claim their commands are supported. Keep the modified
-  tutorial source available under its license; all profiles open the same
-  text.
+  adapted. Remove material already covered by EduSel, redundant recaps
+  and excluded designs (named registers); retain uncovered topics, with
+  original lesson numbers, for later review. The reference is not an
+  implementation commitment. Do not claim its commands are supported.
+  Keep the modified tutorial source available under its license. Until the separate
+  Classic and Vim resources are implemented, the existing loader still
+  opens the EduSel reference in all profiles; it is not their tutorial.
 - Keep the text embedded at compile time. No network access or Helix
   installation is needed for normal builds or runtime after the one-time
   import. Include its source, license and provenance in release archives.
@@ -2262,7 +2287,8 @@ Important acceptance cases:
   one undo for multi-edit and search/c/replace;
 - numpad counts, Ctrl+prefix choices, Kitty detection, legacy fallback and
   actual terminal/key layouts (particularly Windows and AltGr);
-- tutorial opens offline with the same editable text in all profiles;
+- tutorial opens offline as editable text; each profile is to open its own
+  tutorial when all three are implemented;
   the adapted EduSel lesson routes work through normal editing commands;
   the remaining upstream lessons are clearly identified as unreviewed;
 - common command catalog and full feature availability in three profiles;
