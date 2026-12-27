@@ -120,7 +120,7 @@ pub const ENTRIES: &[Entry] = &[
     command(Previous, "bp", "bp", Arg::None, "Switch to previous buffer", &["bprevious"]),
     command(Keys, "keys", "keys", Arg::None, "Inspect terminal key events", &[]),
     command(Tutorial, "tutorial", "tutorial", Arg::None, "Practice editing (tutorial)", &[]),
-    command(Set, "set", "set", Arg::Settings, "Set configuration: hints, numbers, profile, wrap, wrap-width", &[]),
+    command(Set, "set", "set", Arg::Settings, "Set configuration: hints, numbers, profile, wrap, wrap-width, scrolloff, ruler, theme", &[]),
 ];
 
 // The Classic Ctrl+g shortcut uses the same argument-field controller.

@@ -38,6 +38,10 @@ try {
     foreach ($file in @('LICENSE', 'LICENSE.txt', 'THIRD_PARTY_NOTICES', 'THIRD_PARTY_NOTICES.txt')) {
         if (Test-Path -LiteralPath $file -PathType Leaf) { Copy-Item -LiteralPath $file -Destination $stage }
     }
+    # Include the corresponding source and license of the embedded tutorial.
+    $tutorialSource = Join-Path $stage 'tutorial-source'
+    New-Item -ItemType Directory $tutorialSource | Out-Null
+    Copy-Item -LiteralPath @('runtime\tutorial\tutorial.txt', 'runtime\tutorial\LICENSE', 'runtime\tutorial\UPSTREAM.txt') -Destination $tutorialSource
     @("version=$version", "commit=$commit", 'platform=windows-x86_64') |
         Set-Content -Encoding ascii (Join-Path $stage 'RELEASE.txt')
     $name = 'edutor-windows-x86_64.zip'

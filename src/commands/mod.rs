@@ -7,13 +7,16 @@ pub use newline::{IndentLanguage, LinePlacement};
 
 use crate::{
     document::{
-        Document, DocumentError, DocumentVersion, Outcome, Selection, SelectionAfter, SelectionSet,
-        Transaction, UndoGroup, ViewId,
+        Affinity, Document, DocumentError, DocumentVersion, Outcome, Selection, SelectionAfter,
+        SelectionSet, Transaction, UndoGroup, ViewId,
     },
     text::{ByteOffset, Edit, TextError},
 };
 use grapheme::Graphemes;
-use std::{collections::BTreeMap, fmt};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fmt,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -35,13 +38,18 @@ pub enum SelectionBehavior {
     FromHead,
     /// Selection from the active displayed grapheme, with half-open storage.
     FromActive,
-    /// Move from the active displayed grapheme; document boundary motions
-    /// also extend an existing whole-line selection.
+    /// Move from the active displayed grapheme without selecting.
     MoveFromActive,
     /// Retain the old anchor and move the active endpoint.
     Extend,
+    /// Select additional graphemes forward; restart from a backward or linewise selection.
+    ExtendForward,
     /// An inclusive character selection represented by half-open endpoints.
     Inclusive,
+    /// Extend a character selection in the same direction; reverse from the active glyph.
+    Horizontal,
+    /// Select complete physical lines through a document boundary.
+    LineBoundary,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +93,7 @@ pub enum Command {
         behavior: SelectionBehavior,
         count: u32,
     },
+    JumpBack,
     SelectLines {
         direction: Direction,
         count: u32,
@@ -97,6 +106,10 @@ pub enum Command {
     InsertText {
         text: String,
         group: Option<UndoGroup>,
+    },
+    ReplaceChars {
+        character: char,
+        count: u32,
     },
     NewLine {
         placement: LinePlacement,
@@ -197,6 +210,7 @@ impl Command {
                     ..
                 } => "navigate.find.until_backward",
             },
+            Self::JumpBack => "navigate.jump.back",
             Self::SelectLines {
                 direction: Direction::Forward,
                 ..
@@ -210,6 +224,7 @@ impl Command {
             Self::BeforeSelection => "navigate.selection.before",
             Self::AfterSelection => "navigate.selection.after",
             Self::InsertText { .. } => "edit.text.insert",
+            Self::ReplaceChars { .. } => "edit.text.replace_character",
             Self::NewLine { placement, .. } => placement.id(),
             Self::Delete {
                 direction: Direction::Forward,
@@ -228,10 +243,17 @@ impl Command {
         }
     }
 
+    /// Motions that preserve an origin in the view's jump history.
+    pub fn records_jump(&self) -> bool {
+        matches!(self, Self::Move { motion: Motion::DocumentStart | Motion::DocumentEnd
+            | Motion::GoToLine(_) | Motion::LineStartRelative(_), .. })
+    }
+
     fn validate_count(&self) -> Result<()> {
         match self {
             Self::Move { count: 0, .. }
             | Self::SelectLines { count: 0, .. }
+            | Self::ReplaceChars { count: 0, .. }
             | Self::Delete { count: 0, .. }
             | Self::DeleteLines { count: 0 }
             | Self::DeleteMotion { count: 0, .. }
@@ -249,6 +271,8 @@ pub enum CommandError {
     ZeroCount,
     GraphemeContext,
     InvalidNewline,
+    InvalidReplacement,
+    InvalidSelectionMotion,
 }
 pub type Result<T> = std::result::Result<T, CommandError>;
 
@@ -259,6 +283,8 @@ impl fmt::Display for CommandError {
             Self::ZeroCount => write!(out, "command count must be positive"),
             Self::GraphemeContext => write!(out, "unable to resolve Unicode grapheme context"),
             Self::InvalidNewline => write!(out, "newline must be LF or CRLF"),
+            Self::InvalidReplacement => write!(out, "replacement must be a printable character"),
+            Self::InvalidSelectionMotion => write!(out, "invalid selection motion"),
         }
     }
 }
@@ -281,6 +307,22 @@ impl From<TextError> for CommandError {
     }
 }
 
+pub const JUMP_LIMIT: usize = 5;
+
+#[derive(Clone, Copy, Debug)]
+struct JumpPoint {
+    id: u64,
+    at: ByteOffset,
+}
+
+/// Opaque identity lets a view associate its own scroll placement with a
+/// logical jump without teaching the editing engine about screen geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JumpEvent {
+    Recorded(u64),
+    Returned(u64),
+}
+
 /// View-owned cursor state; preferred columns are logical grapheme columns,
 /// not display columns. The later visual-layout layer will supply cell mapping.
 #[derive(Clone, Debug, Default)]
@@ -290,6 +332,9 @@ pub struct CursorState {
     last_till: Option<Motion>,
     inclusive_selection: bool,
     linewise_selection: bool,
+    jump_version: Option<DocumentVersion>,
+    jumps: VecDeque<JumpPoint>,
+    next_jump_id: u64,
 }
 
 impl CursorState {
@@ -301,6 +346,9 @@ impl CursorState {
             last_till: None,
             inclusive_selection: false,
             linewise_selection: false,
+            jump_version: None,
+            jumps: VecDeque::new(),
+            next_jump_id: 0,
         }
     }
     pub fn selections(&self) -> &SelectionSet {
@@ -323,14 +371,53 @@ impl CursorState {
         Ok(selection.head)
     }
     pub fn set_selections(&mut self, selections: SelectionSet) {
-        *self = Self::new(selections);
+        self.preferred = vec![None; selections.as_slice().len()];
+        self.selections = selections;
+        self.last_till = None;
+        self.inclusive_selection = false;
+        self.linewise_selection = false;
     }
-    /// A document jump from a whole-line selection needs stable full-document
-    /// coordinates, not only the currently loaded page.
-    pub fn extends_lines_to_boundary(&self, motion: Motion, behavior: SelectionBehavior) -> bool {
-        self.linewise_selection
-            && behavior == SelectionBehavior::MoveFromActive
-            && matches!(motion, Motion::DocumentStart | Motion::DocumentEnd)
+
+    // Positions are only meaningful in a verified revision. Normal edits
+    // remap them; external reloads and progressive coordinate changes reset
+    // the history rather than guessing different-file coordinates.
+    fn prepare_jumps(&mut self, version: DocumentVersion) {
+        if self.jump_version != Some(version) {
+            self.jumps.clear();
+            self.jump_version = Some(version);
+        }
+    }
+
+    fn remember_jump(
+        &mut self,
+        text: &crate::text::TextBuffer,
+        origin: Option<ByteOffset>,
+    ) -> Result<Option<JumpEvent>> {
+        if let Some(origin) = origin
+            && origin != self.display_head(text, true)?
+            && self.jumps.back().map(|point| point.at) != Some(origin)
+        {
+            if self.jumps.len() == JUMP_LIMIT {
+                self.jumps.pop_front();
+            }
+            let id = self.next_jump_id;
+            self.next_jump_id = self.next_jump_id.wrapping_add(1);
+            self.jumps.push_back(JumpPoint { id, at: origin });
+            return Ok(Some(JumpEvent::Recorded(id)));
+        }
+        Ok(None)
+    }
+
+    fn remap_jumps(&mut self, change: &Outcome) {
+        // Never fail an already committed edit due to navigation history.
+        self.jumps = self.jumps.iter()
+            .map(|point| Ok(JumpPoint {
+                id: point.id,
+                at: change.changes.map(point.at, Affinity::After)?,
+            }))
+            .collect::<crate::document::Result<VecDeque<_>>>()
+            .unwrap_or_default();
+        self.jump_version = Some(change.version);
     }
 
     /// Transfer selections to the same document after progressive loading.
@@ -348,6 +435,8 @@ pub struct CommandOutcome {
     pub document_change: Option<Outcome>,
     /// Failed character searches keep their original selection.
     pub unmatched: usize,
+    /// Optional viewport association for a recorded or restored jump.
+    pub jump: Option<JumpEvent>,
 }
 
 /// All commands use checked original document coordinates and the shared
@@ -368,11 +457,28 @@ pub fn execute(
     }
     command.validate_count()?;
     cursors.selections.validate(doc.text())?;
+    cursors.prepare_jumps(expected);
 
     if !matches!(command, Command::Move { .. }) {
         cursors.last_till = None;
     }
+    let origin = if command.records_jump() {
+        Some(cursors.display_head(doc.text(), true)?)
+    } else { None };
+    let mut jump = None;
     let outcome = match command {
+        Command::JumpBack => {
+            let current = cursors.display_head(doc.text(), true)?;
+            while let Some(point) = cursors.jumps.pop_back() {
+                if point.at != current {
+                    cursors.set_selections(SelectionSet::single(doc.text(), Selection::caret(point.at))?);
+                    jump = Some(JumpEvent::Returned(point.id));
+                    break;
+                }
+            }
+            doc.break_group();
+            None
+        }
         Command::InsertText { text, group } => {
             Some(doc.commit(Transaction::replace_selections(
                 expected,
@@ -381,6 +487,9 @@ pub fn execute(
                 &text,
                 group,
             ))?)
+        }
+        Command::ReplaceChars { character, count } => {
+            Some(replace_characters(doc, view, cursors, character, count)?)
         }
         Command::NewLine { placement, newline, language } => {
             let transaction = newline::plan(
@@ -503,27 +612,35 @@ pub fn execute(
             behavior,
             count,
         } => {
-            if cursors.extends_lines_to_boundary(motion, behavior) {
-                let selections = cursors.selections.as_slice().iter().map(|selection| {
-                    let range = selection.range();
-                    match motion {
+            let mut g = Graphemes::new(doc.text())?;
+            if behavior == SelectionBehavior::LineBoundary {
+                let text = doc.text();
+                let mut selections = Vec::new();
+                for &selection in cursors.selections.as_slice() {
+                    let range = if cursors.linewise_selection {
+                        selection.range()
+                    } else {
+                        let head = motion::active_grapheme(text, &mut g, selection)?;
+                        text.line_range(text.line_of(head)?)?
+                    };
+                    selections.push(match motion {
                         Motion::DocumentStart => Selection::new(range.end(), ByteOffset::new(0)),
                         Motion::DocumentEnd => Selection::new(
-                            range.start(), ByteOffset::new(doc.text().byte_len()),
+                            range.start(), ByteOffset::new(text.byte_len()),
                         ),
-                        _ => unreachable!(),
-                    }
-                }).collect();
+                        _ => return Err(CommandError::InvalidSelectionMotion),
+                    });
+                }
                 let normalized = SelectionSet::new(
-                    doc.text(), selections, cursors.selections.primary_index(),
+                    text, selections, cursors.selections.primary_index(),
                 )?;
                 cursors.set_selections(normalized);
                 cursors.inclusive_selection = true;
                 cursors.linewise_selection = true;
+                jump = cursors.remember_jump(doc.text(), origin)?;
                 doc.break_group();
-                return Ok(CommandOutcome::default());
+                return Ok(CommandOutcome { jump, ..CommandOutcome::default() });
             }
-            let mut g = Graphemes::new(doc.text())?;
             let mut selections = Vec::new();
             let mut columns = BTreeMap::new();
             let mut unmatched = 0;
@@ -541,7 +658,29 @@ pub fn execute(
                     continue;
                 }
                 let (visual_anchor, visual_head) =
-                    if behavior == SelectionBehavior::Inclusive && !selection.is_caret() {
+                    if behavior == SelectionBehavior::Horizontal {
+                        let Motion::LineCharacter { direction, .. } = motion else {
+                            return Err(CommandError::InvalidSelectionMotion);
+                        };
+                        let text = doc.text();
+                        let mut head = motion::active_grapheme(text, &mut g, selection)?;
+                        let line = text.line_of(head)?;
+                        let end = motion::line_content_end(text, line)?;
+                        if head == end && text.line_start(line)? < end {
+                            head = g.prev(end)?;
+                        }
+                        let continuing = !selection.is_caret()
+                            && !cursors.linewise_selection
+                            && selection.is_backward() == (direction == Direction::Backward);
+                        let anchor = if continuing && selection.is_backward() {
+                            g.prev(selection.anchor)?
+                        } else if continuing {
+                            selection.anchor
+                        } else {
+                            head
+                        };
+                        (anchor, head)
+                    } else if behavior == SelectionBehavior::Inclusive && !selection.is_caret() {
                         if selection.is_backward() {
                             (g.prev(selection.anchor)?, selection.head)
                         } else {
@@ -634,12 +773,23 @@ pub fn execute(
                             }
                             SelectionBehavior::FromHead => Selection::new(selection.head, target),
                             SelectionBehavior::Extend => Selection::new(selection.anchor, target),
-                            SelectionBehavior::Inclusive if target >= visual_anchor => {
+                            SelectionBehavior::ExtendForward => {
+                                let anchor = if selection.is_backward() || cursors.linewise_selection {
+                                    selection.head
+                                } else {
+                                    selection.anchor
+                                };
+                                Selection::new(anchor, target)
+                            }
+                            SelectionBehavior::Horizontal if target == visual_head => selection,
+                            SelectionBehavior::Inclusive | SelectionBehavior::Horizontal
+                                if target >= visual_anchor => {
                                 Selection::new(visual_anchor, g.next(target)?)
                             }
-                            SelectionBehavior::Inclusive => {
+                            SelectionBehavior::Inclusive | SelectionBehavior::Horizontal => {
                                 Selection::new(g.next(visual_anchor)?, target)
                             }
+                            SelectionBehavior::LineBoundary => unreachable!("handled before cursor loop"),
                         };
                         (next, column)
                     }
@@ -661,21 +811,21 @@ pub fn execute(
                 .iter()
                 .map(|s| columns.get(&(s.anchor, s.head)).copied().flatten())
                 .collect();
-            *cursors = CursorState {
-                selections: normalized,
-                preferred,
-                last_till: if till && (unmatched == 0 || repeat_till) {
-                    Some(motion)
-                } else {
-                    None
-                },
-                inclusive_selection: behavior == SelectionBehavior::FromActive,
-                linewise_selection: false,
+            cursors.selections = normalized;
+            cursors.preferred = preferred;
+            cursors.last_till = if till && (unmatched == 0 || repeat_till) {
+                Some(motion)
+            } else {
+                None
             };
+            cursors.inclusive_selection = matches!(behavior, SelectionBehavior::FromActive | SelectionBehavior::Horizontal | SelectionBehavior::ExtendForward);
+            cursors.linewise_selection = false;
+            jump = cursors.remember_jump(doc.text(), origin)?;
             doc.break_group();
             return Ok(CommandOutcome {
                 document_change: None,
                 unmatched,
+                jump,
             });
         }
         Command::SelectAll
@@ -710,7 +860,7 @@ pub fn execute(
                             Selection::caret(head)
                         }
                         Command::BeforeSelection => Selection::caret(selection.range().start()),
-                        Command::AfterSelection => Selection::caret(selection.range().end()),
+                        Command::AfterSelection => Selection::caret(after_selection_position(doc.text(), selection)?),
                         _ => unreachable!(),
                     });
                 }
@@ -726,13 +876,84 @@ pub fn execute(
         }
     };
     if let Some(change) = &outcome {
+        cursors.remap_jumps(change);
         cursors.set_selections(change.selections.clone());
     }
     Ok(CommandOutcome {
         document_change: outcome,
         unmatched: 0,
+        jump,
     })
 }
+/// A normal-mode bare caret represents the occupied grapheme. At a row
+/// boundary or an empty line, append stays before the line separator.
+fn after_selection_position(text: &crate::text::TextBuffer, selection: Selection) -> Result<ByteOffset> {
+    let at = selection.range().end();
+    if selection.is_caret() {
+        let end = motion::line_content_end(text, text.line_of(at)?)?;
+        if at < end {
+            return Ok(Graphemes::new(text)?.next(at)?.min(end));
+        }
+    }
+    Ok(at)
+}
+
+/// Replace occupied graphemes as one undoable edit. Counts on bare carets
+/// are confined to the physical line; selections retain their line breaks.
+fn replace_characters(
+    doc: &mut Document, view: ViewId, cursors: &CursorState, character: char, count: u32,
+) -> Result<Outcome> {
+    use unicode_segmentation::UnicodeSegmentation;
+    if character.is_control() {
+        return Err(CommandError::InvalidReplacement);
+    }
+    let text = doc.text();
+    let mut g = Graphemes::new(text)?;
+    let mut ranges = Vec::new();
+    for &selection in cursors.selections.as_slice() {
+        let range = selection.range();
+        let start = if g.is_boundary(range.start())? { range.start() } else { g.prev(range.start())? };
+        let end = if selection.is_caret() {
+            let limit = motion::line_content_end(text, text.line_of(range.start())?)?;
+            let mut end = start;
+            for _ in 0..count {
+                if end >= limit {
+                    // A count that does not fit leaves this caret unchanged.
+                    end = start;
+                    break;
+                }
+                end = g.next(end)?.min(limit);
+            }
+            end
+        } else if g.is_boundary(range.end())? { range.end() } else { g.next(range.end())? };
+        ranges.push(Selection::new(start, end));
+    }
+    let ranges = SelectionSet::new(text, ranges, cursors.selections.primary_index())?;
+    let mut edits = Vec::new();
+    let mut offsets = Vec::new();
+    for selection in ranges.as_slice() {
+        let range = selection.range();
+        let source = text.read(range)?;
+        let mut replacement = String::new();
+        let mut last = 0;
+        for grapheme in source.graphemes(true) {
+            if matches!(grapheme, "\n" | "\r\n" | "\r") {
+                replacement.push_str(grapheme);
+            } else {
+                last = replacement.len();
+                replacement.push(character);
+            }
+        }
+        edits.push(Edit::new(range, replacement));
+        offsets.push(last);
+    }
+    Ok(doc.commit(Transaction {
+        expected: doc.version(), view, selections: cursors.selections.clone(), edits,
+        after: SelectionAfter::EditCarets { primary: ranges.primary_index(), offsets },
+        group: None,
+    })?)
+}
+
 /// Insert at the start/end of each original selection. A bare caret in
 /// characterwise After mode advances over its occupied grapheme, not a
 /// newline. The single transaction retains the original ranges for Undo.
@@ -743,21 +964,14 @@ pub fn insert_at_selection_edges(
     value: &str,
     after: bool,
 ) -> Result<()> {
+    cursors.prepare_jumps(doc.version());
     let text = doc.text();
-    let mut graphemes = Graphemes::new(text)?;
     let positions = cursors
         .selections
         .as_slice()
         .iter()
-        .map(|selection| {
-            let range = selection.range();
-            let mut at = if after { range.end() } else { range.start() };
-            if after && range.is_empty() {
-                let end = motion::line_content_end(text, text.line_of(at)?)?;
-                if at < end {
-                    at = graphemes.next(at)?.min(end);
-                }
-            }
+        .map(|&selection| {
+            let at = if after { after_selection_position(text, selection)? } else { selection.range().start() };
             Ok(Selection::caret(at))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -776,6 +990,7 @@ pub fn insert_at_selection_edges(
         },
         group: None,
     })?;
+    cursors.remap_jumps(&change);
     cursors.set_selections(change.selections);
     Ok(())
 }

@@ -296,7 +296,7 @@ mod tests {
     fn shortcut_matches_are_complete_and_precede_description_matches() {
         let mut h = Help::default();
         for (query, expected) in [
-            ("gg", "gg"), ("ge", "ge"), ("g", "gg"),
+            ("gg", "gg"), ("ge", "ge"), ("gb", "gb"), ("g", "gg"),
             ("u", "u"), ("U", "U"), ("x", "x"), ("X", "X"),
             ("p", "p"), ("P", "P"), ("Space p", "Space p"), ("Space P", "Space P"),
         ] {

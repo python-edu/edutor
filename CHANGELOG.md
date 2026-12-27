@@ -2,19 +2,56 @@
 
 ## 0.0.22 (development checkpoint)
 
+- Teach line boundaries before words; simplify lesson headings and use
+  familiar local movements between exercises. Expand Undo/Redo and clarify
+  deletion drills, with regression coverage of the actual command sequence.
+- Fix repeated EduSel v to extend forward by one grapheme, including counts.
+- Add optional native clipboard-operation tracing on Linux and Windows;
+  keep clipboard contents out of the log and preserve existing behavior.
+
+- Compact the start panel by grouping related actions, and replace the
+  block-glyph tutorial heading with a padded, portable ASCII heading.
+- Reorganize the adapted tutorial into movement/selection, editing,
+  scoped search/replace and file commands; add practice text and correct
+  lesson transitions. Keep remaining upstream material clearly separate.
+- Default scrolloff to lower-third unless overridden in config.toml.
+  Warm the modal block cursor toward copper-brown.
+- Add an editor regression for mouse selection, y and clipboard ownership
+  across focus changes using the injected clipboard service.
+
+- Restore cursor screen placement on EduSel gb; keep the five most recent
+  distinct jump origins and preserve the original column and horizontal scroll.
+- Add persistent scrolloff (default 2, numeric margins, center, lower-third)
+  in the shared GUI/TUI layout. Slightly tint the modal block cursor in every theme.
+- Enlarge the editable tutorial heading, simplify the opening prompt and move
+  saving/exit instructions after movement, selection and word-motion lessons.
+
 - Add a keyboard-first zero-document start screen with effective shortcuts
   across the three profiles; reuse the ordinary Help, file picker and palette.
   Use a centered, theme-aware panel with a full-width focus band, separate
   shortcut column and adaptive spacing. Widen it by 15% and shift it
   left/up by fractions of its own dimensions.
-- Add an original, bundled editable tutorial template, accessible from the
-  start screen and palette. Each copy uses the current profile/keymap and
-  normal document history. Use two aligned text columns and precise
-  profile-specific exercise steps. Extended lessons and exercise gutter markers
-  remain separate checkpoints.
+- Add a bundled editable tutorial, accessible from the start screen and
+  palette. At the user's request retire generated profile-specific lessons
+  and use the exact upstream Helix tutorial as a plain-text starting point
+  for manual revisions. Replace its logo with a small Edutor heading and
+  adapt the introduction and first three lessons (exit, document movement,
+  character/line movement) for the revised EduSel bindings. Clearly mark the
+  remaining unadapted upstream lessons. Keep the corresponding source and
+  license in release archives. Each invocation opens a clean scratch copy.
 
-- Extend EduSel whole-line selections to document boundaries with gg/ge.
-  Ordinary jumps and counted gg retain their existing behavior.
+
+- Add EduSel gb to return to the preceding jump position without selection.
+  Keep a bounded, document-local history that tracks accepted edits. Teach
+  gb in the document-motion lesson, streamline horizontal/vertical drills,
+  and adapt deletion and word/WORD motions in lessons 1.4 and 1.5.
+- Fix EduSel append at a bare caret; implement modal character replacement, including punctuation, with one Undo.
+
+- EduSel Normal: h/l select within the current physical line; repeated
+  motion extends in the same direction and reversal starts a fresh range.
+  gg/ge select complete lines through the document boundary even without x/X.
+  j/k, ordinary arrows and counted gg remain pure navigation; Esc retains
+  the active cursor. Classic and Vim behavior is unchanged.
 
 - Keep explicit save-failure feedback visible before the persistent file warning.
 - User-local Linux and Windows installation, GUI application-menu entry,

@@ -9,7 +9,7 @@ use crate::{
 };
 use std::{io, path::PathBuf, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
-use crate::interaction::settings::Numbers;
+use crate::interaction::settings::{Numbers, ScrollOff};
 
 /// Snapshots can be several gigabytes: prefer persistent user-local storage
 /// to the system temporary directory (which may be a small RAM filesystem).
@@ -86,6 +86,7 @@ pub(crate) struct OpeningView {
     last_percent: u64,
     inclusive_cursor: bool,
     numbers: Numbers,
+    scrolloff: ScrollOff,
 }
 
 impl OpeningView {
@@ -108,6 +109,7 @@ impl OpeningView {
             last_percent: u64::MAX,
             inclusive_cursor: false,
             numbers: Numbers::default(),
+            scrolloff: ScrollOff::default(),
         })
     }
 
@@ -129,6 +131,19 @@ impl OpeningView {
         }
         if let Some(region) = &mut self.active {
             region.view.numbers = numbers;
+            region.view.reveal(self.journal.text(region.anchor)?, size)?;
+        }
+        Ok(())
+    }
+
+    pub fn set_scrolloff(&mut self, scrolloff: ScrollOff, size: Size) -> layout::Result<()> {
+        self.scrolloff = scrolloff;
+        if let Some(page) = &mut self.read_only_page {
+            page.view.scrolloff = scrolloff;
+            page.view.reveal(page.document.text(), size)?;
+        }
+        if let Some(region) = &mut self.active {
+            region.view.scrolloff = scrolloff;
             region.view.reveal(self.journal.text(region.anchor)?, size)?;
         }
         Ok(())
@@ -285,7 +300,7 @@ impl OpeningView {
             document.set_read_only(true);
             Ready {
                 document,
-                view: View { inclusive_cursor: self.inclusive_cursor, numbers: self.numbers, ..View::default() },
+                view: View { inclusive_cursor: self.inclusive_cursor, numbers: self.numbers, scrolloff: self.scrolloff, ..View::default() },
                 source: None,
             }
         });
@@ -295,13 +310,11 @@ impl OpeningView {
         if !super::navigation_only(command) {
             return Err("Read-only preview: source is not UTF-8".into());
         }
-        if matches!(command, Command::SelectAll | Command::Move { motion: Motion::GoToLine(_), .. }) {
+        if matches!(command, Command::JumpBack | Command::SelectAll | Command::Move { motion: Motion::GoToLine(_), .. }) {
             return Err("Whole-file selection and exact line jumps require a verified document".into());
         }
         if let Command::Move { motion, behavior, count } = command
             && matches!(behavior, SelectionBehavior::Move | SelectionBehavior::MoveFromActive)
-            && !self.read_only_page.as_ref().is_some_and(|page|
-                page.view.cursors.extends_lines_to_boundary(*motion, *behavior))
         {
             let request = match motion {
                 Motion::DocumentStart => Some(FileMotion::Jump(0)),
@@ -337,6 +350,7 @@ impl OpeningView {
         let mut view = View {
             inclusive_cursor: self.inclusive_cursor,
             numbers: self.numbers,
+            scrolloff: self.scrolloff,
             ..View::default()
         };
         view.set_caret(text, position, false)?;
@@ -427,6 +441,9 @@ impl OpeningView {
         if self.failure.is_some() {
             return Err("Opening failed".into());
         }
+        if matches!(command, Command::JumpBack) {
+            return Ok((false, None));
+        }
         if let Command::Undo { .. } | Command::Redo { .. } = command {
             if self.waiting {
                 return Ok((false, None));
@@ -441,6 +458,7 @@ impl OpeningView {
                 let mut view = View {
                     inclusive_cursor: self.inclusive_cursor,
                     numbers: self.numbers,
+                    scrolloff: self.scrolloff,
                     ..View::default()
                 };
                 view.cursors.set_selections(outcome.selections);
@@ -459,11 +477,9 @@ impl OpeningView {
                 count,
             } = command
             && matches!(behavior, SelectionBehavior::Move | SelectionBehavior::MoveFromActive)
-            && !self.active.as_ref().is_some_and(|region|
-                region.view.cursors.extends_lines_to_boundary(*motion, *behavior))
         {
             let motion = match motion {
-                Motion::Line(direction) | Motion::LineCaret(direction) | Motion::LineStartRelative(direction) if self.active.is_none() => Some(FileMotion::Scroll(
+                Motion::Line(direction) | Motion::LineCaret(direction) if self.active.is_none() => Some(FileMotion::Scroll(
                     i64::from(*count)
                         * if *direction == Direction::Forward {
                             1
@@ -603,6 +619,7 @@ impl OpeningView {
         let mut view = View {
             inclusive_cursor: self.inclusive_cursor,
             numbers: self.numbers,
+            scrolloff: self.scrolloff,
             ..View::default()
         };
         if let Some(region) = &self.active {

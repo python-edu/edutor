@@ -12,7 +12,7 @@ use super::{
 };
 use crate::interaction::clipboard::ClipboardOp;
 use crate::presentation::theme::ThemeName;
-use crate::interaction::settings::{Change as SettingChange, Numbers, Ruler, Snapshot, WrapPolicy};
+use crate::interaction::settings::{Change as SettingChange, Numbers, Ruler, ScrollOff, Snapshot, WrapPolicy};
 use crate::interaction::events::{
     Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -61,6 +61,7 @@ pub struct Editor {
     hint_visible: bool,
     hints: bool,
     numbers: Numbers,
+    scrolloff: ScrollOff,
     wrap: WrapPolicy,
     wrap_width: u16,
     ruler: Ruler,
@@ -131,6 +132,7 @@ impl Editor {
             hint_visible: false,
             hints: Snapshot::default().hints,
             numbers: Snapshot::default().numbers,
+            scrolloff: Snapshot::default().scrolloff,
             wrap: Snapshot::default().wrap,
             wrap_width: Snapshot::default().wrap_width,
             ruler: Snapshot::default().ruler,
@@ -172,16 +174,16 @@ impl Editor {
             .ok_or("document identity exhausted")?;
         let mut buffer = Buffer::new(path, self.size, DocumentId(id))?;
         buffer.set_numbers(self.numbers);
+        buffer.set_scrolloff(self.scrolloff);
         buffer.set_wrap_policy(self.wrap, self.wrap_width);
         self.buffers.push(buffer);
         self.switch(self.buffers.len() - 1);
         Ok(())
     }
     fn open_tutorial(&mut self) -> layout::Result<()> {
-        let text = super::tutorial::render(self.input.profile, &self.input.keymap);
         self.open(None)?;
-        self.buffer_mut().set_tutorial(&text);
-        Ok(())
+        // Do not parse, align, translate or remap the bundled document.
+        self.buffer_mut().set_tutorial(super::tutorial::TEXT)
     }
 
     fn home(&self) -> Home {
@@ -410,7 +412,7 @@ impl Editor {
         }
     }
     fn settings(&self) -> Snapshot {
-        Snapshot { hints: self.hints, profile: self.input.profile, numbers: self.numbers, wrap: self.wrap, wrap_width: self.wrap_width, ruler: self.ruler, theme: self.theme }
+        Snapshot { hints: self.hints, profile: self.input.profile, numbers: self.numbers, wrap: self.wrap, wrap_width: self.wrap_width, ruler: self.ruler, theme: self.theme, scrolloff: self.scrolloff }
     }
 
     fn apply_settings(&mut self, settings: Snapshot) {
@@ -434,6 +436,11 @@ impl Editor {
             for buffer in &mut self.buffers {
                 buffer.set_wrap_policy(self.wrap, self.wrap_width);
             }
+            self.screen_buffer = usize::MAX;
+        }
+        if self.scrolloff != settings.scrolloff {
+            self.scrolloff = settings.scrolloff;
+            for buffer in &mut self.buffers { buffer.set_scrolloff(self.scrolloff); }
             self.screen_buffer = usize::MAX;
         }
         self.ruler = settings.ruler;
@@ -1376,6 +1383,39 @@ mod tests {
     }
 
     #[test]
+    fn modal_append_and_replace_colon_use_real_editor_events() {
+        for profile in [Profile::EduSel, Profile::Vim] {
+            let mut editor = empty_editor();
+            editor.input.set_profile(profile);
+            editor.open(None).unwrap();
+            let mut screen = Screen::default();
+            key(&mut editor, &mut screen, KeyCode::Char('i'), KeyModifiers::NONE);
+            send(&mut editor, &mut screen, Event::Paste("ab".into()));
+            key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            let Some(State::Ready(ready)) = &mut editor.buffer_mut().state else { panic!("ready"); };
+            ready.view.set_caret(ready.document.text(), 0, false).unwrap();
+            key(&mut editor, &mut screen, KeyCode::Char('a'), KeyModifiers::NONE);
+            key(&mut editor, &mut screen, KeyCode::Char('!'), KeyModifiers::NONE);
+            key(&mut editor, &mut screen, KeyCode::Esc, KeyModifiers::NONE);
+            let contents = |editor: &Editor| {
+                let State::Ready(ready) = editor.buffer().state() else { panic!("ready"); };
+                let text = ready.document.text();
+                text.read(crate::text::ByteRange::from_bytes(0, text.byte_len()).unwrap()).unwrap()
+            };
+            assert_eq!(contents(&editor), "a!b");
+            let Some(State::Ready(ready)) = &mut editor.buffer_mut().state else { panic!("ready"); };
+            ready.view.set_caret(ready.document.text(), 1, false).unwrap();
+            key(&mut editor, &mut screen, KeyCode::Char('r'), KeyModifiers::NONE);
+            key(&mut editor, &mut screen, KeyCode::Char(':'), KeyModifiers::SHIFT);
+            assert!(editor.palette.is_none());
+            assert_eq!(editor.input.mode, Mode::Normal);
+            assert_eq!(contents(&editor), "a:b");
+            key(&mut editor, &mut screen, KeyCode::Char('u'), KeyModifiers::NONE);
+            assert_eq!(contents(&editor), "a!b");
+        }
+    }
+
+    #[test]
     fn start_screen_is_keyboard_first_and_tutorial_is_a_clean_scratch_copy() {
         for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
             let mut editor = empty_editor();
@@ -1410,7 +1450,8 @@ mod tests {
             let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
             let text = ready.document.text();
             let original = text.read(crate::text::ByteRange::from_bytes(0, text.byte_len()).unwrap()).unwrap();
-            assert!(original.contains(&format!("Profile: {}", profile.name())));
+            assert_eq!(original.as_bytes(), crate::app::tutorial::TEXT.as_bytes());
+            assert_eq!(ready.view.cursors.selections().primary().head.get(), 0);
 
             if profile != Profile::Classic {
                 key(&mut editor, &mut screen, KeyCode::Char('i'), KeyModifiers::NONE);
@@ -1434,45 +1475,242 @@ mod tests {
     }
 
     #[test]
-    fn tutorial_word_exercise_uses_real_editor_commands_in_all_profiles() {
-        for profile in [Profile::Classic, Profile::EduSel, Profile::Vim] {
-            let mut editor = empty_editor();
-            editor.input.set_profile(profile);
-            editor.open_tutorial().unwrap();
-            let contents = |editor: &Editor| {
-                let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
-                let text = ready.document.text();
-                text.read(crate::text::ByteRange::from_bytes(0, text.byte_len()).unwrap()).unwrap()
-            };
-            let original = contents(&editor);
-            let offset = original.find("A small garden grows beside the house.").unwrap() as u64 + 2;
-            let Some(State::Ready(ready)) = &mut editor.buffer_mut().state else { panic!("ready tutorial"); };
-            ready.view.set_caret(ready.document.text(), offset, false).unwrap();
-            let mut screen = Screen::default();
-            editor.screen(&mut screen).unwrap();
-            match profile {
-                Profile::Classic => {
-                    key(&mut editor, &mut screen, KeyCode::Right, KeyModifiers::CONTROL);
-                    key(&mut editor, &mut screen, KeyCode::Delete, KeyModifiers::NONE);
-                }
-                Profile::EduSel => {
-                    key(&mut editor, &mut screen, KeyCode::Char('w'), KeyModifiers::NONE);
-                    key(&mut editor, &mut screen, KeyCode::Char('d'), KeyModifiers::NONE);
-                }
-                Profile::Vim => {
-                    for ch in ['v', '5', 'l', 'd'] {
-                        key(&mut editor, &mut screen, KeyCode::Char(ch), KeyModifiers::NONE);
-                    }
-                }
+    fn edusel_tutorial_first_lessons_follow_real_editor_commands() {
+        let mut editor = empty_editor();
+        editor.input.set_profile(Profile::EduSel);
+        editor.open_tutorial().unwrap();
+        let mut screen = Screen::default();
+        let run = |editor: &mut Editor, screen: &mut Screen, sequence: &str| {
+            for ch in sequence.chars() {
+                let code = if ch == '\u{1b}' { KeyCode::Esc } else { KeyCode::Char(ch) };
+                key(editor, screen, code, KeyModifiers::NONE);
             }
-            assert_eq!(contents(&editor), original.replacen("A small garden", "A garden", 1));
-            if profile == Profile::Classic {
-                key(&mut editor, &mut screen, KeyCode::Char('z'), KeyModifiers::CONTROL);
-            } else {
-                key(&mut editor, &mut screen, KeyCode::Char('u'), KeyModifiers::NONE);
-            }
-            assert_eq!(contents(&editor), original);
+        };
+        let position = |editor: &Editor| {
+            let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+            let text = ready.document.text();
+            let cursors = &ready.view.cursors;
+            let head = cursors.display_head(text, true).unwrap();
+            let selection = cursors.selections().primary();
+            (text.line_of(head).unwrap().get() + 1, text.read(selection.range()).unwrap())
+        };
+        // Use the same command sequences as the tutorial, including local
+        // returns and counted transitions instead of resetting every exercise.
+        let tutorial = crate::app::tutorial::TEXT;
+        let row = |needle: &str| {
+            tutorial.lines().position(|line| line.contains(needle)).unwrap() as u64 + 1
+        };
+        let go = |editor: &mut Editor, screen: &mut Screen, destination: u64| {
+            let keys = format!("{destination}gg");
+            assert!(tutorial.contains(&format!("Press {keys}")));
+            run(editor, screen, &keys);
+            assert_eq!(position(editor), (destination, String::new()));
+        };
+        let next = |editor: &mut Editor, screen: &mut Screen, heading: &str, count: u64| {
+            let destination = row(heading) + 2;
+            assert_eq!(destination - position(editor).0, count, "{heading}");
+            let keys = format!("{count}j");
+            assert!(tutorial.contains(&keys));
+            run(editor, screen, &keys);
+            assert_eq!(position(editor), (destination, String::new()));
+        };
+        let column = |editor: &Editor| {
+            let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+            let text = ready.document.text();
+            let head = ready.view.cursors.display_head(text, true).unwrap();
+            head.get() - text.line_start(text.line_of(head).unwrap()).unwrap().get()
+        };
+
+        run(&mut editor, &mut screen, "j");
+        assert_eq!(position(&editor).0, 2);
+        let doc = row("The road is long. Keep going.");
+        go(&mut editor, &mut screen, doc);
+        run(&mut editor, &mut screen, "gg");
+        let prefix: String = tutorial.split_inclusive('\n').take(doc as usize).collect();
+        assert_eq!(position(&editor), (1, prefix));
+        run(&mut editor, &mut screen, "gb");
+        assert_eq!(position(&editor), (doc, String::new()));
+        run(&mut editor, &mut screen, "ge");
+        let suffix: String = tutorial.split_inclusive('\n').skip(doc as usize - 1).collect();
+        assert_eq!(position(&editor).1, suffix);
+        run(&mut editor, &mut screen, "gb");
+        assert_eq!(position(&editor), (doc, String::new()));
+        next(&mut editor, &mut screen, "1.2 BASIC CURSOR MOVEMENT", 5);
+
+        let practice = row("A calm cat naps on a warm mat.");
+        let last = row("A blue boat is on the lake.");
+        go(&mut editor, &mut screen, practice);
+        run(&mut editor, &mut screen, "5l");
+        assert_eq!(position(&editor), (practice, "A calm".into()));
+        run(&mut editor, &mut screen, "2h");
+        assert_eq!(position(&editor), (practice, "alm".into()));
+        run(&mut editor, &mut screen, "10j");
+        assert_eq!(position(&editor), (last, String::new()));
+        run(&mut editor, &mut screen, "5l");
+        assert_eq!(position(&editor), (last, "A blue".into()));
+        next(&mut editor, &mut screen, "1.3 MOVEMENT WITHIN A LINE", 5);
+
+        let line = row("    A red box: it is small.");
+        go(&mut editor, &mut screen, line);
+        for (keys, expected) in [
+            ("8lgh\u{1b}", 0), ("8lgs\u{1b}", 4), ("gl\u{1b}", 26),
+        ] {
+            run(&mut editor, &mut screen, keys);
+            assert_eq!(position(&editor), (line, String::new()), "{keys}");
+            assert_eq!(column(&editor), expected, "{keys}");
         }
+        for (keys, range) in [
+            ("gh\u{1b}f:", "    A red box:"),
+            ("gh\u{1b}t:", "    A red box"),
+            ("gl\u{1b}F:", ": it is small."),
+            ("gl\u{1b}T:", " it is small."),
+        ] {
+            run(&mut editor, &mut screen, keys);
+            assert_eq!(position(&editor), (line, range.to_owned()), "{keys}");
+        }
+        run(&mut editor, &mut screen, "\u{1b}");
+        next(&mut editor, &mut screen, "1.4 WORD MOTIONS: w W b B e E", 5);
+
+        let word = row("red-blue green blue+yellow");
+        go(&mut editor, &mut screen, word);
+        for (keys, range) in [
+            ("w", "red"), ("w", "-"), ("w", "blue "),
+            ("ghW", "red-blue "), ("ghe", "red"),
+            ("ghE", "red-blue"), ("gh7lb", "blue"),
+            ("gh7lB", "red-blue"),
+        ] {
+            run(&mut editor, &mut screen, keys);
+            assert_eq!(position(&editor), (word, range.to_owned()), "{keys}");
+        }
+        let second_word = row("cat/dog  \"hi!\"");
+        run(&mut editor, &mut screen, "jw");
+        assert_eq!(position(&editor), (second_word, "cat".into()));
+        run(&mut editor, &mut screen, "ghW");
+        assert_eq!(position(&editor), (second_word, "cat/dog  ".into()));
+        run(&mut editor, &mut screen, "wwW");
+        assert_eq!(position(&editor), (second_word, "!\"  ".into()));
+        next(&mut editor, &mut screen, "1.5 SELECTING CHARACTERS AND LINES", 5);
+
+        let first = row("One apple on the table.");
+        go(&mut editor, &mut screen, first);
+        for (keys, range) in [("v", "O"), ("v", "On"), ("v", "One"), ("gh\u{1b}3v", "One")] {
+            run(&mut editor, &mut screen, keys);
+            assert_eq!(position(&editor), (first, range.to_owned()));
+        }
+        run(&mut editor, &mut screen, "xx");
+        let two = "One apple on the table.\nTwo cups by the window.\n";
+        assert_eq!(position(&editor).1, two);
+        run(&mut editor, &mut screen, "k2x");
+        assert_eq!(position(&editor).1, two);
+        run(&mut editor, &mut screen, "j2X");
+        assert_eq!(position(&editor).1, "Two cups by the window.\nThree books on the shelf.\n");
+        run(&mut editor, &mut screen, "\u{1b}");
+        next(&mut editor, &mut screen, "2.1 REPLACING, UNDO AND REDO", 9);
+        assert!(!editor.buffer().dirty());
+
+        go(&mut editor, &mut screen, row("A cax naps on a warm max."));
+        run(&mut editor, &mut screen, "fx\u{1b}rtfx\u{1b}rtfx\u{1b}ra");
+        let practice_text = |editor: &Editor, line: u64| {
+            document_text(editor).lines().nth(line as usize - 1).unwrap().to_owned()
+        };
+        let replace_row = row("A cax naps on a warm max.");
+        let result = "A cat naps on a warm mat. The dog runs in the grass.";
+        let original = "A cax naps on a warm max. The dog runs in the grxss.";
+        assert_eq!(practice_text(&editor, replace_row), result);
+        run(&mut editor, &mut screen, "uu");
+        assert_eq!(practice_text(&editor, replace_row), "A cat naps on a warm max. The dog runs in the grxss.");
+        run(&mut editor, &mut screen, "UU");
+        assert_eq!(practice_text(&editor, replace_row), result);
+        run(&mut editor, &mut screen, "3u");
+        assert_eq!(practice_text(&editor, replace_row), original);
+        run(&mut editor, &mut screen, "3U");
+        assert_eq!(practice_text(&editor, replace_row), result);
+        next(&mut editor, &mut screen, "2.2 DELETION", 8);
+
+        let deletion = row("A small cqat sits on a mbat.");
+        go(&mut editor, &mut screen, deletion);
+        run(&mut editor, &mut screen, "fq\u{1b}dfb\u{1b}d");
+        assert_eq!(practice_text(&editor, deletion), "A small cat sits on a mat.");
+        run(&mut editor, &mut screen, "jghfW\u{1b}D");
+        assert_eq!(practice_text(&editor, deletion + 1), "The dog is here.");
+        next(&mut editor, &mut screen, "2.3 INSERTING AND CHANGING TEXT", 9);
+
+        let insert = row("Thecat sleeps");
+        go(&mut editor, &mut screen, insert);
+        run(&mut editor, &mut screen, "2l\u{1b}a \u{1b}");
+        run(&mut editor, &mut screen, "ghwwcbird \u{1b}A.\u{1b}");
+        assert_eq!(practice_text(&editor, insert), "The bird sleeps.");
+        next(&mut editor, &mut screen, "2.4 COPYING AND PASTING", 5);
+
+        let copy = row("apple and orange");
+        go(&mut editor, &mut screen, copy);
+        run(&mut editor, &mut screen, "eyglpu");
+        assert_eq!(practice_text(&editor, copy), "apple and orange");
+        next(&mut editor, &mut screen, "3.1 FINDING AND CHANGING MATCHES", 8);
+
+        let search = row("A pear and a banana.");
+        go(&mut editor, &mut screen, search);
+        run(&mut editor, &mut screen, "2x/pear");
+        wait_search(&mut editor, &mut screen);
+        key(&mut editor, &mut screen, KeyCode::Enter, KeyModifiers::NONE);
+        run(&mut editor, &mut screen, "nNscplum\u{1b}");
+        assert_eq!(practice_text(&editor, search), "A plum and a banana.");
+        assert_eq!(practice_text(&editor, search + 1), "A plum and another plum.");
+        run(&mut editor, &mut screen, "u");
+        assert_eq!(practice_text(&editor, search), "A pear and a banana.");
+        assert_eq!(practice_text(&editor, search + 1), "A pear and another pear.");
+        go(&mut editor, &mut screen, row("4.1 SAVING AND EXITING") + 2);
+    }
+
+    #[test]
+    fn edusel_jump_back_restores_five_viewport_origins() {
+        let mut editor = empty_editor();
+        editor.input.set_profile(Profile::EduSel);
+        editor.open_tutorial().unwrap();
+        let mut screen = Screen::default();
+        let run = |editor: &mut Editor, screen: &mut Screen, keys: &str| {
+            for ch in keys.chars() {
+                key(editor, screen, KeyCode::Char(ch), KeyModifiers::NONE);
+            }
+        };
+        let position = |editor: &Editor| {
+            let State::Ready(ready) = editor.buffer().state() else { panic!("ready"); };
+            let head = ready.view.head(ready.document.text()).unwrap();
+            let line = ready.document.text().line_of(head).unwrap().get();
+            (line + 1, ready.view.top)
+        };
+        let mut expected = Vec::new();
+        for line in [30u64, 60, 90, 120, 150, 180, 210] {
+            run(&mut editor, &mut screen, &format!("{line}gg"));
+            assert_eq!(position(&editor).0, line);
+            // Put each origin at a different visible screen row.
+            let top = line - 1 - (5 + line / 30);
+            let State::Ready(ready) = editor.buffer_mut().state.as_mut().unwrap() else { panic!("ready"); };
+            ready.view.top = top;
+            if line < 210 { expected.push((line, top)); }
+        }
+        for origin in expected.iter().rev().take(5) {
+            run(&mut editor, &mut screen, "gb");
+            assert_eq!(position(&editor), *origin);
+        }
+        run(&mut editor, &mut screen, "gb");
+        assert_eq!(position(&editor), expected[1]);
+    }
+
+    #[test]
+    fn tutorial_is_verbatim_even_with_custom_keymaps() {
+        let mut editor = empty_editor();
+        editor.input.set_profile(Profile::EduSel);
+        editor.input.keymap = crate::interaction::keymap::Keymap::parse(
+            "[edusel.normal]\n\"navigate.word.next\" = \"z z\"\n",
+        ).unwrap();
+        editor.open_tutorial().unwrap();
+        let State::Ready(ready) = editor.buffer().state() else { panic!("ready tutorial"); };
+        let text = ready.document.text();
+        let copy = text.read(crate::text::ByteRange::from_bytes(0, text.byte_len()).unwrap()).unwrap();
+        assert_eq!(copy.as_bytes(), &include_bytes!("../../runtime/tutorial/tutorial.txt")[..]);
+        assert!(!editor.buffer().dirty());
+        assert_eq!(ready.view.cursors.selections().primary().head.get(), 0);
     }
 
     #[test]
@@ -2008,6 +2246,71 @@ mod tests {
             assert_eq!(document_text(&editor), "ąβ");
             editor.shutdown();
         }
+    }
+
+    #[test]
+    fn edusel_mouse_selection_y_publishes_to_both_clipboards() {
+        let fake = FakeClipboard::default();
+        let mut editor = empty_editor();
+        editor.set_system_clipboard(Box::new(fake.clone()));
+        editor.input.set_profile(Profile::EduSel);
+        let mut screen = Screen::default();
+        insert_and_select(&mut editor, "apple and orange", &mut screen);
+        let x = screen.gutter;
+        for (kind, column) in [
+            (MouseEventKind::Down(MouseButton::Left), x),
+            (MouseEventKind::Drag(MouseButton::Left), x + 5),
+            (MouseEventKind::Up(MouseButton::Left), x + 5),
+        ] {
+            send(&mut editor, &mut screen, Event::Mouse(MouseEvent {
+                kind, column, row: 1, modifiers: KeyModifiers::NONE,
+            }));
+        }
+        assert_eq!(editor.buffer().selected_text().unwrap().as_deref(), Some("apple"));
+        key(&mut editor, &mut screen, KeyCode::Char('y'), KeyModifiers::NONE);
+        assert_eq!(editor.clipboard.internal.as_deref(), Some("apple"));
+        assert_eq!(fake.0.borrow().as_str(), "apple");
+        assert_eq!(editor.buffer().message, "Copied to both clipboards");
+        send(&mut editor, &mut screen, Event::FocusLost);
+        send(&mut editor, &mut screen, Event::FocusGained);
+        key(&mut editor, &mut screen, KeyCode::Char('p'), KeyModifiers::NONE);
+        assert_eq!(document_text(&editor), "appleapple and orange");
+        key(&mut editor, &mut screen, KeyCode::Char('u'), KeyModifiers::NONE);
+        assert_eq!(document_text(&editor), "apple and orange");
+        assert_eq!(fake.0.borrow().as_str(), "apple");
+    }
+
+    #[test]
+    fn edusel_copy_recovers_after_a_transient_native_failure() {
+        struct FailOnce {
+            fail: bool,
+            inner: FakeClipboard,
+        }
+        impl crate::app::SystemClipboard for FailOnce {
+            fn get_text(&mut self) -> Result<String, String> {
+                crate::app::SystemClipboard::get_text(&mut self.inner)
+            }
+            fn set_text(&mut self, text: &str) -> Result<(), String> {
+                if std::mem::replace(&mut self.fail, false) {
+                    Err("temporarily unavailable".into())
+                } else {
+                    crate::app::SystemClipboard::set_text(&mut self.inner, text)
+                }
+            }
+        }
+        let fake = FakeClipboard::default();
+        let mut editor = empty_editor();
+        editor.set_system_clipboard(Box::new(FailOnce { fail: true, inner: fake.clone() }));
+        editor.input.set_profile(Profile::EduSel);
+        let mut screen = Screen::default();
+        insert_and_select(&mut editor, "apple", &mut screen);
+        key(&mut editor, &mut screen, KeyCode::Char('y'), KeyModifiers::NONE);
+        assert!(editor.buffer().message.contains("temporarily unavailable"));
+        assert_eq!(editor.clipboard.internal.as_deref(), Some("apple"));
+        assert!(fake.0.borrow().is_empty());
+        key(&mut editor, &mut screen, KeyCode::Char('y'), KeyModifiers::NONE);
+        assert_eq!(editor.buffer().message, "Copied to both clipboards");
+        assert_eq!(fake.0.borrow().as_str(), "apple");
     }
 
     #[test]

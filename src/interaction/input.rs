@@ -41,6 +41,7 @@ pub struct Input {
     count_entry: bool,
     operator: Option<(bool, u32)>, // true = change
     find: Option<(Direction, bool, u32)>,
+    replace: Option<u32>,
     ctrl_hint: bool,
 }
 impl Input {
@@ -57,6 +58,7 @@ impl Input {
         self.count_entry = false;
         self.operator = None;
         self.find = None;
+        self.replace = None;
         self.ctrl_hint = false;
     }
     pub fn cycle(&mut self) {
@@ -113,7 +115,7 @@ impl Input {
         let op = self
             .operator
             .map_or("", |(change, _)| if change { "c " } else { "d " });
-        let find = if self.find.is_some() {
+        let find = if self.find.is_some() || self.replace.is_some() {
             "character…"
         } else {
             ""
@@ -269,6 +271,19 @@ impl Input {
                         count,
                     }));
                 }
+                if self.profile == Profile::EduSel && self.mode == Mode::Normal {
+                    let selecting = match m {
+                        Character(direction) => Some((
+                            Motion::LineCharacter { direction, allow_end: false },
+                            SelectionBehavior::Horizontal,
+                        )),
+                        DocumentStart | DocumentEnd => Some((m, SelectionBehavior::LineBoundary)),
+                        _ => None,
+                    };
+                    if let Some((motion, behavior)) = selecting {
+                        return Some(cmds(Command::Move { motion, behavior, count }));
+                    }
+                }
                 let m = if self.profile == Profile::EduSel && count > 1 {
                     match m {
                         Line(d) => Motion::LineStartRelative(d),
@@ -279,11 +294,12 @@ impl Input {
                 };
                 self.motion(m, count, shifted)
             }
+            Op::JumpBack => cmds(Command::JumpBack),
             Op::Page(d) => self.motion(Line(d), count.saturating_mul(page.max(1) as u32), shifted),
             Op::SelectLines(direction) => cmds(Command::SelectLines { direction, count }),
             Op::SelectChar => cmds(Command::Move {
                 motion: Character(Fw),
-                behavior: SelectionBehavior::FromActive,
+                behavior: SelectionBehavior::ExtendForward,
                 count,
             }),
             Op::SelectAll => cmds(Command::SelectAll),
@@ -402,6 +418,10 @@ impl Input {
                     })
                 }
             }
+            Op::ReplaceChar => {
+                self.replace = Some(count);
+                return None;
+            }
             Op::Find(d, t) => {
                 self.find = Some((d, t, count));
                 return None;
@@ -452,11 +472,25 @@ impl Input {
             && (!self.prefix.is_empty()
                 || self.operator.is_some()
                 || self.find.is_some()
+                || self.replace.is_some()
                 || self.count != 0
                 || self.count_entry)
         {
             self.reset_sequence();
             return None;
+        }
+        // The next printable key belongs to r, even if it is ':' or a
+        // digit. It must not be reinterpreted as a palette or count command.
+        if let Some(count) = self.replace.take() {
+            return match event.code {
+                Char(character) if event.kind == KeyEventKind::Press
+                    && !event.modifiers.intersects(
+                        KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER
+                            | KeyModifiers::META | KeyModifiers::HYPER
+                    ) && !character.is_control() =>
+                    Some(cmds(Command::ReplaceChars { character, count })),
+                _ => None,
+            };
         }
         if let Some((d, t, count)) = self.find.take() {
             return match event.code {
@@ -691,7 +725,7 @@ impl Input {
         };
         let exact = self.keymap.binding(self.profile, &sequence);
         if let Some(binding) = exact {
-            if event.kind == KeyEventKind::Repeat && matches!(binding.op, Op::Clipboard(_)) {
+            if event.kind == KeyEventKind::Repeat && matches!(binding.op, Op::Clipboard(_) | Op::ReplaceChar) {
                 self.reset_sequence();
                 return None;
             }
@@ -886,6 +920,52 @@ mod tests {
     }
 
     #[test]
+    fn replacement_consumes_punctuation_digits_and_cancel() {
+        for profile in [Profile::EduSel, Profile::Vim] {
+            let mut input = Input::default();
+            input.set_profile(profile);
+            assert!(input.key(key('r'), 20, "\n").is_none());
+            assert!(input.pending().contains("character"));
+            assert!(matches!(input.key(key(':'), 20, "\n"),
+                Some(Action::Command(Command::ReplaceChars { character: ':', count: 1 }))));
+            assert_eq!(input.mode, Mode::Normal);
+            assert!(input.key(key('2'), 20, "\n").is_none());
+            assert!(input.key(key('r'), 20, "\n").is_none());
+            assert!(matches!(input.key(key('3'), 20, "\n"),
+                Some(Action::Command(Command::ReplaceChars { character: '3', count: 2 }))));
+            assert!(input.key(key('r'), 20, "\n").is_none());
+            assert!(input.key(event_from_token("Esc"), 20, "\n").is_none());
+            assert!(matches!(input.key(key(':'), 20, "\n"), Some(Action::Palette)));
+        }
+    }
+
+    #[test]
+    fn edusel_selecting_and_pure_navigation_dispatch() {
+        let cases = [
+            ("h", Motion::LineCharacter { direction: B, allow_end: false }, SelectionBehavior::Horizontal, 1),
+            ("5 l", Motion::LineCharacter { direction: Fw, allow_end: false }, SelectionBehavior::Horizontal, 5),
+            ("j", Line(Fw), SelectionBehavior::MoveFromActive, 1),
+            ("2 k", Motion::LineStartRelative(B), SelectionBehavior::MoveFromActive, 2),
+            ("Left", Character(B), SelectionBehavior::MoveFromActive, 1),
+            ("Right", Character(Fw), SelectionBehavior::MoveFromActive, 1),
+            ("g g", DocumentStart, SelectionBehavior::LineBoundary, 1),
+            ("g e", DocumentEnd, SelectionBehavior::LineBoundary, 1),
+            ("1 0 g g", Motion::GoToLine(9), SelectionBehavior::MoveFromActive, 1),
+        ];
+        for (sequence, motion, behavior, count) in cases {
+            let mut input = Input::default();
+            input.set_profile(Profile::EduSel);
+            let mut action = None;
+            for token in sequence.split_whitespace() {
+                action = input.key(event_from_token(token), 20, "\n");
+            }
+            assert!(matches!(action, Some(Action::Command(Command::Move {
+                motion: m, behavior: b, count: n,
+            })) if (m, b, n) == (motion, behavior, count)), "{sequence}");
+        }
+    }
+
+    #[test]
     fn profile_and_counts() {
         let mut i = Input::default();
         assert!(
@@ -941,6 +1021,10 @@ mod tests {
                     );
                     action = input.key(key('a'), 20, "\n");
                 }
+                if matches!(binding.op, Op::ReplaceChar) {
+                    assert!(action.is_none() && input.replace.is_some());
+                    action = input.key(key(':'), 20, "\n");
+                }
                 let ok = match (&binding.op, action) {
                     (Op::Search, Some(Action::Search))
                     | (Op::SearchAll, Some(Action::SearchAll))
@@ -969,6 +1053,7 @@ mod tests {
                             Command::CancelSelection | Command::CancelInclusiveSelection,
                         )),
                     )
+                    | (Op::ReplaceChar, Some(Action::Command(Command::ReplaceChars { character: ':', .. })))
                     | (Op::InsertBefore, Some(Action::Command(Command::BeforeSelection)))
                     | (
                         Op::InsertAfter,
@@ -987,7 +1072,8 @@ mod tests {
                     )
                     | (Op::DeleteLines, Some(Action::Command(Command::DeleteLines { .. })))
                     | (Op::Undo, Some(Action::Command(Command::Undo { .. })))
-                    | (Op::Redo, Some(Action::Command(Command::Redo { .. }))) => true,
+                    | (Op::Redo, Some(Action::Command(Command::Redo { .. })))
+                    | (Op::JumpBack, Some(Action::Command(Command::JumpBack))) => true,
                     _ => false,
                 };
                 assert!(ok, "binding {profile:?} {sequence}: {}", binding.desc);

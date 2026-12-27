@@ -219,7 +219,9 @@ def start_screen_tutorial(binary, directory):
                 terminal.action(switch, (profile + b"    NORMAL", shortcut))
             else:
                 terminal.expect(shortcut)
-            terminal.action(b"\t\t\r", (b"[Tutorial]", b"EDUTOR TUTORIAL", b"Profile: " + profile))
+            terminal.action(b"\t\t\r", (b"[Tutorial]", profile))
+            terminal.expect(Cursor(1, 1))
+            terminal.action(b"j" if switch else b"\x1b[B", Cursor(1, 2))
             terminal.send(QUIT_ALL if not switch else b":qa\r")
             terminal.close()
         except BaseException:
@@ -516,7 +518,7 @@ def profiles_and_buffers(binary, directory):
         terminal.action(b"xd", b"1 second row")
         terminal.action(b"u", b"1 alpha beta gamma")
         terminal.action(b"\x1b", b"EduSel    NORMAL")
-        terminal.action(b"ggiH\x1b", b"Halpha beta gamma")
+        terminal.action(b"1ggiH\x1b", b"Halpha beta gamma")
         terminal.action(b"gn", b"one two three")
         terminal.action(b"\x1bOS", b"Vim    NORMAL")
         terminal.action(b"dd", b"1 last row")
@@ -677,12 +679,12 @@ def keyboard_and_presentation(binary, directory):
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
         assert b"\x1b[38;2;198;200;168m\x1b[48;2;48;54;64mNORMAL" in terminal.output
         assert b"\x1b[2 q" in terminal.output
-        assert b"\x1b]12;#A9AA92\x1b\\" in terminal.output
+        assert b"\x1b]12;#B8AD8F\x1b\\" in terminal.output
         terminal.action(b"g", b"Select to first nonblank character")
         # Actual menu order is by the shortcut, independent of descriptions.
         visible = ESCAPE.sub(b"", terminal.output)
         positions = [visible.rfind(name) for name in (
-            b"Go to last line", b"Go to first line", b"Select to line start", b"Select to line end",
+            b"Select lines to end of document", b"Select lines to beginning of document", b"Select to line start", b"Select to line end",
             b"Switch to next buffer", b"Switch to previous buffer", b"Select to first nonblank character")]
         assert all(p >= 0 for p in positions) and positions == sorted(positions), positions
         terminal.action(b"\x1b", b"EduSel    NORMAL")
@@ -728,7 +730,7 @@ def buffer_commands_and_numpad(binary, directory):
         terminal.action(b"\x1b[57405u", b"abc6")
         terminal.action(b"\x1a", b"1 abc")
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
-        terminal.action(b"gg", (b"EduSel    NORMAL", b"Ln 1"))
+        terminal.action(b"1gg", (b"EduSel    NORMAL", b"Ln 1"))
         terminal.action(b"\x1b[57401uxd", b"1 third")
         terminal.action(b"u", b"1 abc")
         terminal.action(b"\x1bOS", b"Vim    NORMAL")
@@ -867,6 +869,8 @@ def edusel_line_boundary_selection(binary, directory):
     companion = directory / "boundary-companion.txt"
     companion.write_bytes(b"untouched\n")
     for name, sequence, expected in [
+        ("ge", b"2gglged", b"one\r\n"),
+        ("gg", b"3gg2lggd", b"four\r\nlast"),
         ("xge", b"2ggxged", b"one\r\n"),
         ("xgg", b"3ggxggd", b"four\r\nlast"),
         ("2Xgg", b"3gg2Xggd", b"four\r\nlast"),
@@ -893,6 +897,38 @@ def edusel_line_boundary_selection(binary, directory):
     print("edusel_line_boundary_selection: x/X, counts, gg/ge, exact saved bytes and undo OK")
 
 
+def edusel_horizontal_selection(binary, directory):
+    original = b"abcdef\r\nuvwxyz\r\n"
+    path = directory / "edusel-horizontal.txt"
+    companion = directory / "edusel-horizontal-companion.txt"
+    companion.write_bytes(b"untouched\n")
+    for sequence, expected in [
+        (b"lld", b"def\r\nuvwxyz\r\n"),
+        (b"2ld", b"def\r\nuvwxyz\r\n"),
+        (b"3lhd", b"abef\r\nuvwxyz\r\n"),
+        (b"3l\x1b[27ud", b"abcef\r\nuvwxyz\r\n"),
+        (b"2ljd", b"abcdef\r\nuvxyz\r\n"),
+        (b"3l\x1b[Dd", b"abdef\r\nuvwxyz\r\n"),
+    ]:
+        path.write_bytes(original)
+        terminal = Terminal(binary, [path, companion], (28, 100))
+        try:
+            terminal.expect((b"Classic", b"Ln 1"))
+            terminal.action(b"\x1bOS", b"EduSel    NORMAL")
+            terminal.send(sequence + b":w\r")
+            terminal.expect(b"Saved")
+            assert path.read_bytes() == expected, sequence
+            terminal.action(b"u", b"abcdef")
+            terminal.action(b":w\r", b"Saved")
+            assert path.read_bytes() == original, sequence
+            terminal.send(b":qa\r")
+            terminal.close()
+        except BaseException:
+            terminal.dispose()
+            raise
+    print("edusel_horizontal_selection: repeated, counted, reversed and cancelled selections, pure vertical and arrow movement, exact saved bytes and undo OK")
+
+
 def edusel_word_regressions(binary, directory):
     companion = directory / "edusel-companion.txt"
     companion.write_text("other\n")
@@ -910,7 +946,7 @@ def edusel_word_regressions(binary, directory):
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original.replace(b"independent ", b"", 1)
         terminal.action(b"u", b"independent buffers.")
-        terminal.action(b"ggw", Cursor(5, 1, 12))
+        terminal.action(b"1ggw", Cursor(5, 1, 12))
         terminal.drain()
         # 12 lines -> seven-cell gutter: fifth byte is the visible space.
         cursor_positions = re.findall(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", terminal.output)
@@ -920,7 +956,7 @@ def edusel_word_regressions(binary, directory):
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original.replace(b"Open it ", b"Open ", 1)
         terminal.action(b"u", b"Open it together")
-        terminal.action(b"gge", Cursor(4, 1, 12))
+        terminal.action(b"1gge", Cursor(4, 1, 12))
         terminal.action(b"e", Cursor(7, 1, 12))
         terminal.action(b"d", b"Open  together")
         terminal.action(b":w\r", b"Saved")
@@ -944,7 +980,7 @@ def edusel_word_regressions(binary, directory):
         terminal.drain()
         assert b"g: press" not in ESCAPE.sub(b"", terminal.output)
         terminal.action(b"3gg", Cursor(1, 3, 12))
-        terminal.action(b"gg", Cursor(1, 1, 12))
+        terminal.action(b"1gg", Cursor(1, 1, 12))
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original
         terminal.fresh()
@@ -1014,18 +1050,18 @@ def navigation_regressions(binary, directory):
         terminal.expect(b"Go to absolute line N")
         terminal.action(b"\x1b", (b"Classic", b"Ln"))
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
-        terminal.action(b"gg3l", Cursor(4, 1, 8))
+        terminal.action(b"1gg3l", Cursor(4, 1, 8))
         terminal.action(b"j", Cursor(4, 2, 8))
         terminal.action(b"2j", Cursor(1, 4, 8))
         terminal.action(b"2k", Cursor(1, 2, 8))
         terminal.action(b"5gg", Cursor(1, 5, 8))
-        terminal.action(b"ggw", Cursor(6, 1, 8))
+        terminal.action(b"1ggw", Cursor(6, 1, 8))
         terminal.action(b"w", Cursor(11, 1, 8))
         terminal.action(b"b", Cursor(7, 1, 8))
-        terminal.action(b"ggfm", Cursor(14, 1, 8))
+        terminal.action(b"1ggfm", Cursor(14, 1, 8))
         terminal.action(b"fm", Cursor(15, 1, 8))
-        terminal.action(b"ggtm", Cursor(13, 1, 8))
-        terminal.action(b"gggl", Cursor(16, 1, 8))
+        terminal.action(b"1ggtm", Cursor(13, 1, 8))
+        terminal.action(b"1gggl", Cursor(16, 1, 8))
         terminal.drain()
         # Real terminal block cursor: line 2, column 23 (gutter + 16th glyph).
         cursor_positions = re.findall(rb"\x1b\[(\d+);(\d+)H\x1b\[\?25h", terminal.output)
@@ -1034,7 +1070,7 @@ def navigation_regressions(binary, directory):
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == original[len(b"alpha beta gamma"):]
         terminal.action(b"u", b"alpha beta gamma")
-        terminal.action(b"gge\x1b[27u", Cursor(5, 1, 8))
+        terminal.action(b"1gge\x1b[27u", Cursor(5, 1, 8))
         terminal.action(b"gld", b"1 alph")
         terminal.action(b":w\r", b"Saved")
         assert path.read_bytes() == b"alph" + original[len(b"alpha beta gamma"):]
@@ -1060,7 +1096,7 @@ def till_and_save_dialogs(binary, directory):
     try:
         terminal.expect((b"Classic", b"Ln 1"))
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
-        terminal.action(b"ggt2", Cursor(9))
+        terminal.action(b"1ggt2", Cursor(9))
         terminal.action(b"t2", Cursor(14))
         terminal.action(b"t2", Cursor(18))
         terminal.action(b"d", b"| ST01 | 244.1244.00")
@@ -1089,7 +1125,7 @@ def till_and_save_dialogs(binary, directory):
         terminal.action(b":w " + os.fsencode(target) + b"\r", b"Saved")
         assert target.read_bytes() == path.read_bytes() == original
         # Clean and modified save-and-close, with a different buffer remaining.
-        terminal.action(b"ggiX\x1b[27u", b"X| ST01")
+        terminal.action(b"1ggiX\x1b[27u", b"X| ST01")
         terminal.action(b":wq\r", b"1 second")
         assert target.read_bytes() == b"X" + original
         terminal.action(b"iY\x1b[27u", b"Ysecond")
@@ -1217,7 +1253,7 @@ def palette_and_counted_arrows(binary, directory):
         assert b"Match: w" in visible
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
         # No duplicate modal arrow operations, even when received from a keypad.
-        terminal.action(b"gg", Cursor(1, 1, 7))
+        terminal.action(b"1gg", Cursor(1, 1, 7))
         terminal.action(b"\x1b[1;5C\x1b[57420;5u\x1b[1;2B", Cursor(1, 1, 7))
         terminal.action(b"5wd", b"1 zeta")
         terminal.action(b":w\r", b"Saved")
@@ -1225,7 +1261,7 @@ def palette_and_counted_arrows(binary, directory):
         assert first.read_bytes() == expected
         terminal.action(b"u", b"alpha beta gamma")
         terminal.action(b":w\r", b"Saved")
-        terminal.action(b"gg", Cursor(1, 1, 7))
+        terminal.action(b"1gg", Cursor(1, 1, 7))
         terminal.action(b"\x1bOS\x1bOS", (b"Classic", b"Ln 1"))
         terminal.action(b"\x1b[53;5u\x1b[C\x1b[3~", b"1 zeta")
         terminal.action(b"\x13", b"Saved")
@@ -1346,7 +1382,7 @@ def palette_arguments_and_status(binary, directory):
         terminal.action(b":o\r", b"Command o: ")
         terminal.action(b"~/python-edu/read\t\r", b"home document")
         terminal.expect(b"~/python-edu/readme.md")
-        terminal.action(b"gg", Cursor(1,1,2))
+        terminal.action(b"1gg", Cursor(1,1,2))
         terminal.action(b":set ", (b"Command set: ", b"Interaction profile", b"Automatic prefix hints"))
         terminal.action(b"profile vi\t\r", b"Vim    NORMAL")
         terminal.action(b"\x1bOP", b"Vim | Help")
@@ -1454,7 +1490,7 @@ def counted_help_shortcuts(binary, directory):
         # Counted editing uses the ordinary dispatcher, not Help.
         for profile in [b"EduSel", b"Vim"]:
             t.action(b"\x1bOS", profile + b"    NORMAL")
-            t.action(b"gg", Cursor(1, 1, 7))
+            t.action(b"1gg" if profile == b"EduSel" else b"gg", Cursor(1, 1, 7))
             t.action(b"\x1bOP5l", b"Search: 5l")
             t.action(b"\r", b"Search: 5l")
             t.action(b"\x1b[27u", Cursor(1, 1, 7))
@@ -1594,13 +1630,13 @@ def shared_menu_search(binary, directory):
     try:
         t.expect(b"Classic")
         t.action(b"\x1bOS", b"EduSel    NORMAL")
-        t.action(b"\x1bOPg", (b"Search: g", b"Go to first line", b"Go to last line"))
+        t.action(b"\x1bOPg", (b"Search: g", b"Select lines to beginning of document", b"Select lines to end of document"))
         frame = ESCAPE.sub(b"", t.output)
-        assert frame.find(b"Go to first line") < frame.find(b"Go to last line")
+        assert frame.find(b"Select lines to beginning of document") < frame.find(b"Select lines to end of document")
         t.action(b"e", b"Search: ge")
         t.action(b"\r", b"Search: ge")
         t.action(b"\x1b[27u", Cursor(1, 1, 4))
-        for query, label in [(b"gg", b"Go to first line"), (b"u", b"Undo"),
+        for query, label in [(b"gg", b"Select lines to beginning of document"), (b"u", b"Undo"),
                              (b"U", b"Redo"), (b"x", b"Select line(s) forward")]:
             t.action(b"\x1bOP" + query, (b"Search: " + query, label))
             t.action(b"\r", b"Search: " + query)
@@ -1667,7 +1703,7 @@ def menu_focus_and_cancel(binary, directory):
             if profile == b"Classic":
                 t.action(b"Z\x1b[D\x1b[1;2C", b"Zalpha beta gamma")
             elif profile == b"EduSel":
-                t.action(b"iZ" + esc + b"ggw", b"Zalpha beta gamma")
+                t.action(b"iZ" + esc + b"1ggw", b"Zalpha beta gamma")
             else:
                 t.action(b"iZ" + esc + b"ggvl", b"Zalpha beta gamma")
             before = frame()
@@ -1763,6 +1799,7 @@ def config_and_numbers(binary, directory):
         template = config.read_text()
         assert '# numbers = "relative"' in template
         assert '# profile = "classic"' in template
+        assert '# scrolloff = "lower-third"' in template
         t.action(b"\x07" + b"3\r", (b"2 alpha", b"1 beta", b"3 gamma", b"1 delta", b"2 epsilon"))
         t.action(b"\x1b[58;5uset numbers absolute\r", (b"1 alpha", b"2 beta", b"3 gamma", b"4 delta"))
         t.action(b"\x1b[58;5uset numbers off\r", b"Ln 3/5")
@@ -1883,23 +1920,23 @@ def custom_keymaps(binary, directory):
         terminal.action(b"\x1b[27u", b"F1 Help")
         # EduSel: new prefix hint, count and help; old w is removed.
         terminal.action(b"\x1bOS", b"EduSel    NORMAL")
-        terminal.action(b"gg", Cursor(1,1,2))
+        terminal.action(b"1gg", Cursor(1,1,2))
         terminal.fresh()
         terminal.send(b"z")
         terminal.expect((b"z: press next key", b"Select word and following spaces"))
         terminal.action(b"z", Cursor(9,1,2))
         terminal.action(b"\x1b[27u", b"F1 Help")
-        terminal.action(b"gg", Cursor(1,1,2))
+        terminal.action(b"1gg", Cursor(1,1,2))
         # Help displays the actual remapped shortcut in its own column and
         # the count example in the description, not the old "r / Nr" label.
-        description = b"Move right 1 or N characters (e.g. 5r)"
+        description = b"Move and select right 1 or N characters (e.g. 5r)"
         terminal.action(b"\x1bOPr", (b"Search: r", description))
         frame = ESCAPE.sub(b"", bytes(terminal.output).rsplit(b"\x1b[?25l", 1)[-1])
         assert re.search(rb" r +" + re.escape(description), frame), frame
-        terminal.action(b"i\t", (b"Search: ri", b"Move right"))
+        terminal.action(b"i\t", (b"Search: ri", b"Move and select right"))
         terminal.action(b"\x1b[27u", b"EduSel    NORMAL")
         terminal.action(b"5r", Cursor(6,1,2))
-        terminal.action(b"gg", Cursor(1,1,2))
+        terminal.action(b"1gg", Cursor(1,1,2))
         terminal.send(b"wd:w\r")  # old w inactive, d deletes just one character
         terminal.expect(b"Saved")
         assert first.read_bytes() == b"YZalpha beta gamma\n"
@@ -1934,7 +1971,7 @@ def main():
         os.environ["XDG_CONFIG_HOME"] = str(directory / "config")
         config = directory / "config" / "edutor" / "config.toml"
         config.parent.mkdir(parents=True)
-        config.write_text('[editor]\nnumbers = "absolute"\nwrap = "off"\n')
+        config.write_text('[editor]\nnumbers = "absolute"\nwrap = "off"\nscrolloff = 2\n')
         config_and_numbers(binary, directory)
         normal_edit(binary, directory)
         profiles_and_buffers(binary, directory)
@@ -1943,6 +1980,7 @@ def main():
         dirty_buffers(binary, directory)
         counted_lines_and_close(binary, directory)
         edusel_line_boundary_selection(binary, directory)
+        edusel_horizontal_selection(binary, directory)
         edusel_word_regressions(binary, directory)
         edusel_search_selection_contrast(binary, directory)
         navigation_regressions(binary, directory)

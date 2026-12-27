@@ -437,8 +437,13 @@ not a later add-on.
   during vertical navigation through shorter lines. Plain horizontal movement
   can cross line boundaries (configurable).
 - Keyboard movement keeps the cursor visible; mouse scrolling does not move it.
-- Default automatic scrolling margin: **2 lines**, configurable. With a margin
-  of two, scrolling begins before the cursor reaches the edge when possible.
+- Default automatic scroll position: **lower-third**, with the cursor one
+  third of the visible screen from the bottom. `:set scrolloff N` selects a
+  numeric visual-row margin (0..10000, symmetric; clamp to fit the viewport).
+  `:set scrolloff center` keeps the cursor near the center;
+  `:set scrolloff lower-third` restores the default. Keep the viewport within document boundaries. The setting is
+  global and persistent; stable GUI/TUI views use the same policy.
+  A jump-back restores the saved visible row instead when available.
 - Default page overlap: two lines (proposed). Vertical navigation with soft wrap
   uses visual lines by default (configurable).
 - A numeric count in modal commands applies the operation repeatedly or to the
@@ -494,7 +499,7 @@ clearly distinct but restrained, palette-matched foregrounds with enough contras
 Separate bottom status fields with spacing, never vertical pipe separators.
 Use a steady block cursor for Normal
 versus a steady vertical bar for Insert. Normal (and Visual) cursor uses the
-same muted color as the active filename; Insert/Classic use the terminal default
+a subtle warm copper-brown tint of the active filename color; Insert/Classic use the terminal default
 color. Restore the terminal's configured cursor style and default color when
 leaving Edutor, using supported terminal operations.
 First-launch profile is Classic (proposed default from the discussion); persist
@@ -756,77 +761,61 @@ canonical entry.
 - Generate help, menus and keymap documentation from the actual command
   catalog and configuration. Implement once.
 
-### 5.3.1 Built-in interactive tutorial
+### 5.3.1 Built-in tutorial (revised)
 
-Edutor must include an original, high-quality, self-contained practical tutorial
-in English, inspired by the idea of learning an editor by editing a practice
-document, not copied from another editor. It is an essential teaching feature,
-not supplementary external documentation.
+The user withdrew the previous requirements for original lesson content,
+two columns, generated key sequences, profile-specific lessons, exercise
+markers and automatic command-by-command validation. Begin with the
+unmodified Helix tutorial text, obtained from the upstream project under
+its MPL-2.0 license. This is a text resource only; Edutor's editing engine
+and implementation remain independent of other editors.
 
-- Open from the start screen or by entering `tutorial` in the command
-  palette in every profile. F1 includes an informational reference only.
-  No startup tutorial option, network connection, external program or
-  manually downloaded file is required.
-- Provide the same carefully structured learning objectives for Classic,
-  EduSel and Vim. Instructions and shown shortcuts must match the selected
-  profile and effective keymap; reuse the command catalog rather than
-  maintaining three independent descriptions of commands. Respect customized
-  bindings using a clear menu instruction if no binding exists.
-- Progress from the most important operations to efficient workflows, in
-  short lessons: movement and selection, editing and undo, words and lines,
-  clipboard, multiple selections, search/replacement, documents/views,
-  completion and practical text, code and CSV examples. Teach the actual
-  behavior of Edutor, using its conventions rather than those of another
-  editor. Include relevant mouse interaction for beginners.
-- The generated tutorial is a two-column editable text document. Put
-  effective shortcuts in a single left column, and step-by-step directions,
-  practice text and expected results in the right column. Common exercises
-  share text across profiles; use profile-specific steps where semantics differ.
-  Identify practice positions by their local text, not fixed line numbers
-  that change when the user edits.
-- Each lesson contains a concise explanation, a precise task, editable
-  practice text and a clearly stated expected result where applicable.
-  The user performs real editing operations with the normal editing engine;
-  no simulated key handling, separate training editor or mandatory scoring
-  system. Give exercises whose outcomes users can inspect themselves.
-- Distinguish the lines/ranges intended for editing from explanation and
-  expected-result text. Use a visually clear, theme-controlled gutter marker
-  (for example a small arrow for the target start and a continuation marker
-  for further lines), with optional subtle background contrast. Use an ASCII
-  fallback on terminals where a symbol cannot be displayed. Markers must
-  be presentation metadata, not extra characters in the editable exercise
-  content, and must remain usable with color-independent cues.
-- Exercise markers follow the relevant ranges through normal edit position
-  mapping. They do not interfere with ordinary cursor/selection colors.
-  Use the common layout and gutter rendering mechanisms; avoid a separate
-  tutorial-specific renderer.
-- Open a fresh, editable scratch document containing the tutorial, protected
-  from accidental overwriting of bundled tutorial resources. Users can
-  restart the tutorial or open a fresh copy for another profile or changed
-  keymap. Do not automatically rewrite a tutorial document the user is
-  editing. Do not require tracking progress across sessions.
-- Bundle tutorial content with the editor; maintain and test it against
-  implemented commands and current bindings. A release must not teach
-  unavailable or incorrect behavior.
-
-The precise gutter appearance and lesson content will be refined with visual
-and hands-on tests. The initial implementation should reuse the existing
-document, command, metadata and view infrastructure instead of introducing
-an elaborate lesson engine.
+- Store the tutorial as ordinary UTF-8 text at
+  `runtime/tutorial/tutorial.txt`, with its accompanying license and
+  recorded upstream revision. Manually revise the shared text in small
+  stages; no generated header, profile filtering or shortcut substitution.
+  Preserve the upstream license and identify modified portions.
+- Open a new editable scratch copy from the start screen or the
+  `tutorial` palette command in any profile. Begin at the start of the
+  document. Normal editing and Undo work; reopening gives a fresh copy.
+  Save As is available; opening the tutorial never overwrites its source.
+- The adapted EduSel lessons are organized sequentially: movement and
+  selection (document jumps, characters/lines, line boundaries, character
+  finding, word/WORD and counted selection); editing text and code
+  (replacement, Undo/Redo, deletion, insertion/change, clipboard);
+  scoped search and replacement; then optional file saving and exiting.
+  Use short, simple English, original practice text and clear separation
+  between instructions and exercises. Transitions into lessons move two
+  lines below their heading. Absolute line numbers and counted routes must
+  match the real text. After introducing a movement, prefer the shortest
+  familiar local command over another absolute jump. Show each editing
+  exercise with an explicit target or expected result.
+  The introduction describes automatic TUI/GUI selection. More advanced
+  lessons should be adapted incrementally after verifying implemented commands.
+- The remaining upstream Helix lessons are explicitly marked as not yet
+  adapted. Do not claim their commands are supported. Keep the modified
+  tutorial source available under its license; all profiles open the same
+  text.
+- Keep the text embedded at compile time. No network access or Helix
+  installation is needed for normal builds or runtime after the one-time
+  import. Include its source, license and provenance in release archives.
 
 ## 5.4 EduSel semantics (normative)
 
 NORMAL supports both pure movement and movement combined with selection.
 Do not require a separate SELECT-mode prefix for normal selection-producing
-operations. INSERT is text entry. Do not automatically treat plain movement as
-range extension, except document boundary jumps after explicit whole-line
-selection (x/X, including counts and repeats).
+operations. INSERT is text entry. Horizontal letter motions produce a
+selection; ordinary unmodified arrows and vertical j/k are pure navigation.
+Use x/X for explicit whole-line selection and gg/ge for whole-line selection
+through a document boundary. These semantics are specific to EduSel NORMAL.
 
 | Command | Behavior |
 |---|---|
-| h, j, k, l | Pure movement; single j/k retains the preferred column |
-| count + h/l | Move by N characters without selection |
-| count + j/k (N > 1) | Move by N lines, to the beginning of the destination line |
+| h, l | Move by one grapheme within the current line and select both the origin and destination. Repetition in the same direction extends; reversing starts a new selection at the active character |
+| count + h/l | Same selection behavior, moving by N graphemes (up to N+1 selected graphemes including the origin); stop at the physical line boundary |
+| j, k | Move without selection; single j/k retains the preferred column |
+| count + j/k (N > 1) | Move by N lines, to the beginning of the destination line; record the source position |
+| gb | Return to the preceding jump position without selection; repeated gb walks backward through up to five previous positions in this document, restoring the original visible row and horizontal scroll where possible. Record gg/ge, Ngg and counted j/k, not single ordinary movements. Remap positions through edits and Undo/Redo; discard history after an external reload. No previous position means no movement. |
 | gh, gl | Move and select to beginning/end of line |
 | gs | Select to first nonblank character |
 | w, W | Select current word/WORD and following horizontal whitespace up to, but excluding, the next unit |
@@ -836,17 +825,17 @@ selection (x/X, including counts and repeats).
 | x, X | Select whole line(s) forward/downward or backward/upward |
 | xx, xxx, XX, XXX | Each repeat extends by one additional whole line in its direction |
 | count + x/X | Select the specified number of lines |
-| v, count + v | Select one or the specified number of characters |
+| v, count + v | Select one or N graphemes forward; repeated v/COUNT+v extends an existing forward character selection by one/N. From a backward or whole-line selection, start a new forward selection at its active boundary. |
 | f / F + character | Select through the specified character, forward/backward |
 | t / T + character | Select up to before the specified character, forward/backward |
 | Esc | Cancel selection without changing text; retain cursor at active endpoint |
-| i / a | Clear selection and enter INSERT before/after selected range, independent of direction |
+| i / a | Clear selection and enter INSERT before/after selected range, independent of direction; on a bare caret, a advances over the occupied grapheme but not the newline |
 | c | Delete selected range and enter INSERT; without selection, change character at cursor |
 | d | Delete selected range; without selection, delete character at cursor |
 | count + d | Delete count characters without selection |
 | D | Delete to end of line; with selection, from active endpoint to line end |
 | Backspace | Delete preceding character or selected range |
-| r + character | Replace character (proposed inherited behavior) |
+| r + character | Replace occupied grapheme(s), preserve line breaks; count confined to current line, one Undo |
 | I / A | Enter INSERT at first non-whitespace position / end of line |
 | o / O | Insert a correctly indented line below/above, enter INSERT; descriptions start with Insert, not Open |
 | y | Copy to internal and system clipboards |
@@ -859,8 +848,8 @@ selection (x/X, including counts and repeats).
 | & | Align selections or Markdown table |
 | m i / m a + object | Select inside / around object |
 | mm | Navigate to matching bracket |
-| gg / ge | Beginning / end of document; after x/X extend the whole-line range to that boundary |
-| count + gg | Go to specified 1-based line (e.g. 10gg); plain gg goes to document start (extends whole-line selection when active) |
+| gg / ge | Select complete lines through the beginning/end of the document, including the current line at any cursor column; extend an existing whole-line range |
+| count + gg | Go to the specified 1-based line without selection (e.g. 10gg or 1gg) |
 | gn / gp | Next / previous buffer (cyclic) |
 | gz / gu | Next / previous split (cyclic) |
 | Space b | Buffer picker |
@@ -914,10 +903,10 @@ TOML before implementation and generate the complete table from it.
 
 | Operation | Classic | EduSel | Vim |
 |---|---|---|---|
-| Movement by character/line | Arrow keys | h/j/k/l | h/j/k/l |
+| Movement by character/line | Arrow keys | Arrows and j/k without selection; h/l with selection | h/j/k/l |
 | Beginning/end line | Ctrl+e h/l (with selection) | gh/gl (with selection) | 0/$; v then 0/$ for selection |
 | First non-whitespace | Ctrl+e s (with selection) | gs | ^; v then ^ for selection |
-| Beginning/end document | Ctrl+Up/Down | gg/ge | gg/G |
+| Beginning/end document | Ctrl+Up/Down | gg/ge (whole-line selection) | gg/G |
 | Move page up/down | PageUp/PageDown * | PageUp/PageDown * | Ctrl+b/Ctrl+f |
 | Go to line | Ctrl+g then N + Enter, or count then Ctrl+g | N gg | N G |
 | Relative line jump | Direct binding pending | N j/k | N j/k |
@@ -933,7 +922,7 @@ TOML before implementation and generate the complete table from it.
 | Delete previous character | Backspace | Backspace | X in NORMAL |
 | Change selection | Type replacement | c | c (operator or visual) |
 | Edit before/after selection | Left/Right | i/a | i/a after selection handling |
-| Replace character | Menu * | r + char * | r + char |
+| Replace character | Select and type | r + char | r + char |
 | New line below/above | Ctrl+Enter / Ctrl+Shift+Enter * | o/O | o/O |
 | Delete line | Ctrl+k | xd | dd |
 | Copy line | Menu * | xy | yy |
@@ -1252,7 +1241,7 @@ comments or duplicate active keys. Do not overwrite concurrent external edits.
   explanations and valid choices. Support `:set <setting> <value>` directly.
   Select a setting and then a value with keyboard navigation and Enter.
   Initially only implemented runtime settings (hints on/off, profile
-  classic/edusel/vim, numbers relative/absolute/off, wrap auto/off/word/char, wrap-width 0..10000, ruler auto/off/0..10000) are listed. Do not show unavailable settings.
+  classic/edusel/vim, numbers relative/absolute/off, wrap auto/off/word/char, wrap-width 0..10000, ruler auto/off/0..10000, scrolloff 0..10000/center/lower-third) are listed. Do not show unavailable settings.
   Logical subgroups and whole-configuration reset are planned as settings expand.
   Set persists only the selected setting in config.toml; built-in defaults
   remain authoritative for omitted assignments. Selecting the embedded default
@@ -1365,7 +1354,7 @@ window width); zero means window width. In auto mode the stored manual
 width is retained but not applied. Per-language customization and per-view
 overrides remain planned. Word wrapping falls back to grapheme boundaries
 for long words; continuation rows have no additional line number. Display
-only, never source text or ruler value. Default scroll margin 2; scrollbars
+only, never source text or ruler value. Default scrolloff lower-third; numeric margin and center also supported; scrollbars
 auto/only when content needs them.
 
 ## 9.3 Common overlays and lists
@@ -2241,13 +2230,14 @@ Important acceptance cases:
   word and line selection with shared exact byte ranges, absolute vs relative line
   navigation, Ctrl+n/p buffer cycle; Ctrl/Shift arrows and keypad equivalence;
 - f/F/t/T active grapheme endpoints, reverse selections, single vs counted j/k;
-- pure h/j/k/l vs selection-producing EduSel commands, Esc/i/a/c/d/D semantics;
+- selecting h/l and counts/repeats/reversal, pure j/k and ordinary arrows, whole-line gg/ge vs Ngg, gb return to the exact source position including column, remapping through edits and external reload, Esc/i/a/c/d/D semantics;
 - multi-cursor, rectangular selections, mouse coordinate mapping, overlap,
   one undo for multi-edit and search/c/replace;
 - numpad counts, Ctrl+prefix choices, Kitty detection, legacy fallback and
   actual terminal/key layouts (particularly Windows and AltGr);
-- tutorial opens offline, uses active-profile bindings, exercise markers map
-  correctly and exercises work through normal editing commands;
+- tutorial opens offline with the same editable text in all profiles;
+  the adapted EduSel lesson routes work through normal editing commands;
+  the remaining upstream lessons are clearly identified as unreviewed;
 - common command catalog and full feature availability in three profiles;
   one canonical binding, no conflicts, accurate generated help, hints off/on;
 - completion with no LSP, with multiple LSPs, stale responses, source rank,

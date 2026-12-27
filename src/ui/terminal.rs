@@ -146,7 +146,7 @@ impl Terminal {
         // themes need a contrasting cursor on their own backgrounds.
         let modal_color = screen.overlay_input.is_none()
             && matches!(screen.mode_span, Some((_, Mode::Normal | Mode::Visual)));
-        let color = if modal_color { Some(screen.theme.active_filename) }
+        let color = if modal_color { Some(screen.theme.modal_cursor()) }
             else if screen.theme != EDU_DARK { Some(screen.theme.text) } else { None };
         if color != self.cursor_color {
             if let Some(color) = color {

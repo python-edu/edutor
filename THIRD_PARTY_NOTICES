@@ -1,6 +1,17 @@
 Edutor 0.0.22 — Third-party notices and license inventory
 =========================================================
 
+Bundled tutorial — separate from the Cargo dependency inventory
+---------------------------------------------------------------
+The initial tutorial text comes from the Helix project and its contributors
+(https://github.com/helix-editor/helix, original file: runtime/tutor).
+The tutorial is distributed under the Mozilla Public License 2.0:
+https://www.mozilla.org/MPL/2.0/. Its corresponding source, upstream
+revision/attribution, and license are present at runtime/tutorial/ in the
+Edutor repository and tutorial-source/ in both binary release archives.
+Changes to that tutorial file are provided under its applicable license;
+this notice does not change the license of Edutor's independent code.
+
 Scope: locked Cargo resolution of the combined default + gui build on
 x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc (168 distinct packages:
 158 Linux, 91 Windows). Includes build-time and target dependencies

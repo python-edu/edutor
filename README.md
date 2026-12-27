@@ -107,6 +107,13 @@ uninstaller and in-editor update command are not yet implemented.
   or native clipboard service. A system paste never silently falls back
   to internal content. Ordinary deletion and replacement update only the
   internal clipboard. Undo/Redo does not modify clipboard history.
+- Native clipboard troubleshooting (GUI/TUI on both Linux and Windows):
+  set the optional environment variable `EDUTOR_CLIPBOARD_LOG` to an
+  absolute writable file path before launching Edutor. The log appends
+  timestamp, process ID, OS, read/write result and byte count (or backend
+  error), never the copied text. This records the backend's response, not
+  successful paste into a different application. Keep the copying instance
+  open during cross-application tests. Unset the variable to disable tracing.
 - Clipboard history: Space h in EduSel/Vim; Classic Ctrl+: then history,
   Enter (also :history in the modal palette). Search the bounded text
   preview or source; Up/Down, Tab/Shift+Tab and mouse select a result;
@@ -187,7 +194,7 @@ uninstaller and in-editor update command are not yet implemented.
   the first glyph of the word on the right. The block cursor marks the real
   active selected character, and gl does not select a newline. Repeating
   t/T with the same target advances past the previous match.
-- Modal Normal/Visual uses a block cursor in the active filename color;
+- Modal Normal/Visual uses a block cursor with a subtle warm copper-brown tint of the active filename color;
   Insert/Classic a vertical bar in the terminal default color. Modal status
   names have distinct muted foregrounds in a field separate from the
   profile name, on the ordinary status background.
@@ -241,6 +248,10 @@ uninstaller and in-editor update command are not yet implemented.
   remain logical. Mouse scrolling is visual. During progressive opening
   wrap takes effect when the document is adopted. Set applies changes
   immediately and persists them. F4 still cycles profiles for the run only.
+  Use `:set scrolloff 10` for context above and below the cursor,
+  `:set scrolloff center` for a centered cursor, or `:set scrolloff lower-third`
+  for one third of the screen below it (default). EduSel gb returns to up to five
+  previous jump origins, preserving their visible row when possible.
 
 For Kitty, add these conditional mappings to `~/.config/kitty/kitty.conf`
 to give Edutor the shifted shortcuts only while it is active:

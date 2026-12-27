@@ -219,9 +219,11 @@ impl EarlyEdits {
             command,
             Command::Undo { .. }
                 | Command::Redo { .. }
+                | Command::JumpBack
                 | Command::SelectAll
                 | Command::DeleteLines { .. }
                 | Command::DeleteMotion { .. }
+                | Command::ReplaceChars { .. }
                 | Command::ChangeLines { .. }
                 | Command::Move {
                     motion: Motion::DocumentStart

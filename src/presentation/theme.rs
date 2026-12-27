@@ -131,6 +131,16 @@ pub struct Theme {
     pub picker_marked: Rgb,
     pub picker_focus: Rgb,
 }
+impl Theme {
+    /// Keep the muted filename tone, adding a warm copper-brown accent.
+    pub fn modal_cursor(self) -> Rgb {
+        let blend = |a: u8, b: u8| ((2 * u16::from(a) + u16::from(b)) / 3) as u8;
+        let a = self.active_filename;
+        let b = self.status_column;
+        Rgb { r: blend(a.r, b.r), g: blend(a.g, b.g), b: blend(a.b, b.b) }
+    }
+}
+
 impl Default for Theme {
     fn default() -> Self { EDU_DARK }
 }
@@ -356,6 +366,18 @@ mod tests {
                     "{name}: {fg:?} / {bg:?}");
             }
         }
+    }
+
+    #[test]
+    fn modal_cursor_has_a_subtle_tint_and_contrast_in_all_themes() {
+        for name in ThemeName::NAMES {
+            let theme = ThemeName::parse(name).unwrap().palette();
+            let cursor = theme.modal_cursor();
+            assert_ne!(cursor, theme.active_filename, "{name}");
+            let (a, b) = (luminance(cursor), luminance(theme.background));
+            assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 3.0, "{name}");
+        }
+        assert_eq!(EDU_DARK.modal_cursor().hex(), 0xB8AD8F);
     }
 
     #[test]

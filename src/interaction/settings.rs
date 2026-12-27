@@ -70,6 +70,30 @@ impl Ruler {
     }
 }
 
+/// Automatic vertical caret placement in visible (possibly wrapped) rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollOff {
+    Margin(u16),
+    Center,
+    LowerThird,
+}
+impl Default for ScrollOff {
+    fn default() -> Self { Self::LowerThird }
+}
+impl ScrollOff {
+    pub fn margin(self, rows: usize) -> usize {
+        match self { Self::Margin(n) => usize::from(n).min(rows.saturating_sub(1) / 2), _ => 0 }
+    }
+    pub fn fixed_row(self, rows: usize) -> Option<usize> {
+        let last = rows.saturating_sub(1);
+        match self {
+            Self::Margin(_) => None,
+            Self::Center => Some(last / 2),
+            Self::LowerThird => Some(last - last / 3),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     Theme,
@@ -79,6 +103,7 @@ pub enum Setting {
     Numbers,
     Wrap,
     WrapWidth,
+    ScrollOff,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +115,7 @@ pub enum Change {
     Numbers(Numbers),
     Wrap(WrapPolicy),
     WrapWidth(u16),
+    ScrollOff(ScrollOff),
 }
 
 impl Change {
@@ -102,6 +128,7 @@ impl Change {
             Self::Numbers(_) => Setting::Numbers,
             Self::Wrap(_) => Setting::Wrap,
             Self::WrapWidth(_) => Setting::WrapWidth,
+            Self::ScrollOff(_) => Setting::ScrollOff,
         }
     }
 }
@@ -116,10 +143,11 @@ pub struct Snapshot {
     pub wrap_width: u16,
     pub ruler: Ruler,
     pub theme: ThemeName,
+    pub scrolloff: ScrollOff,
 }
 impl Default for Snapshot {
     fn default() -> Self {
-        Self { hints: true, profile: Profile::Classic, numbers: Numbers::Relative, wrap: WrapPolicy::Auto, wrap_width: 0, ruler: Ruler::Auto, theme: ThemeName::EduDark }
+        Self { hints: true, profile: Profile::Classic, numbers: Numbers::Relative, wrap: WrapPolicy::Auto, wrap_width: 0, ruler: Ruler::Auto, theme: ThemeName::EduDark, scrolloff: ScrollOff::default() }
     }
 }
 
@@ -143,6 +171,10 @@ impl Snapshot {
                 };
                 let change = (if setting == Setting::WrapWidth {
                     value.as_integer().and_then(|n| u16::try_from(n).ok()).filter(|n| *n <= 10000).map(Change::WrapWidth)
+                } else if setting == Setting::ScrollOff {
+                    if let Some(n) = value.as_integer() {
+                        u16::try_from(n).ok().filter(|n| *n <= 10000).map(|n| Change::ScrollOff(ScrollOff::Margin(n)))
+                    } else { raw.filter(|v| matches!(*v, "center" | "lower-third")).and_then(|v| setting.parse(v)) }
                 } else if setting == Setting::Ruler {
                     if let Some(n) = value.as_integer() {
                         u16::try_from(n).ok().filter(|n| *n <= 10000).map(|n| Change::Ruler(Ruler::Column(n)))
@@ -164,6 +196,7 @@ impl Snapshot {
             Change::Numbers(value) => self.numbers = value,
             Change::Wrap(value) => self.wrap = value,
             Change::WrapWidth(value) => self.wrap_width = value,
+            Change::ScrollOff(value) => self.scrolloff = value,
         }
     }
 
@@ -186,7 +219,7 @@ impl Snapshot {
 }
 
 impl Setting {
-    pub const ALL: [Self; 7] = [Self::Hints, Self::Profile, Self::Numbers, Self::Wrap, Self::WrapWidth, Self::Ruler, Self::Theme];
+    pub const ALL: [Self; 8] = [Self::Hints, Self::Profile, Self::Numbers, Self::Wrap, Self::WrapWidth, Self::Ruler, Self::Theme, Self::ScrollOff];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -197,6 +230,7 @@ impl Setting {
             Self::WrapWidth => "wrap-width",
             Self::Ruler => "ruler",
             Self::Theme => "theme",
+            Self::ScrollOff => "scrolloff",
         }
     }
 
@@ -217,6 +251,7 @@ impl Setting {
             Self::WrapWidth => "Manual wrap columns (0 = window)",
             Self::Ruler => "Visual length guide (auto = file type)",
             Self::Theme => "Color theme",
+            Self::ScrollOff => "Cursor screen position or scroll margin",
         }
     }
 
@@ -233,6 +268,7 @@ impl Setting {
             Self::Wrap => &["auto", "off", "word", "char"],
             Self::WrapWidth => &["0", "79", "80", "100", "120"],
             Self::Ruler => &["auto", "off", "79", "80", "100", "120"],
+            Self::ScrollOff => &["0", "2", "5", "10", "center", "lower-third"],
         }
     }
 
@@ -245,11 +281,19 @@ impl Setting {
         if self == Self::Hints { "true, false".into() }
         else if self == Self::WrapWidth { "integer 0..10000 (0 = window)".into() }
         else if self == Self::Ruler { "\"auto\", \"off\", integer 0..10000 (0 = off)".into() }
+        else if self == Self::ScrollOff { "integer 0..10000, \"center\", \"lower-third\"".into() }
         else { self.choices().join(", ") }
     }
 
     pub fn current(self, snapshot: Snapshot) -> String {
         if self == Self::WrapWidth { return snapshot.wrap_width.to_string(); }
+        if self == Self::ScrollOff {
+            return match snapshot.scrolloff {
+                ScrollOff::Margin(n) => n.to_string(),
+                ScrollOff::Center => "center".into(),
+                ScrollOff::LowerThird => "lower-third".into(),
+            };
+        }
         if self == Self::Ruler {
             return match snapshot.ruler {
                 Ruler::Auto => "auto".into(),
@@ -267,7 +311,7 @@ impl Setting {
             Self::Numbers => snapshot.numbers.name(),
             Self::Theme => snapshot.theme.name(),
             Self::Wrap => match snapshot.wrap { WrapPolicy::Auto => "auto", WrapPolicy::Off => "off", WrapPolicy::Word => "word", WrapPolicy::Char => "char" },
-            Self::WrapWidth | Self::Ruler => unreachable!(),
+            Self::WrapWidth | Self::Ruler | Self::ScrollOff => unreachable!(),
         }.to_owned()
     }
 
@@ -275,6 +319,10 @@ impl Setting {
         match self {
             Self::Hints => snapshot.hints.to_string(),
             Self::WrapWidth => snapshot.wrap_width.to_string(),
+            Self::ScrollOff => match snapshot.scrolloff {
+                ScrollOff::Margin(n) => n.to_string(),
+                _ => format!("\"{}\"", self.current(snapshot)),
+            },
             Self::Ruler => match snapshot.ruler {
                 Ruler::Column(n) if n > 0 => n.to_string(),
                 _ => format!("\"{}\"", self.current(snapshot)),
@@ -285,6 +333,13 @@ impl Setting {
 
     pub fn parse(self, value: &str) -> Option<Change> {
         if self == Self::WrapWidth { return value.parse::<u16>().ok().filter(|n| *n <= 10000).map(Change::WrapWidth); }
+        if self == Self::ScrollOff {
+            return match value.to_ascii_lowercase().as_str() {
+                "center" => Some(Change::ScrollOff(ScrollOff::Center)),
+                "lower-third" => Some(Change::ScrollOff(ScrollOff::LowerThird)),
+                _ => value.parse::<u16>().ok().filter(|n| *n <= 10000).map(|n| Change::ScrollOff(ScrollOff::Margin(n))),
+            };
+        }
         if self == Self::Ruler {
             return match value.to_ascii_lowercase().as_str() {
                 "auto" => Some(Change::Ruler(Ruler::Auto)),
@@ -344,6 +399,22 @@ mod tests {
     }
 
     #[test]
+    fn scrolloff_accepts_numeric_margins_and_fixed_positions() {
+        assert_eq!(Snapshot::default().scrolloff, ScrollOff::LowerThird);
+        assert!(Snapshot::template().contains("# scrolloff = \"lower-third\""));
+        for (literal, expected) in [("10", ScrollOff::Margin(10)),
+            ("0", ScrollOff::Margin(0)), ("\"center\"", ScrollOff::Center),
+            ("\"lower-third\"", ScrollOff::LowerThird)] {
+            let snapshot = Snapshot::parse(&format!("[editor]\nscrolloff = {literal}")).unwrap();
+            assert_eq!(snapshot.scrolloff, expected);
+            assert_eq!(Setting::ScrollOff.toml_literal(snapshot), literal);
+        }
+        for invalid in ["-1", "10001", "true", "3.5", "\"10\"", "\"top\""] {
+            assert!(Snapshot::parse(&format!("[editor]\nscrolloff = {invalid}")).is_err());
+        }
+    }
+
+    #[test]
     fn width_accepts_custom_integers_but_not_invalid_types_or_ranges() {
         assert_eq!(Setting::WrapWidth.parse("83"), Some(Change::WrapWidth(83)));
         assert_eq!(Setting::WrapWidth.parse("0"), Some(Change::WrapWidth(0)));
@@ -364,7 +435,7 @@ mod tests {
             .replace("# numbers =", "numbers =").replace("# wrap =", "wrap =").replace("# wrap_width =", "wrap_width =").replace("# enabled =", "enabled =");
         assert_eq!(Snapshot::parse(&uncommented).unwrap(), Snapshot::default());
         assert_eq!(Snapshot::parse("[editor]\nprofile = \"edusel\"\nnumbers = \"off\"\n[hints]\nenabled = false").unwrap(),
-            Snapshot { profile: Profile::EduSel, hints: false, numbers: Numbers::Off, wrap: WrapPolicy::Auto, wrap_width: 0, ruler: Ruler::Auto, theme: ThemeName::EduDark });
+            Snapshot { profile: Profile::EduSel, hints: false, numbers: Numbers::Off, wrap: WrapPolicy::Auto, wrap_width: 0, ruler: Ruler::Auto, theme: ThemeName::EduDark, scrolloff: ScrollOff::default() });
         assert_eq!(Snapshot::parse("[editor]\nwrap = \"word\"").unwrap().wrap, WrapPolicy::Word);
         for invalid in ["[editor]\nwrap = \"on\"", "[editor]\nnumbers = \"zero\"", "[editor]\nnumbers = 1",
             "[hints]\nenabled = \"off\"", "[editor]\nunknown = 3",

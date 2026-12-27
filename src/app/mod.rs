@@ -23,7 +23,7 @@ use crate::interaction::events::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use crate::presentation::{frame, layout, menu};
-use crate::interaction::settings::{Numbers, Ruler, WrapPolicy};
+use crate::interaction::settings::{Numbers, Ruler, ScrollOff, WrapPolicy};
 use crate::{
     commands::{self, Command},
     document::{DocumentId, Selection, SelectionSet, ViewId},
@@ -56,7 +56,7 @@ enum State {
 }
 
 fn navigation_only(command: &Command) -> bool {
-    matches!(command, Command::Move { .. } | Command::SelectLines { .. } | Command::SelectAll |
+    matches!(command, Command::Move { .. } | Command::JumpBack | Command::SelectLines { .. } | Command::SelectAll |
         Command::CancelSelection | Command::CancelInclusiveSelection | Command::BeforeSelection | Command::AfterSelection)
 }
 
@@ -115,6 +115,7 @@ struct Buffer {
     tutorial: bool,
     size: Size,
     numbers: Numbers,
+    scrolloff: ScrollOff,
     wrap: WrapPolicy,
     wrap_width: u16,
     column: status::Column,
@@ -153,6 +154,7 @@ impl Buffer {
             tutorial: false,
             size,
             numbers: Numbers::default(),
+            scrolloff: ScrollOff::default(),
             wrap: WrapPolicy::default(),
             wrap_width: 0,
             column: status::Column::default(),
@@ -175,7 +177,7 @@ impl Buffer {
         })
     }
 
-    fn set_tutorial(&mut self, text: &str) {
+    fn set_tutorial(&mut self, text: &str) -> layout::Result<()> {
         let Some(State::Ready(ready)) = &mut self.state else {
             unreachable!("new scratch document is ready");
         };
@@ -184,7 +186,9 @@ impl Buffer {
             TextBuffer::from(text),
             crate::document::HistoryLimits::default(),
         );
+        ready.view.set_caret(ready.document.text(), 0, false)?;
         self.tutorial = true;
+        Ok(())
     }
 
     fn state(&self) -> &State {
@@ -258,6 +262,10 @@ impl Buffer {
         }
         let before = (clipboard.is_some() && clipboard::records_deletion(&command))
             .then(|| ready.document.text().clone());
+        let returning = matches!(command, Command::JumpBack);
+        let placement = if command.records_jump() {
+            ready.view.jump_placement(ready.document.text(), size).ok().flatten()
+        } else { None };
         let version = ready.document.version();
         let outcome = commands::execute(
             &mut ready.document,
@@ -271,7 +279,8 @@ impl Buffer {
         });
         // A failed reveal is presentation failure, not a failed transaction.
         // Never retry an already-applied edit.
-        let reveal = ready.view.reveal(ready.document.text(), size).err()
+        if returning && outcome.jump.is_none() { return Ok(message); }
+        let reveal = ready.view.reveal_after_command(ready.document.text(), size, outcome.jump, placement).err()
             .map(|error| format!("Edit applied; cursor reveal failed: {error}"));
         Ok(message.or(reveal))
     }
@@ -383,6 +392,7 @@ impl Buffer {
                     self.newline = preferred_newline(ready.document.text())?;
                     self.state = Some(State::Ready(Box::new(ready)));
                     self.set_numbers(self.numbers);
+                    self.set_scrolloff(self.scrolloff);
                     self.refresh_wrap();
                     self.finish_deferred(clipboard);
                     changed = true;
@@ -390,6 +400,7 @@ impl Buffer {
                 Ok(Err(opening)) => {
                     self.state = Some(State::Opening(opening));
                     self.set_numbers(self.numbers);
+                    self.set_scrolloff(self.scrolloff);
                     self.refresh_wrap();
                     changed = true;
                 }
@@ -474,6 +485,19 @@ impl Buffer {
                 ready.view.reveal(ready.document.text(), self.size)
             }
             State::Opening(opening) => opening.set_numbers(numbers, self.size),
+            _ => Ok(()),
+        };
+        if let Err(error) = result { self.message = error.to_string(); }
+    }
+
+    fn set_scrolloff(&mut self, scrolloff: ScrollOff) {
+        self.scrolloff = scrolloff;
+        let result = match self.state.as_mut().unwrap() {
+            State::Ready(ready) if ready.view.scrolloff != scrolloff => {
+                ready.view.scrolloff = scrolloff;
+                ready.view.reveal(ready.document.text(), self.size)
+            }
+            State::Opening(opening) => opening.set_scrolloff(scrolloff, self.size),
             _ => Ok(()),
         };
         if let Err(error) = result { self.message = error.to_string(); }

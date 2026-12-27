@@ -68,7 +68,7 @@ pub struct HomeGeometry {
     pub width: usize,
     pub first: usize,
     pub count: usize,
-    pub stride: usize,
+    pub group_spacing: bool,
     pub panel: Option<HomePanel>,
     pub title_row: Option<usize>,
     pub hint_row: Option<usize>,
@@ -77,7 +77,10 @@ pub struct HomeGeometry {
 impl HomeGeometry {
     pub fn item_row(self, index: usize) -> Option<usize> {
         (self.first..self.first + self.count).contains(&index)
-            .then(|| self.y + (index - self.first) * self.stride)
+            .then(|| {
+                let offset = index - self.first;
+                self.y + offset + if self.group_spacing { offset / 2 } else { 0 }
+            })
     }
 }
 
@@ -97,8 +100,11 @@ impl Home {
         // 15% wider than the original panel, rounded to the closest cell.
         let preferred = original + (original * 15 + 50) / 100;
         if size.width >= 44 && rows >= 11 {
-            let spacious = rows >= 17;
-            let height = if spacious { 17 } else { 11 };
+            let spacious = rows >= 15;
+            // Pair file actions and learning actions. At cell-grid resolution
+            // this reduces the action span from eight to six rows (25%),
+            // keeping a gap between the groups.
+            let height = if spacious { 15 } else { 11 };
             let width = preferred.min(size.width.saturating_sub(2));
             // Shift diagonally by fractions of the panel itself, not the
             // entire terminal. Keep it visible in smaller windows.
@@ -112,7 +118,7 @@ impl Home {
                 width: width - 2 * inset,
                 first: 0,
                 count: self.items.len(),
-                stride: if spacious { 2 } else { 1 },
+                group_spacing: spacious,
                 panel: Some(panel),
                 title_row: Some(y + if spacious { 2 } else { 1 }),
                 hint_row: Some(y + height - if spacious { 3 } else { 2 }),
@@ -130,7 +136,7 @@ impl Home {
             width,
             first,
             count,
-            stride: 1,
+            group_spacing: false,
             panel: None,
             title_row: (count > 0 && y > 1).then(|| y - 1),
             hint_row: (count > 0 && y + count < size.height.saturating_sub(1)).then_some(y + count),
@@ -256,16 +262,20 @@ mod tests {
         let g = home.geometry(size);
         let panel = g.panel.unwrap();
         assert_eq!(panel.width, 64);
-        assert_eq!(panel.height, 17);
+        assert_eq!(panel.height, 15);
         assert_eq!(panel.x, (size.width - panel.width) / 2 - 13);
         assert_eq!(panel.y, 1 + (size.rows() - panel.height) / 2 - 4);
-        assert_eq!(g.stride, 2);
+        assert!(g.group_spacing);
+        assert_eq!(g.item_row(4).unwrap() - g.item_row(0).unwrap(), 6);
         for i in 0..home.items.len() {
             let row = g.item_row(i).unwrap();
             assert_eq!(home.hit(size, g.x, row), Some(i));
             assert_eq!(home.hit(size, g.x + g.width - 1, row), Some(i));
             assert_eq!(home.hit(size, panel.x, row), None);
-            assert_eq!(home.hit(size, g.x, row + 1), None);
+            let next = if i + 1 < home.items.len() && g.item_row(i + 1) == Some(row + 1) {
+                Some(i + 1)
+            } else { None };
+            assert_eq!(home.hit(size, g.x, row + 1), next);
         }
         assert_eq!(home.hit(size, g.x, g.title_row.unwrap()), None);
         assert_eq!(home.hit(size, g.x, g.hint_row.unwrap()), None);

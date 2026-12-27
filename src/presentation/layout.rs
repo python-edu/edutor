@@ -1,10 +1,11 @@
 //! Cell-grid layout of bounded text windows, shared by frontends.
 use crate::{
-    commands::CursorState,
+    commands::{CursorState, JumpEvent, JUMP_LIMIT},
     document::{Selection, SelectionSet},
     text::{ByteOffset, ByteRange, LineIndex, TextBuffer},
 };
-use crate::interaction::settings::{Numbers, WrapMode};
+use crate::interaction::settings::{Numbers, ScrollOff, WrapMode};
+use std::collections::VecDeque;
 use super::wrap::{Segment, Segments, owns_caret};
 use crate::commands::grapheme::Graphemes;
 use unicode_segmentation::UnicodeSegmentation;
@@ -73,6 +74,12 @@ impl Size {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct JumpPlacement {
+    row: usize,
+    left: usize,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct View {
     pub top: u64,
@@ -82,8 +89,10 @@ pub struct View {
     pub numbers: Numbers,
     pub wrap: WrapMode,
     pub wrap_width: u16,
+    pub scrolloff: ScrollOff,
     /// Byte offset within the top logical line, not a visual row index.
     pub wrap_offset: u64,
+    pub(crate) jump_viewports: VecDeque<(u64, Option<JumpPlacement>)>,
 }
 
 impl View {
@@ -129,13 +138,66 @@ impl View {
         Ok(self.cursors.display_head(text, self.inclusive_cursor)?)
     }
 
-    pub fn reveal(&mut self, text: &TextBuffer, size: Size) -> Result<()> {
+    /// The visible row (including soft wrapping) and horizontal scroll
+    /// at the jump origin. A mouse-scrolled, invisible origin has no placement.
+    pub(crate) fn jump_placement(&self, text: &TextBuffer, size: Size) -> Result<Option<JumpPlacement>> {
         let head = self.head(text)?;
         let line = text.line_of(head)?.get();
-        if self.wrap != WrapMode::Off { return self.reveal_wrapped(text, size, line, head.get()); }
+        let row = if self.wrap == WrapMode::Off {
+            line.checked_sub(self.top).and_then(|n| usize::try_from(n).ok())
+                .filter(|&n| n < size.rows())
+        } else {
+            let mut walk = self.walker(text, size, Some(0));
+            let target = walk.locate(line, head.get() - text.line_start(LineIndex::new(line))?.get())?;
+            let mut pos = walk.locate(self.top, self.wrap_offset)?;
+            let mut found = None;
+            for i in 0..size.rows() {
+                if pos == target { found = Some(i); break; }
+                if pos > target { break; }
+                let Some(next) = walk.next(pos)? else { break };
+                pos = next;
+            }
+            found
+        };
+        Ok(row.map(|row| JumpPlacement { row, left: self.left }))
+    }
+
+    pub(crate) fn reveal_after_command(&mut self, text: &TextBuffer, size: Size,
+        event: Option<JumpEvent>, origin: Option<JumpPlacement>) -> Result<()> {
+        let mut row = None;
+        match event {
+            Some(JumpEvent::Recorded(id)) => {
+                if self.jump_viewports.len() == JUMP_LIMIT { self.jump_viewports.pop_front(); }
+                self.jump_viewports.push_back((id, origin));
+            }
+            Some(JumpEvent::Returned(id)) => {
+                if let Some(index) = self.jump_viewports.iter().position(|(key, _)| *key == id) {
+                    let placement = self.jump_viewports[index].1;
+                    self.jump_viewports.truncate(index);
+                    if let Some(placement) = placement {
+                        self.left = placement.left;
+                        row = Some(placement.row);
+                    }
+                }
+            }
+            None => {}
+        }
+        self.reveal_position(text, size, row)
+    }
+
+    pub fn reveal(&mut self, text: &TextBuffer, size: Size) -> Result<()> {
+        self.reveal_position(text, size, None)
+    }
+
+    fn reveal_position(&mut self, text: &TextBuffer, size: Size, row: Option<usize>) -> Result<()> {
+        let head = self.head(text)?;
+        let line = text.line_of(head)?.get();
+        if self.wrap != WrapMode::Off { return self.reveal_wrapped(text, size, line, head.get(), row); }
         let rows = size.rows().max(1) as u64;
-        let margin = 2.min(rows.saturating_sub(1) / 2);
-        if line < self.top.saturating_add(margin) {
+        let margin = self.scrolloff.margin(rows as usize) as u64;
+        if let Some(row) = row.or_else(|| self.scrolloff.fixed_row(rows as usize)) {
+            self.top = line.saturating_sub((row as u64).min(rows - 1));
+        } else if line < self.top.saturating_add(margin) {
             self.top = line.saturating_sub(margin);
         } else if line >= self.top.saturating_add(rows - margin) {
             self.top = line.saturating_sub(rows - margin - 1);
@@ -232,12 +294,12 @@ impl View {
         VisualWalker { text, width, mode: self.wrap, block: None }
     }
 
-    fn reveal_wrapped(&mut self, text: &TextBuffer, size: Size, line: u64, head: u64) -> Result<()> {
+    fn reveal_wrapped(&mut self, text: &TextBuffer, size: Size, line: u64, head: u64, row: Option<usize>) -> Result<()> {
         let mut walk = self.walker(text, size, Some(0));
         let target = walk.locate(line, head.saturating_sub(text.line_start(LineIndex::new(line))?.get()))?;
         let old = walk.locate(self.top, self.wrap_offset)?;
         let rows = size.rows().max(1);
-        let margin = 2.min((rows - 1) / 2);
+        let margin = self.scrolloff.margin(rows);
         let mut scanned = old;
         let mut distance = None;
         if target >= old {
@@ -247,7 +309,8 @@ impl View {
                 scanned = next;
             }
         }
-        let behind = if target < old || distance.is_some_and(|d| d < margin) {
+        let behind = if let Some(row) = row.or_else(|| self.scrolloff.fixed_row(rows)) { Some(row.min(rows - 1)) }
+        else if target < old || distance.is_some_and(|d| d < margin) {
             Some(margin)
         } else if distance.is_none_or(|d| d >= rows - margin) {
             Some(rows - 1 - margin)
@@ -723,6 +786,39 @@ mod tests {
         assert_eq!(rows.iter().map(|r| r.end).collect::<Vec<_>>(), [8, 16, 21]);
         assert_eq!(text.read(ByteRange::from_bytes(0, text.byte_len()).unwrap()).unwrap(),
             "alpha beta gamma\r\nend");
+    }
+
+    #[test]
+    fn scrolloff_places_cursor_and_jump_return_overrides_fixed_row() {
+        let source = "abcdefghij\n".repeat(80);
+        let text = TextBuffer::from(source.as_str());
+        let size = Size { width: 5, height: 13 }; // eleven visible rows
+        for wrap in [WrapMode::Off, WrapMode::Char] {
+            let mut view = View { numbers: Numbers::Off, wrap, ..View::default() };
+            let origin = 30 * 11;
+            view.set_caret(&text, origin, false).unwrap();
+            assert_eq!(view.scrolloff, ScrollOff::LowerThird);
+            view.reveal(&text, size).unwrap();
+            assert_eq!(view.jump_placement(&text, size).unwrap().unwrap().row, 7);
+            view.scrolloff = ScrollOff::Center;
+            view.reveal(&text, size).unwrap();
+            assert_eq!(view.jump_placement(&text, size).unwrap().unwrap().row, 5);
+            view.scrolloff = ScrollOff::Margin(10);
+            view.reveal(&text, size).unwrap(); // margin clamps to half the screen
+            assert_eq!(view.jump_placement(&text, size).unwrap().unwrap().row, 5);
+            let saved = view.jump_placement(&text, size).unwrap();
+            view.scrolloff = ScrollOff::LowerThird;
+            view.set_caret(&text, 50 * 11, false).unwrap();
+            view.reveal_after_command(&text, size, Some(JumpEvent::Recorded(1)), saved).unwrap();
+            assert_eq!(view.jump_placement(&text, size).unwrap().unwrap().row, 7);
+            view.set_caret(&text, origin, false).unwrap();
+            view.reveal_after_command(&text, size, Some(JumpEvent::Returned(1)), None).unwrap();
+            assert_eq!(view.jump_placement(&text, size).unwrap(), saved);
+            assert!(view.jump_viewports.is_empty());
+            view.set_caret(&text, 0, false).unwrap();
+            view.reveal(&text, size).unwrap();
+            assert_eq!(view.jump_placement(&text, size).unwrap().unwrap().row, 0);
+        }
     }
 
     #[test]

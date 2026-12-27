@@ -313,7 +313,7 @@ impl Canvas for PixelCanvas<'_> {
             Op::Show => {
                 let (width, color, alpha) = match self.cursor {
                     Cursor::Bar => (2, rgb(self.theme.text), 255),
-                    Cursor::Block => (self.raster.cell_width, rgb(self.theme.active_filename), 100),
+                    Cursor::Block => (self.raster.cell_width, rgb(self.theme.modal_cursor()), 100),
                 };
                 self.rectangle(width, self.raster.cell_height, color, alpha);
             }

@@ -4,6 +4,7 @@ use crate::commands::{Direction, LinePlacement, Motion, WordKind};
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
     Move(Motion),
+    JumpBack,
     Page(Direction),
     SelectLines(Direction),
     SelectChar,
@@ -17,6 +18,7 @@ pub enum Op {
     DeleteLines,
     OpenLine(LinePlacement),
     Change,
+    ReplaceChar,
     ChangeEnd,
     Undo,
     Redo,
@@ -70,10 +72,16 @@ impl Binding {
             Op::Move(Character(Fw)) if profile == Profile::Classic => "Move right one character",
             Op::Move(Line(B)) if profile == Profile::Classic => "Move up one line",
             Op::Move(Line(Fw)) if profile == Profile::Classic => "Move down one line",
-            Op::Move(DocumentStart) if profile == Profile::EduSel => "Go to first line / extend selected lines",
+            Op::Move(DocumentStart) if profile == Profile::EduSel => "Select lines to beginning of document",
             Op::Move(DocumentStart) => "Go to first line",
-            Op::Move(DocumentEnd) if profile == Profile::EduSel => "Go to last line / extend selected lines",
+            Op::Move(DocumentEnd) if profile == Profile::EduSel => "Select lines to end of document",
             Op::Move(DocumentEnd) => "Go to last line",
+            Op::Move(Character(B)) if profile == Profile::EduSel => {
+                "Move and select left 1 or N characters (e.g. 5h)"
+            }
+            Op::Move(Character(Fw)) if profile == Profile::EduSel => {
+                "Move and select right 1 or N characters (e.g. 5l)"
+            }
             Op::Move(Character(B)) if profile != Profile::Classic => {
                 "Move left 1 or N characters (e.g. 5h)"
             }
@@ -369,6 +377,15 @@ pub static BINDINGS: &[Binding] = &[
         Op::Move(DocumentEnd)
     ),
     bind!(
+        "navigate.jump.back",
+        "Navigate / Movement",
+        "Visit previous jump position",
+        "",
+        "g b",
+        "",
+        Op::JumpBack
+    ),
+    bind!(
         "navigate.page.up",
         "Navigate / Movement",
         "Scroll one page up",
@@ -509,7 +526,7 @@ pub static BINDINGS: &[Binding] = &[
     bind!(
         "navigate.selection.character",
         "Navigate / Selection",
-        "Select character(s)",
+        "Select character(s) forward; repeat to extend",
         "",
         "v",
         "",
@@ -604,6 +621,15 @@ pub static BINDINGS: &[Binding] = &[
         "D",
         "D",
         Op::DeleteEnd
+    ),
+    bind!(
+        "edit.text.replace_character",
+        "Edit / Text",
+        "Replace character(s); type the replacement",
+        "",
+        "r",
+        "r",
+        Op::ReplaceChar
     ),
     bind!(
         "edit.text.change",
@@ -706,6 +732,7 @@ impl Binding {
             | Op::SelectLines(_)
             | Op::SelectChar
             | Op::Find(..)
+            | Op::ReplaceChar
             | Op::Delete(_)
             | Op::DeleteLines
             | Op::Undo

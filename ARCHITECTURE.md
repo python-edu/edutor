@@ -677,19 +677,15 @@ of a complete formatted document.
 
 ## 9.1 Tutorial presentation
 
-Bundle original, shared lesson templates and identify editable exercise spans in
-their resource metadata. Resolve operation identifiers to active-profile
-bindings through the existing command registry when creating a fresh tutorial
-scratch document. Reuse normal documents, ranges, transactions and editing
-commands. No separate tutorial execution engine is required.
-
-Keep target-line markers in view/document metadata, not the actual practice
-text. Route them through the common gutter and position mapping; use theme
-roles and a portable symbol fallback. Remap exercise ranges upon edits as
-appropriate. The tutorial is opened on demand through Help or the command
-palette. Restart creates a new copy rather than modifying the bundled resource
-or unexpectedly resetting a currently edited tutorial. Test lesson commands
-against the implemented command catalog.
+Embed a plain UTF-8 tutorial resource without interpreting its contents.
+The resource began as the original Helix tutor, with provenance and MPL-2.0
+license maintained beside it. The introduction and four grouped chapters have been manually adapted for
+EduSel: movement/selection, editing, search/editing, then file commands.
+The remaining upstream material is explicitly marked as an unadapted reference.
+Each invocation opens the exact text in a fresh editable scratch document
+using the ordinary document/view/Undo mechanisms. Start at offset zero and
+retain the current profile. No lesson-specific rendering or validation is
+performed. The regular start-screen shortcuts still use the effective keymap.
 
 ## 9.2 First interactive terminal frontend (0.0.6)
 
@@ -1175,6 +1171,39 @@ the user's keyboard firmware or Kitty key interception.
 
 Regression process is shared semantic tests, EduSel actual executable
 (including exact saved bytes), then Classic dispatch and executable tests.
+
+### EduSel directional character and document selection
+
+The profile dispatcher distinguishes the letter motion operations from ordinary
+arrows. Horizontal selection uses a grapheme-inclusive range on the current
+physical line, reusing shared motion and selection code: the same direction
+extends, while a reversal takes the current active glyph as a new anchor.
+Full-line boundary selection is an explicit movement behavior, not an
+implicit side effect of a generic document jump. The shared engine calculates
+physical line ranges including LF/CRLF; counted gg and ordinary navigation
+remain pure movement. Progressive loading defers document-wide selection
+until verified coordinates are available; read-only previews cannot select
+across unavailable pages. Both frontends consume the same resulting ranges.
+
+### Jump history
+
+The shared cursor state retains a bounded, revision-tagged stack of up to
+five source positions for successful document and counted line jumps.
+Binding gb invokes JumpBack in EduSel Normal mode: pop the last distinct
+position, restore a single caret at that byte offset and clear selection.
+Opaque jump identities associate logical history entries with the shared
+view's bounded history of visible row and horizontal scroll. Ordinary edits
+remap the byte position without changing the saved row. On return, reveal
+uses the recorded row rather than the automatic scroll policy, clamped
+for viewport size and document boundaries. Wrapped views count visual rows.
+Invisible origins have no saved placement and use ordinary reveal.
+Ordinary arrow/letter movements do not create history entries; a return
+does not create another jump. This is separate from edit Undo/Redo.
+Accepted transactions and clipboard insertion map positions through the
+existing change sequence; external revision replacement clears the stack
+on its next use. The stack is view-local and not serialized. Progressive
+opening defers jumps requiring verified coordinates and gb in FIFO order;
+no preview-region coordinates are carried into the full document.
 
 ## Shared selection continuation and save interactions (0.0.13)
 
@@ -1785,6 +1814,12 @@ short-lived visual walker maps the anchor to a segment, renders screen
 rows, steps forward/backward and reveals the logical caret. The same row
 glyph ranges drive mouse hit testing; selection and edit positions remain
 document bytes. No frontend-specific wrapping or document edits occur.
+Global persistent scrolloff defaults to lower-third, a cursor row one third
+of the visible area from the bottom. Numeric scroll margins and center use the
+same bounded reveal path, clamped to the available viewport.
+The raw progressive preview retains its existing navigation until an
+editable or stable view is available. The jump-back placement overrides
+the policy on that command only.
 Only the first segment receives a line number. Mouse scrolling moves by
 visual rows; existing keyboard editing and page motions remain logical.
 
@@ -2047,14 +2082,13 @@ Standard global key dispatch and palette handling remain active. The five home a
 invoke existing document creation, path argument picker, F1 Help, profile
 cycling or the new tutorial command.
 
-The tutorial template lives at runtime/tutorial/tutorial.txt and is embedded
-at compile time. Each template row contains a shortcut column and an
-instruction/practice column separated by a pipe. Optional profile selectors
-choose only the steps appropriate to the active editor behavior. The app
-expands operation-ID placeholders using effective keymap bindings and
-palette invocations, aligns both columns with display-cell padding, then
-opens a fresh ordinary editable scratch document using the regular
-document/undo/view path and no filesystem source path. It does not
-write or read a separate runtime copy, simulate edits, or silently regenerate
-existing exercises when settings change. Exercise metadata and extended
-lessons are future stages.
+The tutorial lives at `runtime/tutorial/tutorial.txt` and is embedded at
+compile time verbatim. It started as upstream Helix text and is being
+manually adapted; the four introductory chapters use Edutor-specific
+instructions and statically verified line numbers. Transitions land two
+lines below the lesson title; the remaining Helix text is a marked reference appendix. The previous generated Edutor lesson
+template, dynamic route calculations and profile-specific columns are
+superseded. The user can edit a scratch copy and Save As, or
+edit the source file directly and rebuild. No automatic rewriting of its
+text or active keymap is performed. Release packages carry the source text,
+license and origin information in `tutorial-source/`.

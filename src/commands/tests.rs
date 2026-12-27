@@ -56,6 +56,34 @@ fn delete(direction: Direction, count: u32) -> Command {
 }
 
 #[test]
+fn forward_character_selection_extends_by_whole_graphemes() {
+    let source = "e\u{301}🇵🇱żx";
+    let (mut doc, mut cursors) = setup(source, vec![caret(0)], 0);
+    let select = |count| movement(
+        Motion::Character(Direction::Forward), SelectionBehavior::ExtendForward, count,
+    );
+    for expected in ["e\u{301}", "e\u{301}🇵🇱", "e\u{301}🇵🇱ż"] {
+        run(&mut doc, &mut cursors, select(1));
+        assert_eq!(selected(&doc, &cursors), expected);
+    }
+    run(&mut doc, &mut cursors, Command::CancelInclusiveSelection);
+    assert_eq!(cursors.selections().primary(), caret("e\u{301}🇵🇱".len() as u64));
+    let (mut doc, mut cursors) = setup(source, vec![caret(0)], 0);
+    run(&mut doc, &mut cursors, select(3));
+    assert_eq!(selected(&doc, &cursors), "e\u{301}🇵🇱ż");
+    run(&mut doc, &mut cursors, select(2));
+    assert_eq!(selected(&doc, &cursors), source);
+    assert_eq!(doc.undo_depth(), 0);
+
+    // Reversing a backward selection starts forward at the active character.
+    let (mut doc, mut cursors) = setup("abcd", vec![sel(4, 1)], 0);
+    run(&mut doc, &mut cursors, select(1));
+    assert_eq!(selected(&doc, &cursors), "b");
+    run(&mut doc, &mut cursors, select(1));
+    assert_eq!(selected(&doc, &cursors), "bc");
+}
+
+#[test]
 fn grapheme_movement_does_not_split_combining_emoji_flags_or_crlf() {
     let source = "e\u{301}👨‍👩‍👧‍👦🇵🇱\r\nż";
     let (mut doc, mut cursors) = setup(source, vec![caret(0)], 0);
@@ -181,6 +209,39 @@ fn cancel_and_before_after_respect_backwards_selection() {
     cursors.set_selections(SelectionSet::single(doc.text(), sel(5, 2)).unwrap());
     run(&mut doc, &mut cursors, Command::AfterSelection);
     assert_eq!(cursors.selections().primary(), caret(5));
+    assert_eq!(doc.undo_depth(), 0);
+}
+
+#[test]
+fn append_after_caret_advances_one_grapheme_but_not_across_newline() {
+    let source = "e\u{301}x\r\n\r\nend";
+    for (start, expected) in [(0, 3), (3, 4), (4, 4), (6, 6), (11, 11)] {
+        let (mut doc, mut cursors) = setup(source, vec![caret(start)], 0);
+        run(&mut doc, &mut cursors, Command::AfterSelection);
+        assert_eq!(cursors.selections().primary(), caret(expected));
+        assert_eq!(contents(&doc), source);
+        assert_eq!(doc.undo_depth(), 0);
+    }
+}
+
+#[test]
+fn replacement_is_grapheme_safe_and_undoable_with_multiple_cursors() {
+    let source = "e\u{301}x\r\nyz";
+    let (mut doc, mut cursors) = setup(source, vec![caret(0), sel(8, 6)], 0);
+    run(&mut doc, &mut cursors, Command::ReplaceChars { character: ':', count: 1 });
+    assert_eq!(contents(&doc), ":x\r\n::");
+    assert_eq!(cursors.selections().as_slice(), &[caret(0), caret(5)]);
+    assert_eq!(doc.undo_depth(), 1);
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    assert_eq!(contents(&doc), source);
+    assert_eq!(cursors.selections().as_slice(), &[caret(0), sel(8, 6)]);
+
+    let (mut doc, mut cursors) = setup("ab\r\ncd", vec![sel(0, 6)], 0);
+    run(&mut doc, &mut cursors, Command::ReplaceChars { character: 'ż', count: 1 });
+    assert_eq!(contents(&doc), "żż\r\nżż");
+    let (mut doc, mut cursors) = setup("ab\r\ncd", vec![caret(1)], 0);
+    run(&mut doc, &mut cursors, Command::ReplaceChars { character: ':', count: 2 });
+    assert_eq!(contents(&doc), "ab\r\ncd");
     assert_eq!(doc.undo_depth(), 0);
 }
 
@@ -346,7 +407,7 @@ fn whole_line_repeat_count_direction_empty_line_and_eof() {
 #[test]
 fn edusel_whole_lines_extend_to_document_boundaries() {
     let source = "one\r\ntwo\r\nthree\r\nfour\r\nlast";
-    let jump = |motion| movement(motion, SelectionBehavior::MoveFromActive, 1);
+    let jump = |motion| movement(motion, SelectionBehavior::LineBoundary, 1);
     let (mut doc, mut cursors) = setup(source, vec![caret(5)], 0);
     run(&mut doc, &mut cursors, select_lines(Direction::Forward, 1));
     run(&mut doc, &mut cursors, jump(Motion::DocumentEnd));
@@ -364,17 +425,112 @@ fn edusel_whole_lines_extend_to_document_boundaries() {
     assert_eq!(selected(&doc, &cursors), source);
     run(&mut doc, &mut cursors, Command::CancelSelection);
     run(&mut doc, &mut cursors, jump(Motion::DocumentStart));
-    assert_eq!(cursors.selections().primary(), caret(0));
+    assert_eq!(selected(&doc, &cursors), source);
 
-    // An ordinary character range does not turn a document jump into a selection.
-    cursors.set_selections(SelectionSet::single(doc.text(), sel(5, 6)).unwrap());
+    // From any column, select the entire current line as well.
+    cursors.set_selections(SelectionSet::single(doc.text(), caret(7)).unwrap());
+    run(&mut doc, &mut cursors, jump(Motion::DocumentStart));
+    assert_eq!(selected(&doc, &cursors), "one\r\ntwo\r\n");
+    cursors.set_selections(SelectionSet::single(doc.text(), sel(5, 7)).unwrap());
     run(&mut doc, &mut cursors, jump(Motion::DocumentEnd));
-    assert_eq!(cursors.selections().primary(), caret(source.len() as u64));
+    assert_eq!(selected(&doc, &cursors), "two\r\nthree\r\nfour\r\nlast");
+    run(&mut doc, &mut cursors, Command::CancelInclusiveSelection);
+    assert_eq!(cursors.selections().primary(), caret(source.len() as u64 - 1));
 
     // Counted gg remains an absolute line jump, even after x/X.
     run(&mut doc, &mut cursors, select_lines(Direction::Backward, 1));
-    run(&mut doc, &mut cursors, jump(Motion::GoToLine(1)));
+    run(&mut doc, &mut cursors, movement(Motion::GoToLine(1), SelectionBehavior::MoveFromActive, 1));
     assert_eq!(cursors.selections().primary(), caret(5));
+
+    // Ordinary document navigation remains non-selecting.
+    run(&mut doc, &mut cursors, select_lines(Direction::Forward, 1));
+    run(&mut doc, &mut cursors, movement(Motion::DocumentStart, SelectionBehavior::MoveFromActive, 1));
+    assert_eq!(cursors.selections().primary(), caret(0));
+}
+
+#[test]
+fn jump_back_restores_active_column_and_pops_document_and_relative_jumps() {
+    use Direction::{Backward, Forward};
+    let (mut doc, mut cursors) = setup("alpha\r\nbeta\r\ngamma\nlast", vec![caret(9)], 0);
+    run(&mut doc, &mut cursors, movement(Motion::DocumentEnd, SelectionBehavior::LineBoundary, 1));
+    assert_eq!(selected(&doc, &cursors), "beta\r\ngamma\nlast");
+    run(&mut doc, &mut cursors, Command::JumpBack);
+    assert_eq!(cursors.selections().primary(), caret(9));
+
+    run(&mut doc, &mut cursors, movement(Motion::LineStartRelative(Forward), SelectionBehavior::MoveFromActive, 2));
+    assert_eq!(cursors.selections().primary(), caret(19));
+    run(&mut doc, &mut cursors, movement(Motion::LineStartRelative(Backward), SelectionBehavior::MoveFromActive, 2));
+    assert_eq!(cursors.selections().primary(), caret(7));
+    run(&mut doc, &mut cursors, movement(Motion::DocumentStart, SelectionBehavior::LineBoundary, 1));
+    assert_eq!(cursors.selections().primary().head, offset(0));
+    for origin in [7, 19, 9] {
+        run(&mut doc, &mut cursors, Command::JumpBack);
+        assert_eq!(cursors.selections().primary(), caret(origin));
+    }
+    run(&mut doc, &mut cursors, movement(Motion::Character(Backward), SelectionBehavior::MoveFromActive, 1));
+    run(&mut doc, &mut cursors, Command::JumpBack);
+    assert_eq!(cursors.selections().primary(), caret(8));
+
+    // Counted gg also records its source, including the column.
+    run(&mut doc, &mut cursors, movement(Motion::GoToLine(2), SelectionBehavior::MoveFromActive, 1));
+    run(&mut doc, &mut cursors, Command::JumpBack);
+    assert_eq!(cursors.selections().primary(), caret(8));
+    assert_eq!(contents(&doc), "alpha\r\nbeta\r\ngamma\nlast");
+}
+
+#[test]
+fn jump_back_remaps_through_edits_and_rejects_stale_reload_positions() {
+    let (mut doc, mut cursors) = setup("one\nabc\nend", vec![caret(5)], 0);
+    run(&mut doc, &mut cursors, movement(Motion::GoToLine(0), SelectionBehavior::MoveFromActive, 1));
+    run(&mut doc, &mut cursors, Command::InsertText { text: "X".into(), group: None });
+    run(&mut doc, &mut cursors, Command::Undo { count: 1 });
+    run(&mut doc, &mut cursors, Command::Redo { count: 1 });
+    run(&mut doc, &mut cursors, Command::JumpBack);
+    assert_eq!(cursors.selections().primary(), caret(6));
+    assert_eq!(contents(&doc), "Xone\nabc\nend");
+
+    let (mut doc, mut cursors) = setup("one\nabc\nend", vec![caret(5)], 0);
+    run(&mut doc, &mut cursors, movement(Motion::GoToLine(0), SelectionBehavior::MoveFromActive, 1));
+    doc.reload_clean(TextBuffer::from("new")).unwrap();
+    // Reload retains a valid caret but has no reliable old jump coordinate.
+    run(&mut doc, &mut cursors, Command::JumpBack);
+    assert_eq!(cursors.selections().primary(), caret(0));
+}
+
+#[test]
+fn horizontal_selection_repeats_reverses_and_cancels_on_unicode() {
+    use Direction::{Backward, Forward};
+    let (mut doc, mut cursors) = setup("aé🙂z\r\n\nlast", vec![caret(0)], 0);
+    let horizontal = |direction, count| movement(
+        Motion::LineCharacter { direction, allow_end: false },
+        SelectionBehavior::Horizontal,
+        count,
+    );
+    run(&mut doc, &mut cursors, horizontal(Forward, 1));
+    assert_eq!(selected(&doc, &cursors), "aé");
+    run(&mut doc, &mut cursors, horizontal(Forward, 1));
+    assert_eq!(selected(&doc, &cursors), "aé🙂");
+    assert_eq!(cursors.display_head(doc.text(), true).unwrap(), offset(3));
+    run(&mut doc, &mut cursors, horizontal(Backward, 1));
+    assert_eq!(selected(&doc, &cursors), "é🙂");
+    assert_eq!(cursors.selections().primary(), sel(7, 1));
+    run(&mut doc, &mut cursors, horizontal(Backward, 1));
+    assert_eq!(selected(&doc, &cursors), "aé🙂");
+    run(&mut doc, &mut cursors, Command::CancelInclusiveSelection);
+    assert_eq!(cursors.selections().primary(), caret(0));
+    run(&mut doc, &mut cursors, horizontal(Forward, 100));
+    assert_eq!(selected(&doc, &cursors), "aé🙂z");
+    assert_eq!(cursors.display_head(doc.text(), true).unwrap(), offset(7));
+    run(&mut doc, &mut cursors, horizontal(Backward, 1));
+    assert_eq!(selected(&doc, &cursors), "🙂z");
+    run(&mut doc, &mut cursors, Command::AfterSelection);
+    assert_eq!(cursors.selections().primary(), caret(8));
+
+    // Empty physical lines and line terminators are not selected horizontally.
+    cursors.set_selections(SelectionSet::single(doc.text(), caret(10)).unwrap());
+    run(&mut doc, &mut cursors, horizontal(Forward, 1));
+    assert_eq!(cursors.selections().primary(), caret(10));
+    assert_eq!(contents(&doc), "aé🙂z\r\n\nlast");
 }
 
 #[test]

@@ -67,10 +67,10 @@ integrate it as the final engine solely on these measurements.
 
 ## Additional accepted requirement
 
-The built-in interactive tutorial is required for all three profiles, with
-original exercises and visual, non-textual exercise markers. It is specified
-in REQUIREMENTS.md and ARCHITECTURE.md; implementation is pending until the
-shared command and presentation systems are available.
+Historical requirement: original tutorial exercises and visual markers.
+Superseded by the user's decision to begin with the verbatim Helix text
+and manually revise it; see the newest tutorial checkpoint and current
+REQUIREMENTS.md.
 
 ## Storage experiment 2
 
@@ -1547,3 +1547,204 @@ removes both on uninstall; the existing release workflow packages both.
 The Windows combined Cargo test matrix checks both PE subsystem identifiers.
 Native tests and Start-menu/TUI acceptance remain with the user. This changes
 the interim Windows archive, not the unverified final three-file target.
+
+
+### Tutorial lesson sequencing and practice blocks
+
+The Windows desktop subsystem checkpoint was committed as 7f870af and pushed
+both code repositories. Native Linux and Windows installations and GUI/TUI
+launches were confirmed by the user. Both test matrices passed 225 library
+tests without compiler warnings, including the Windows PE subsystem check.
+
+Remove redundant F1/F4 introduction from the tutorial. The right column
+marks all directions with `>` and separates plain practice data from expected
+results with explicit headers and blank lines. Start with basic character and
+line movements, teach counts and line-start/first-text sequences, and reuse
+those and word motions in later editing exercises. Classic and EduSel line
+motions that select instead of moving need cancellation and sometimes one
+additional character move; Vim uses its direct motions. Add alignment and
+profile/keymap regressions and execute the real movement sequence before
+word deletion in the editor test. Exercise gutter metadata and additional
+planned lessons remain future stages. Native testing remains with the user.
+
+
+### Continuous tutorial navigation
+
+The preceding tutorial-sequencing patch passed the user's Linux test matrix
+(226 library, 13 combined executable and 7 combined CLI tests) and user
+installation. Refine the lesson flow from explicit cursor positions: move
+seven characters to the final n of mountain, then three to river, return to
+line start from inside text, skip indentation and compare the word motion
+with the counted character movement. Each lesson and the practical sub-
+exercises now end with an explicit transition to the next exercise. Label
+physical rows only in the template and compute counts after filtering by
+profile. Classic uses Go to line after teaching ordinary line motion; modal
+profiles use counted relative movement. Compute the first right-motion count
+from the actual generated column width. Undo operations that remove rows
+before continuing; named content remains the fallback if users edit extra
+lines. Add tests for routes, custom bindings and replay of the printed first
+four lessons through real editor events without repositioning between them.
+The new Cargo tests and native interactive acceptance remain with the user.
+
+
+### Action-first tutorial refinement
+
+The continuous-navigation patch passed 228 library tests and the remaining
+native Linux Cargo and installer checks. User review rejected the long
+introductory text and overly complex English, not the underlying navigation.
+Replace the preface and title with the first movement key: j (modal profiles)
+or Down (Classic), landing on the practice text one row below. Use compact
+modal counts, short action phrases and nearby practice/result blocks. Keep
+the computed routes and real-editor regression, and add an immediate
+first-move assertion plus a concise-instruction check and PTY smoke check.
+Preserve all existing lesson topics and planned extensions. Review the new
+presentation and run the test matrix locally before committing/pushing.
+
+### Modal append / replace checkpoint
+
+User confirmed the action-first tutorial checkpoint compiled and passed the
+local Cargo matrix. Review found EduSel append at a bare caret behaved like
+insert-before; character replacement was documented but not dispatched.
+Advance append over the occupied grapheme but not newline; add the shared
+replace operation and a modal pending-character state. The argument is
+consumed before palette/count dispatch, Escape cancels, replacements are
+undoable. Word completion from buffers/dictionaries and LSP are not yet
+implemented; contextual palette/path completion is separate. New tests are
+provided for local execution.
+
+### Local practice tutorial checkpoint
+
+The 228-test action-first build passed locally, but the early drill still
+required an artificial horizontal count to get past alignment padding.
+Start the tutorial caret in the instruction column instead. Use short local
+original drills: movement, deletion, insert/append, start/end insert,
+character replacement, word/line selections, clipboard, search, files and
+practice. Label the editable text and result using separate [ EDIT ] and
+[ GOAL ] lines, without copying another editor's wording or marker. Keep
+counts and routes profile-specific; line insertion is the last actual
+exercise because it changes the physical row numbers. Planned services
+such as dictionary/open-buffer suggestions and LSP are explicitly not
+exercises yet. Theme-controlled range markers remain a separate future
+implementation task. No Cargo compilation or execution was performed by
+the patch author for this checkpoint.
+
+### Verbatim Helix tutorial checkpoint
+
+The user confirmed that a and r work; the previous Linux log passed all
+232 library tests and the binary/CLI matrix. The user withdrew the previous
+tutorial requirements and requested the exact upstream text as the new
+starting point. Retire the course generator and content-specific regression
+tests; retain the clean scratch-copy and real editor behavior checks.
+The one-time import fetches tutorial.txt and LICENSE from a single upstream
+revision, recording the revision and original hash in UPSTREAM.txt.
+Every profile opens the same text without modification; Helix-specific
+shortcuts and features will not necessarily work in Edutor until the user
+reviews and revises each lesson. This checkpoint makes no editor behavior
+changes to append or replacement. The source and its license are included
+in both platform release archives. The user runs Cargo and the installer
+locally.
+
+
+### EduSel directional motion checkpoint
+
+Per the revised requirements, h/l and their counted forms move and select
+within a physical line, repeated movement extends in the same direction,
+and reversal begins at the active glyph. j/k and ordinary arrows do not
+select. Bare gg/ge select complete lines independent of column; existing
+whole-line ranges extend and Ngg remains pure absolute navigation. Esc
+keeps the active cursor. The shared engine, dispatch, F1 descriptions and
+regressions for Unicode, CRLF and exact saved bytes have been updated.
+Cargo and the terminal tests remain for local execution. The imported
+tutorial text is a separate checkpoint.
+
+
+### First adapted tutorial lessons
+
+Use the exact upstream tutorial supplied by the user as the editing base.
+Replace the logo and introduction; put the exit lesson first, followed by
+gg/ge and Ngg, then arrows and h/j/k/l with counted and reversing practice.
+Use short English instructions and a separate plain-text practice block.
+Renumber the remaining three chapter 1 headings without changing their
+content, and mark all subsequent lessons as not yet adapted. Retain the
+upstream license and record the original hash. The checked line references
+and real-editor regression rely on the EduSel directional motion checkpoint.
+The author has not compiled or run Cargo tests; local validation follows.
+
+
+### EduSel Help ordering follow-up
+
+The user's Linux run of the directional motion patch passed 228 library
+tests, including the new motion regressions; one existing Help test failed
+because the renamed document-end description sorted before document-start
+for the query g. Use beginning/end wording, preserving the original Help
+ordering without changing ranking rules or editing behavior. Update the
+terminal assertions consistently and retain the failing regression test.
+The tutorial and this correction can be applied together on the already
+patched motion baseline; the full matrix and installation remain pending.
+
+
+### Jump-back and word-motion checkpoint
+
+The user-provided Linux log confirmed all 230 library tests in each
+configuration, binary/CLI tests, installer checks and release installation
+for the previous tutorial/Help checkpoint. The user asked for gb after
+document or counted line jumps and a simpler practice route without
+unnecessary Escape or j/k. Add a bounded shared cursor history, follow
+logical positions through edit maps, and defer gb until full coordinates
+are available. Add a first-chapter word-motion lesson combining the
+previous upstream 3.2 and 3.3, with punctuation-rich original practice
+text. Adapt deletion to pure arrows so selecting h/l does not delete extra
+characters. Remaining upstream lessons keep their body text and are
+renumbered where needed. Update real-editor routes and jump regression
+tests; Cargo and terminal test execution remain local.
+
+
+### Jump viewport and scrolloff follow-up
+
+The user's Linux log for the previous jump-back checkpoint confirmed 232
+library tests in each configuration and successful binary, CLI and installer
+checks. Retain up to five jump origins and associate them with bounded view
+placements so returns restore visual row and horizontal scroll where possible.
+Add persistent scrolloff for stable GUI/TUI views and a subtle modal cursor
+tint. Simplify the tutorial heading and move saving/exit after word motions.
+Added regression coverage for repeated returns, wrapped/unwrapped layout,
+settings and theme contrast. Cargo tests, terminal tests and installation
+of this follow-up remain pending local execution.
+
+
+### Grouped tutorial and presentation follow-up
+
+The user's Linux validation confirmed 236 library tests in each configuration,
+binary/CLI and installer checks, and successful release installation.
+Restructure the adapted lessons around movement/selection, editing, scoped
+search/editing and optional file commands. Preserve the marked upstream
+reference appendix. Compact the home panel, add a padded ASCII title, set
+lower-third as the default scrolloff and tint the block cursor warm brown.
+The user reported that y confirms both clipboard writes and p pastes
+internally, but pasting into the browser was unsuccessful. Add a shared
+mouse-selection, copy and focus-transition regression with an injected
+clipboard; native external clipboard publication still needs local diagnosis.
+The new code has not been built or Cargo-tested by the assistant.
+
+### Local tutorial movement and clipboard audit
+
+The user's Linux log confirmed 237 library tests in each configuration,
+binary/CLI and installer checks. The user confirmed that system paste
+resumed after a diagnostic test, although the original intermittent failure
+was not reproduced. Source audit: both frontends on both OSes attach the
+same optional native arboard 3.6.1 text service and keep its handle alive.
+The Windows desktop binary uses the same GUI entry and shared clipboard
+operations; the dependency selects its own OS backend. No Windows-specific
+clipboard dispatch discrepancy was found in Edutor. Native runtime parity
+and the cause of the intermittent external paste failure remain unverified.
+Add opt-in EDUTOR_CLIPBOARD_LOG result tracing and simulated transient
+failure coverage; no automatic retry or clearing of the OS clipboard.
+
+Reduce tutorial title padding; use one separator per chapter. Teach line
+boundaries before word motions, compare consecutive word selections
+explicitly, use familiar short relative navigation, and practice multiple
+Undo/Redo operations and clear deletion targets. Extend repeated EduSel v
+forward by grapheme, including counts, without changing Classic/Vim
+bindings. Tests cover Unicode, the adapted tutorial's exact routes and
+operations, and transient clipboard write recovery. Await user Cargo tests
+and native cross-platform verification.

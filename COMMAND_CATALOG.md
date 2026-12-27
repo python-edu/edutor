@@ -28,7 +28,7 @@ without creating duplicate rows.
 | Clipboard | `history` | history, clipboard |
 | Inspect | `keys` | terminal, key, events |
 | Practice | `tutorial` | tutorial, editing |
-| Set | `set` | configuration, hints, numbers, profile, wrap, wrap-width, ruler |
+| Set | `set` | configuration, hints, numbers, profile, wrap, wrap-width, ruler, theme, scrolloff |
 | Switch | `bn`, `bp` | buffer, next, previous |
 
 Existing aliases (e, enew, bd, bnext, bprevious, clipboard-history)
@@ -50,6 +50,7 @@ Tab reaches its value list. Direct complete invocations are also supported:
 | wrap | auto, off, word, char |
 | wrap-width | 0–10000 manual display cells (0 = window; ignored in auto) |
 | ruler | auto, off, 0–10000 display cells (0 = off) |
+| scrolloff | 0–10000 visual rows, center, lower-third (default) |
 
 For example, type set hints off or set profile edusel and press Enter.
 Picker and direct changes apply immediately and persist the selected
@@ -66,10 +67,20 @@ paste-internal-before, paste-system, paste-system-after, paste-system-before.
 
 The shared editing operations and existing direct bindings remain. In
 particular, Classic Ctrl+g opens a shared numeric argument field, and
-EduSel has counted line jumps and x/X line selections. After x/X, including
-counts and repeats, gg extends the selected lines to the beginning of the
-document and ge extends them to the end. Esc cancels the selection; counted gg
-remains an absolute line jump. Missing access
+EduSel has counted line jumps and x/X line selections. In Normal mode,
+h/l move and select graphemes within one physical line; a repeated movement
+in the same direction extends the selection, and a reversal begins a new
+selection at the active character. A count moves by N positions including
+both the starting and destination characters in the selection. Arrows and
+j/k only move. v selects one grapheme forward; vv/vvv extend one
+grapheme at a time, and Nv selects or adds N. gb returns to the preceding jump position without selection,
+including the original column and visible screen row where possible.
+Repeated gb walks back through up to five document-local origins of gg/ge,
+Ngg and counted j/k, separate from Undo.
+gg/ge select complete lines through the start/end of the
+document, including the current line even without x/X; an existing whole-line
+selection is extended. Esc clears the selection without returning the cursor
+to the origin, and counted gg remains pure absolute line navigation. Missing access
 routes, such as Classic counted relative movement, Vim whole-line
 selection (V), modal cut to both clipboards, and any unbound clipboard
 replacement variants, are deliberate temporary gaps pending binding review.
@@ -122,7 +133,21 @@ Tab/Shift+Tab and Up/Down move focus; Enter or a mouse click runs the action.
 Open file reuses the ordinary path picker; F1 remains read-only. The tutorial
 command creates a new editable, initially clean buffer with no backing path.
 It can also be opened from an ordinary editing session. Save As is available;
-the included template is never a save target. A fresh copy uses the current
-profile/map; existing copies are not silently rewritten. The tutorial pairs
-effective shortcuts in a fixed left text column with instructions and practice
-text in the right column, and includes only applicable profile-specific steps.
+the bundled source is never a save target. Every fresh copy opens the same
+plain source text at the beginning of the document. Its introduction
+and four grouped chapters teach EduSel Normal mode: movement and selection,
+editing, scoped search/replace, and finally saving and exiting.
+The remaining Helix lessons are
+explicitly marked as unadapted and may describe unsupported commands.
+The same resource opens in every profile; the editor itself uses the
+active profile and keymap. Further revisions are manual.
+
+### Modal append and character replacement
+
+In EduSel, `a` with no selection moves after the occupied grapheme before
+entering Insert mode; it never crosses a line separator. `i` enters Insert
+before it. In EduSel and Vim, `r` waits for one printable character, including
+`:`, space and digits, rather than dispatching another command. Esc cancels
+the pending replacement. A count replaces that many characters on the same
+line if they fit; a selected range replaces each grapheme and preserves line
+breaks. The whole replacement is one Undo step, leaving Normal mode active.

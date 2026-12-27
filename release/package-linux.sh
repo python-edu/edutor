@@ -41,6 +41,9 @@ name=edutor-linux-x86_64.tar.gz
 for file in LICENSE LICENSE.txt THIRD_PARTY_NOTICES THIRD_PARTY_NOTICES.txt; do
     if [ -f "$file" ]; then cp "$file" "$stage/"; fi
 done
+# The embedded MPL-2.0 tutorial is distributed with its corresponding source.
+mkdir "$stage/tutorial-source"
+cp runtime/tutorial/tutorial.txt runtime/tutorial/LICENSE runtime/tutorial/UPSTREAM.txt "$stage/tutorial-source/"
 # Store the archive outside its input directory.
 (cd "$stage" && tar -czf "$stage.tar.gz" -- *)
 mv -f "$stage.tar.gz" "$out/$name"
