@@ -191,8 +191,10 @@ existing universal publisher is not copied or modified.
 **Before packaging:** run the native GUI/TUI acceptance tests on both
 hosts, confirm runtime requirements and applicable license terms/notices.
 `THIRD_PARTY_NOTICES` records the locked Linux/Windows dependency sets
-and collected license texts for 0.0.22. Update it when Cargo.lock or the
-release feature set changes. No application LICENSE is selected yet.
+and collected license texts audited for 0.0.22 and retained for 0.0.23.
+The 0.0.23 lockfile changes only the version of Edutor itself. Re-audit
+the inventory if third-party dependency resolution or the release
+feature set changes. No application LICENSE is selected yet.
 The clipboard-win standard license text and nested Wayland protocol terms
 are documented in the inventory; review protocol-specific notices, any
 missing attributions, and the application license before public distribution.

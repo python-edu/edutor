@@ -147,11 +147,14 @@ z Helixem.
 - [x] Zamiana całego zaznaczenia przez r (2.1).
 - [x] Komentowanie mieszanych bloków (4.3).
 - [x] Otwieranie pliku z konsoli (5.5).
-- [ ] Lokalna kompilacja, testy i ręczne przejście nowych ćwiczeń na
-  Linuksie i Windowsie.
+- [x] Lokalna kompilacja i testy na Linuksie oraz Windowsie dla
+  zatwierdzonego commita 73a0904 (0.0.22).
+- [x] Użytkownik potwierdził działanie zaktualizowanego tutoriala na Linuksie.
+- [ ] Ręczne przejście nowych ćwiczeń na Windowsie.
+- [ ] Weryfikacja pakietów i publikacja rozwojowego wydania 0.0.23.
 
-Status Gotowe oznacza tutaj dopisane ćwiczenie istniejącej operacji;
-nie oznacza, że nową wersję tutoriala już przetestowano interaktywnie.
+Status Gotowe oznacza dopisane ćwiczenie istniejącej operacji, nie
+potwierdzenie ręcznego przejścia każdego ćwiczenia na obu systemach.
 
 ### Po wydaniu: proponowana kolejność, do weryfikacji z wymaganiami
 

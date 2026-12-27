@@ -1,4 +1,4 @@
-Edutor 0.0.22 — Third-party notices and license inventory
+Edutor 0.0.23 — Third-party notices and license inventory
 =========================================================
 
 Bundled tutorial — separate from the Cargo dependency inventory
@@ -16,6 +16,9 @@ Scope: locked Cargo resolution of the combined default + gui build on
 x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc (168 distinct packages:
 158 Linux, 91 Windows). Includes build-time and target dependencies
 conservatively; not a claim that every listed package is linked into a binary.
+The dependency inventory and license texts were collected for 0.0.22;
+0.0.23 changes only Edutor's own version in the lockfile and retains the
+same dependency resolution and release feature sets.
 This inventory does not grant a license to Edutor's own source.
 
 License expressions below are the declarations in the exact resolved crate

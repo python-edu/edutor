@@ -1,25 +1,24 @@
 # Edutor
 
 Independent keyboard- and mouse-friendly text editor, written in Rust.
-The terminal frontend is stable at the current checkpoint; the desktop
-frontend is experimental.
+Development release 0.0.23 is an installable checkpoint for daily testing
+on Linux and Windows, not a stable 1.0 release.
 
 Three interaction profiles share one editing engine: Classic, EduSel and Vim.
+The shared GUI/TUI application supports Unicode editing, multiple open
+documents, progressive opening, configurable shortcuts, undo/redo,
+clipboard history, scoped literal search and multiple selections.
 
-Development version 0.0.22 builds on 0.0.21, which retains validated live-reloaded keymaps and separates the
-logical keyboard interpreter from terminal events. The default executable and
-interface are unchanged. The library can be built and tested without the
-terminal backend.
-It preserves the default keys, shared search and help behavior, three
-profiles, Unicode editing, independent buffers and progressive opening.
-The reusable interaction definitions and effective map live in
-`src/interaction/`; the terminal and document host stays separate.
-See REQUIREMENTS.md §2.1.1–2.1.2 and ARCHITECTURE.md.
+The adapted EduSel tutorial covers movement, selection, editing, search,
+multiline editing and file handling. Open it from the start screen or
+with the tutorial command inside the editor. Practice copies are editable
+but cannot be saved. Separate Classic and Vim tutorials and further
+editing features remain planned; see TUTORIAL_STATUS.md.
 
-The current development checkpoint adds interactive, background literal
-document search to EduSel using the common GUI/TUI application layer.
-Linux verification confirmed search interaction and contrast; see
-PROJECT_STATUS.md and COMMAND_CATALOG.md. Windows verification is pending.
+The code checkpoint preceding this version bump passed the native Linux
+and Windows automated test matrices and local installations. See
+PROJECT_STATUS.md for the test results and outstanding native checks.
+See REQUIREMENTS.md, ARCHITECTURE.md and COMMAND_CATALOG.md for the design.
 
 ```bash
 cargo build --release --locked

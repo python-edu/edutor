@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.23 (development release)
+
+- Complete the first adapted EduSel tutorial through file handling, with
+  counted word motions, character replacement across a selection, mixed
+  line comments and reopening a saved file from the console.
+- Include the editable tutorial, its disposable-buffer safeguards and
+  the automatic jump history (keyboard and mouse), absolute line ranges,
+  lexical text objects, scoped search/edit, and multiline editing from
+  the preceding 0.0.22 development checkpoint.
+- Add the living TUTORIAL_STATUS.md coverage and implementation report;
+  preserve separate future Classic and Vim tutorials.
+- Prepare the existing native Linux and Windows packages for the internal
+  software.lan distribution. No new runtime features or dependency changes
+  relative to the tested 0.0.22 code checkpoint (73a0904).
+
 ## 0.0.22 (development checkpoint)
 
 - Teach direct gn/gp document switching in the EduSel file lessons instead

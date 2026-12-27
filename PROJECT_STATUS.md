@@ -1870,3 +1870,28 @@ gn/gp for all document switching and reserves palette commands for actions
 without a binding. The file lesson regression follows these exact keys.
 The current resource loader is unchanged until the other tutorials are
 prepared. New Cargo/native verification is pending.
+
+### Development release 0.0.23 preparation
+
+The committed code/tutorial checkpoint 73a0904 (develop, mirrored to mygit
+and GitHub) passed the user's native Linux and Windows test/build/install
+workflow. On Linux the combined GUI/TUI run passed 255 library, 13
+program and 7 CLI tests; on Windows the combined desktop/TUI run passed
+255 library, 12 program and 8 CLI tests. Default and frontend-independent
+library test configurations also passed on both hosts. No compiler
+warnings were reported in these logs. The user confirmed the updated
+tutorial works on Linux; the Windows log confirms automated verification
+and installation, not manual execution of all new exercises.
+
+The reference EduSel tutorial now covers the four previously outstanding
+exercises for implemented features (counted word motions, replacing a
+selection with a character, mixed comment blocks and opening a practice
+file from the console). TUTORIAL_STATUS.md records remaining work and
+intentional differences from Helix.
+
+Bump Cargo.toml and the root Cargo.lock package entry to 0.0.23 without
+changing the dependency set, Rust source, tutorial or packaging scripts.
+This remains a development release: independent native builds, local
+acceptance, promotion, package upload and publication to the existing
+software.lan distribution are still to be completed. GitHub is a
+source-only mirror. No public release or stable-version claim is made.
